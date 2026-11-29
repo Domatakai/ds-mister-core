@@ -364,6 +364,55 @@ index 8f8ffc1..a7791a1 100644
  	end
  end
  
+diff --git a/fpga/sys/ascal.vhd b/fpga/sys/ascal.vhd
+index 13a5171..5cb5758 100644
+--- a/fpga/sys/ascal.vhd
++++ b/fpga/sys/ascal.vhd
+@@ -155,6 +155,7 @@ ENTITY ascal IS
+ 		o_vbl : OUT std_logic; -- V blank
+ 		o_brd : OUT std_logic; -- border enable
+ 		o_ce  : IN  std_logic; -- Clock Enable
++		o_ce2 : IN  std_logic; -- Clock Enable, second copy of o_ce
+ 		o_clk : IN  std_logic; -- Output clock
+ 
+ 		-- Border colour R G B
+@@ -2855,7 +2856,7 @@ BEGIN
+ 		VARIABLE o_l0_v, o_l1_v, o_l2_v, o_l3_v : type_pix;
+ 	BEGIN
+ 		IF rising_edge(o_clk) THEN
+-			IF o_ce='1' THEN
++			IF o_ce2='1' THEN
+ 				o_v_hmin_adj<=o_hmin + 5;
+ 
+ 				fracnn_v := o_vfrac(o_vfrac'left);
+diff --git a/fpga/sys/sys_top.v b/fpga/sys/sys_top.v
+index ea01f13..2ec6f18 100644
+--- a/fpga/sys/sys_top.v
++++ b/fpga/sys/sys_top.v
+@@ -334,6 +334,7 @@ reg        vs_wait = 0;
+ reg [11:0] vs_line = 0;
+ 
+ reg        scaler_out = 0;
++(* preserve *) reg scaler_out2 = 0; // second copy: see scaler_out
+ reg        vrr_mode = 0;
+ wire       hdmi_blackout;
+ 
+@@ -416,6 +417,7 @@ always@(posedge clk_sys) begin
+ 				cfg <= io_din;
+ 				cfg_set <= 1;
+ 				scaler_out <= 1;
++				scaler_out2 <= 1;
+ 			end
+ 			if(cmd == 'h20) begin
+ 				cfg_set <= 0;
+@@ -764,6 +766,7 @@ wire         bob_deint;
+ 
+ 		.o_clk    (clk_hdmi),
+ 		.o_ce     (scaler_out),
++		.o_ce2    (scaler_out2),
+ 		.o_r      (hdmi_data[23:16]),
+ 		.o_g      (hdmi_data[15:8]),
+ 		.o_b      (hdmi_data[7:0]),
 diff --git a/fpga/tb/tb_3d_path.sv b/fpga/tb/tb_3d_path.sv
 index 2c79bed..986582b 100644
 --- a/fpga/tb/tb_3d_path.sv

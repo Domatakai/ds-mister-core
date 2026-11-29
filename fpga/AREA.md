@@ -4382,7 +4382,59 @@ three fairness shapes span 0.478 ns on identical bench behaviour, which is
 more than the 0.145 ns a seed sweep was said to span, so a green seed now
 needs a policy (two seeds, recorded in `fits.csv`, or none) before anyone
 quotes one. Third, `ascal`'s counter enable, which is where the shipped tree's
-0.48 ns of skew sits and which this licence cannot constrain. Fourth, once
+0.48 ns of skew sits and which this licence cannot constrain -- and which
+duplicating does not rescue either (-0.068, see *Duplicating the enable*
+below). Fourth, once
 margin exists, the two changes worth taking are the 32-beat cap (one constant,
 28 clocks a line, already fitted red) and the collector, in that order, each
 on its own fit.
+
+### Duplicating the enable: 0.106 ns worse, and a different path (2026-11-28)
+
+The five path rows above contain no enable and no counter: they are RAM-to-RAM
+hops, interpolator stages and the OSD mux. That leaves one explanation for the
+counter enable's price still standing -- not the bit, its reach. `sys_top`
+drives a single sticky register, `scaler_out`, into ascal's `o_ce`, and that
+one net gates both `OSWEEP`'s counters and the whole `VSCAL` interpolator, so
+the fanout the fitter has to spread covers the block's worst paths. Duplicating
+it tests the reach directly, and unlike a LogicLock region it is something this
+licence allows.
+
+The change is six lines and cannot alter behaviour: a second register,
+`scaler_out2`, set by the same `cmd == 1` decode on the same clock, drives a
+new port `o_ce2`, and `VSCAL` reads that one instead. Same data, same clock,
+both sticky from the same write, so the two designs are functionally identical
+and the fit is the only question. It was answered at seed 4 on the shipped
+tree, `0882649dfe2a` against `dca8d3291a78`:
+
+| tree | LABs | ALMs | regs | `emu` setup | `pll_hdmi` | worst path |
+|---|---|---|---|---|---|---|
+| shipped (`nds-hdr-s4`) | 4,191 | 40,283 | 38,144 | -5.300 | **+0.038** | `sm_d1` RAM -> `vga_out` RAM |
+| enable split (`nds-ce2`) | 4,178 | 39,871 | 38,263 | -6.345 | **-0.068** | `sm_d1` RAM -> `vga_out` RAM |
+
+The split is 0.106 ns worse and fails the rule, and it did not even move the
+path it was aimed at: `sm_d1` into `vga_scaler_out`'s shift register is still
+first, at -0.068 over 5.962 ns of data delay and -0.638 ns of skew, with
+ascal's `o_hcpt[2]` -> `o_radl3[8]` fourth at +0.107. So the enable was not
+spreading anything onto that path -- or if it was, the fitter re-spent what it
+gained. The two fits that do remove a candidate say the same thing from the
+other side: the shadowmask bypass in logic took `sm_d1` out of the top twenty
+and landed at -0.135, and this split leaves the bypass alone and lands at
+-0.068. Different edits, different worst paths, the same quarter nanosecond.
+
+What the report shows instead is a domain made of near-ties: the six paths
+ending in the `pll_hdmi` clock run -0.068, +0.033, +0.068 and +0.107, one
+violated of six. An edit worth less than that spread changes which path is
+first and little else, which is why every change priced in this file lands
+between -0.074 and -0.678 and none of them is separable from the seed.
+
+The counters in the table are noise and should be read as such, because they
+are larger than the effect: ALMs -412, registers +119 and `emu` setup -1.045 on
+a tree that differs by six lines. A seed change on the identical shipped tree
+already moves `pll_hdmi` 0.564 ns, registers 114 and ALMs 125, so one fit per
+tree cannot price 0.1 ns. That is this measurement's other result, and the
+reason the seed policy comes first in the list above.
+
+Verdict: the enable stays as it is. The duplication buys nothing, so it goes
+into `fpga/docs/line-collector.patch` with the rest of the unshipped work and
+out of the tree, and the third item above is closed by it.
