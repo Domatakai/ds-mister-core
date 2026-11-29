@@ -4379,9 +4379,10 @@ measured rather than assumed: it is ascal's interpolator, and what it needs is
 margin, not an arbiter that moves out of its way -- see *What actually fails
 in the video domain* below. Second, a seed sweep as release procedure: the
 three fairness shapes span 0.478 ns on identical bench behaviour, which is
-more than the 0.145 ns a seed sweep was said to span, so a green seed now
-needs a policy (two seeds, recorded in `fits.csv`, or none) before anyone
-quotes one. Third, `ascal`'s counter enable, which is where the shipped tree's
+and the shipped tree's own seeds 0.564 ns, so a green seed means nothing
+until a seed is declared: README's *Seed policy* fixes seed 4 as the
+release seed and seed 2 as its confirmation, both recorded in
+`fits.csv`. Third, `ascal`'s counter enable, which is where the shipped tree's
 0.48 ns of skew sits and which this licence cannot constrain -- and which
 duplicating does not rescue either (-0.068, see *Duplicating the enable*
 below). Fourth, once

@@ -1123,6 +1123,42 @@ are the difference between passing the mapper's `170011` node check and
 tripping it, so they are worth keeping unless you deliberately trade area for
 Fmax.
 
+### Seed policy
+
+The same tree fitted at three seeds spans 0.564 ns on `pll_hdmi` -- -0.526 at
+seed 2, +0.038 at 4, -0.066 at 5 -- and two of the three fail the slack rule.
+A green build is therefore a green placement unless the seed is fixed before
+the fit, so the rule is:
+
+- **The seed is declared, not found.** Seed 4 is the release seed and it sits
+  in `NDS.qsf` (`set_global_assignment -name SEED 4`) before the build. Every
+  quoted figure names the seed it was fitted at; `reports/fits.csv` carries it
+  in its own column, read from each fit's QSF rather than from its label.
+- **Two seeds or no claim.** A tree ships only when it is green at seed 4 and
+  at seed 2, the harsh end of the measured spread. One green fit is a
+  candidate; the pair is the release.
+- **A second seed that fails is a design answer.** No hunt through seeds 1, 6
+  and 7 until one passes: if seed 2 fails, the change has less margin than the
+  spread it has to survive, and the next attempt is a design that reads green
+  at both, or nothing. A hunt's rows stay in `fits.csv` as measurements and
+  never become the shipped row.
+- **Both fits are recorded and the document matches them.** `--record` each
+  one, and `area_audit.py --check-shipped` must still find AREA.md's shipped
+  row in the ledger on the same tree at the same settings.
+- **Effort is not a knob; seeds are.** Effort 10 and 12 produce the same
+  3,707,004-byte rbf and the same slacks on one tree, so a fit spent on effort
+  buys nothing where a fit spent on a second seed buys the answer.
+
+The shipped tree does not meet the rule yet: it is green at seed 4 (+0.038)
+and red at seed 2 (-0.526), so the current release stands as a recorded
+exception, not as a passing pair, until a tree reads green at both.
+
+The spread also sets what a measurement may claim. A change is resolved only
+when it is larger than 0.564 ns: -0.068 (the duplicated enable) and -0.228
+(the halved 3D fetch burst) are recorded as inside the noise whatever their
+sign. Where a change does need a verdict at that size, it needs more seeds,
+not a louder argument.
+
 ### Warnings
 
 The mapper's log is triaged rather than filtered. A build reports **0 errors,
