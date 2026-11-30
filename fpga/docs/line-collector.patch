@@ -365,10 +365,10 @@ index 8f8ffc1..a7791a1 100644
  end
  
 diff --git a/fpga/sys/ascal.vhd b/fpga/sys/ascal.vhd
-index 13a5171..5cb5758 100644
+index 13a5171..0217c8a 100644
 --- a/fpga/sys/ascal.vhd
 +++ b/fpga/sys/ascal.vhd
-@@ -155,6 +155,7 @@ ENTITY ascal IS
+@@ -155,6 +155,7 @@
  		o_vbl : OUT std_logic; -- V blank
  		o_brd : OUT std_logic; -- border enable
  		o_ce  : IN  std_logic; -- Clock Enable
@@ -376,7 +376,16 @@ index 13a5171..5cb5758 100644
  		o_clk : IN  std_logic; -- Output clock
  
  		-- Border colour R G B
-@@ -2855,7 +2856,7 @@ BEGIN
+@@ -520,6 +521,8 @@
+ 
+ 	SIGNAL o_hacc,o_hacc_ini,o_hacc_next,o_vacc,o_vacc_next,o_vacc_ini : natural RANGE 0 TO 4*OHRESH-1;
+ 	SIGNAL o_hsv,o_vsv,o_dev,o_pev,o_end : unsigned(0 TO 11);
++	SIGNAL p_r, p_g, p_b : unsigned(7 DOWNTO 0); -- output stage
++	SIGNAL p_hs, p_vs, p_de, p_vbl, p_brd : std_logic;
+ 	SIGNAL o_hsp,o_vss : std_logic;
+ 	SIGNAL o_vcarrym,o_prim : boolean;
+ 	SIGNAL o_read,o_read_pre : std_logic;
+@@ -2855,7 +2858,7 @@
  		VARIABLE o_l0_v, o_l1_v, o_l2_v, o_l3_v : type_pix;
  	BEGIN
  		IF rising_edge(o_clk) THEN
@@ -385,6 +394,94 @@ index 13a5171..5cb5758 100644
  				o_v_hmin_adj<=o_hmin + 5;
  
  				fracnn_v := o_vfrac(o_vfrac'left);
+@@ -2984,51 +2987,64 @@
+ 				o_v_poly_pix<=poly_final(o_v_poly_t);
+ 
+ 				-- CYCLE 12 -----------------------------------------
+-				o_hs<=o_hsv(11);
+-				o_vs<=o_vsv(11);
+-				o_de<=o_dev(11);
+-				o_vbl<=o_end(11);
+-				o_r<=x"00";
+-				o_g<=x"00";
+-				o_b<=x"00";
+-				o_brd<= not o_pev(11);
++				p_hs<=o_hsv(11);
++				p_vs<=o_vsv(11);
++				p_de<=o_dev(11);
++				p_vbl<=o_end(11);
++				p_r<=x"00";
++				p_g<=x"00";
++				p_b<=x"00";
++				p_brd<= not o_pev(11);
+ 
+ 				CASE o_vmode(2 DOWNTO 0) IS
+ 					WHEN "000" => -- Nearest
+ 						IF MASK(MASK_NEAREST)='1' THEN
+-							o_r<=o_v_poly_pix.r;
+-							o_g<=o_v_poly_pix.g;
+-							o_b<=o_v_poly_pix.b;
++							p_r<=o_v_poly_pix.r;
++							p_g<=o_v_poly_pix.g;
++							p_b<=o_v_poly_pix.b;
+ 						END IF;
+ 					WHEN "001" | "010" => -- Bilinear | Sharp Bilinear
+ 						IF MASK(MASK_BILINEAR)='1' OR
+ 							 MASK(MASK_SHARP_BILINEAR)='1' THEN
+-							o_r<=o_v_bil_pix.r;
+-							o_g<=o_v_bil_pix.g;
+-							o_b<=o_v_bil_pix.b;
++							p_r<=o_v_bil_pix.r;
++							p_g<=o_v_bil_pix.g;
++							p_b<=o_v_bil_pix.b;
+ 						END IF;
+ 					WHEN "011" => -- BiCubic
+ 						IF MASK(MASK_BICUBIC)='1' THEN
+-							o_r<=o_v_bic_pix.r;
+-							o_g<=o_v_bic_pix.g;
+-							o_b<=o_v_bic_pix.b;
++							p_r<=o_v_bic_pix.r;
++							p_g<=o_v_bic_pix.g;
++							p_b<=o_v_bic_pix.b;
+ 						END IF;
+ 
+ 					WHEN OTHERS => -- Polyphase
+ 						IF MASK(MASK_POLY)='1' THEN
+-							o_r<=o_v_poly_pix.r;
+-							o_g<=o_v_poly_pix.g;
+-							o_b<=o_v_poly_pix.b;
++							p_r<=o_v_poly_pix.r;
++							p_g<=o_v_poly_pix.g;
++							p_b<=o_v_poly_pix.b;
+ 						END IF;
+ 				END CASE;
+ 
+ 				IF o_pev(11)='0' THEN
+-					o_r<=o_border(23 DOWNTO 16); -- Copy border colour
+-					o_g<=o_border(15 DOWNTO 8);
+-					o_b<=o_border(7  DOWNTO 0);
++					p_r<=o_border(23 DOWNTO 16); -- Copy border colour
++					p_g<=o_border(15 DOWNTO 8);
++					p_b<=o_border(7  DOWNTO 0);
+ 				END IF;
+ 
+ 				----------------------------------------------------
++					-- The output pipeline stage: every port leaves one enabled
++					-- clock behind the interpolator mux, so the last hop into
++					-- the pins is a register and the picture moves one pixel
++					-- clock in time, nothing else.
++					o_hs<=p_hs;
++					o_vs<=p_vs;
++					o_de<=p_de;
++					o_vbl<=p_vbl;
++					o_brd<=p_brd;
++					o_r<=p_r;
++					o_g<=p_g;
++					o_b<=p_b;
++
+ 			END IF;
+ 		END IF;
+ 	END PROCESS VSCAL;
 diff --git a/fpga/sys/sys_top.v b/fpga/sys/sys_top.v
 index ea01f13..2ec6f18 100644
 --- a/fpga/sys/sys_top.v

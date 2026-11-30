@@ -384,6 +384,37 @@ def shipped_settings(folder):
             "effort": qsf_value(qsf, "PLACEMENT_EFFORT_MULTIPLIER")}
 
 
+def seed_confirmation(ledger, tree):
+    """Two seeds or no claim: the release seed plus one confirmation.
+
+    The release seed is the one in NDS.qsf, and the shipped row is fitted at
+    it. This asks for the second fit README's seed policy calls the
+    confirmation. A red confirmation does not fail the gate -- the policy
+    records that exception in writing -- but a missing one does, because then
+    nothing says how much of the margin was placement.
+    """
+    rows = [row for row in ledger_rows(ledger) if row["tree"] == tree]
+    seeds = {}
+    for row in rows:
+        seeds.setdefault(row["seed"], row)
+    if len(seeds) < 2:
+        sys.stderr.write("tree %s has %d seed(s) in %s (%s): the seed policy "
+                         "needs a confirmation fit at another seed\n"
+                         % (tree, len(seeds),
+                            ledger, ", ".join(sorted(seeds)) or "none"))
+        return 1
+    seed, row = min(seeds.items(),
+                    key=lambda item: number(item[1]["hdmi"])
+                    if item[1]["hdmi"] else float("-inf"))
+    slack = number(row["hdmi"])
+    print("seed policy: tree %s has %d seeds, worst seed %s (%s) at %s"
+          % (tree, len(seeds), seed, row["label"], row["hdmi"]))
+    if slack is not None and slack < 0:
+        print("  that confirmation is red: the release stands as a recorded "
+              "exception until a tree reads green at both seeds")
+    return 0
+
+
 def check_shipped(document, ledger, folder):
     """Does the row the document calls shipped agree with a build it shipped?"""
     settings = shipped_settings(folder)
@@ -440,7 +471,7 @@ def check_shipped(document, ledger, folder):
                   "%s setup, %s pll_hdmi"
                   % (lineno, row["label"], row["tree"], row["labs"],
                      row["setup"], row["hdmi"]))
-            return 0
+            return seed_confirmation(ledger, current)
         if closest is None or len(bad) < len(closest[1]):
             closest = (row["label"], bad)
     sys.stderr.write("the shipped row (line %d) disagrees with %s: %s\n"

@@ -1148,10 +1148,17 @@ the fit, so the rule is:
 - **Effort is not a knob; seeds are.** Effort 10 and 12 produce the same
   3,707,004-byte rbf and the same slacks on one tree, so a fit spent on effort
   buys nothing where a fit spent on a second seed buys the answer.
+- **The check enforces it.** `area_audit.py --check-shipped` needs the shipped
+  row's tree in `fits.csv` at two different seeds. A tree with one seed fails
+  the check; a tree whose second seed is red passes with the exception
+  printed, so the state of the release is on every run rather than in memory.
 
 The shipped tree does not meet the rule yet: it is green at seed 4 (+0.038)
 and red at seed 2 (-0.526), so the current release stands as a recorded
-exception, not as a passing pair, until a tree reads green at both.
+exception, not as a passing pair, until a tree reads green at both. The nearest
+miss is ascal's output stage at +0.092 and -0.032 (AREA.md, *An output stage in
+`ascal`*): red at the confirmation seed, so it waits in
+`fpga/docs/line-collector.patch` like the rest.
 
 The spread also sets what a measurement may claim. A change is resolved only
 when it is larger than 0.564 ns: -0.068 (the duplicated enable) and -0.228

@@ -145,6 +145,22 @@ def strip_trees(root, path="reports/fits.csv"):
             writer.writerow(row)
 
 
+def add_seed(root, seed, hdmi, path="reports/fits.csv"):
+    """Append a confirmation fit of the same tree, as --record would."""
+    rows = ledger_of(root, path)
+    source = next((row for row in rows if row["tree"]), rows[0])
+    row = dict(source)
+    row["label"] = source["label"] + "-s" + seed
+    row["seed"] = seed
+    row["hdmi"] = hdmi
+    kept = [old for old in rows if old["label"] != row["label"]]
+    with io.open(os.path.join(root, path), "w", newline="") as handle:
+        writer = csv.DictWriter(handle, list(row.keys()))
+        writer.writeheader()
+        for existing in kept + [row]:
+            writer.writerow(existing)
+
+
 SHIPPED_ROW = ("both bank writes captured",) + ROW
 SHIPPED_HEAD = ["fit"] + ROWH
 
@@ -296,8 +312,15 @@ def main():
     write(root, "AREA.md", document(SHIPPED_ROW, header=SHIPPED_HEAD))
     run(root, "--record", build, "--ledger", "reports/fits.csv")
     rc, out = shipped(root)
+    check("one seed is not a release: the confirmation is missing",
+          rc == 1 and "confirmation fit" in out, out)
+
+    add_seed(root, "6", "-0.526")
+    rc, out = shipped(root)
     check("the shipped row matches the recorded build",
-          rc == 0 and "matches shipped" in out, out)
+          rc == 0 and "matches shipped" in out and "seed policy" in out, out)
+    check("a red confirmation is reported, not failed",
+          "red" in out and "exception" in out, out)
 
     drifted = list(SHIPPED_ROW)
     drifted[5] = "-40,000.000"
@@ -348,6 +371,7 @@ def main():
     write(root, "/".join(["qsf", "rtl", "core.sv"]), "module core; endmodule\n")
     write(root, "AREA.md", document(SHIPPED_ROW, header=SHIPPED_HEAD))
     run(root, "--record", build, "--ledger", "reports/fits.csv")
+    add_seed(root, "6", "-0.526")
     rc, out = shipped(root, folder="qsf")
     check("a fit of the same tree opens the gate",
           rc == 0 and "on tree" in out, out)
@@ -366,6 +390,7 @@ def main():
     check("--bind-tree reads the directory a row names",
           rc == 0 and "bound 1 row(s)" in out, out)
 
+    add_seed(root, "6", "-0.526")
     rc, out = shipped(root, folder="fits/shipped")
     check("the bound row then stands for its tree",
           rc == 0 and "matches shipped" in out, out)
@@ -373,7 +398,7 @@ def main():
     strip_trees(root)
     rc, out = run(root, "--bind-tree", "nowhere", "--ledger", "reports/fits.csv")
     check("a row whose build is gone stays unbound",
-          rc == 0 and "1 left unbound" in out, out)
+          rc == 0 and "2 left unbound" in out, out)
 
     root = new()
     one = fit(os.path.join(root, "fits", "one"))
