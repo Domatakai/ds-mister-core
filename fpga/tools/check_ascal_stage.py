@@ -12,7 +12,14 @@ ascal:
   head   sys/ascal.vhd as the tree has it
   stage  the same file with only the stage's hunks from the unshipped patch
 
-and runs `tb/tb_ascal_stage.vhd` against each. The bench drives a small input
+and runs `tb/tb_ascal_stage.vhd` against each.
+
+The stage's port list also gains a second clock enable, `o_ce2`, which
+`sys_top` sets on the same condition as `o_ce`: a copy for fanout, not a
+different clock. The bench drives the stage through `o_ce` and leaves that
+port out, so what it tests is the delay rather than the duplicate net.
+
+The bench drives a small input
 frame, traces one line per enabled output clock, and the traces are compared:
 
     stage[i+1] == head[i]      for every traced tick, in every port
@@ -41,9 +48,13 @@ and the shrink path the core does not take are run rather than compiled and
 never taken. `--full-frame` traces a whole output frame instead of a dozen
 lines.
 
+`--gap-len N` (1..3) makes each gap a run of N disabled clocks rather than
+one, so "one enabled clock" is measured across a stall the stage sits through,
+not only across a single clock it skips.
+
 Usage:  python tools/check_ascal_stage.py [--keep] [--ghdl PATH]
         [--modes plain|gapped] [--video nearest,bilinear] [--control]
-        [--geometry up|down] [--full-frame] [--stall]
+        [--geometry up|down] [--full-frame] [--stall] [--gap-len N]
 
 A single mux is the quick check: `--modes plain --video nearest` is 31 s.
 Shortening the trace saves almost nothing, because analyse and elaborate --
@@ -247,13 +258,14 @@ def run(ghdl, work, name, src, gapped, vmode=0, gens=None):
                               stderr=subprocess.STDOUT, text=True)
         if done.returncode != 0:
             sys.exit("ghdl %s failed:\n%s" % (cmd[1], done.stdout[-4000:]))
-    # stop once the bench has filled its window; a gapped clock takes a third
-    # longer to reach the same number of enabled ticks
+    # stop once the bench has filled its window; a gapped clock takes
+    # 4/(4-OCE_LOW) clocks to reach the same number of enabled ticks
     start = int(gens.get("TRACE_START", 14000))
     length = int(gens.get("TRACE_LEN", 2000))
+    low = int(gens.get("OCE_LOW", 1)) if gapped else 0
     ticks = start + length
     if gapped:
-        ticks = ticks * 4 // 3 + 8
+        ticks = ticks * 4 // (4 - low) + 8
     stop = "%dus" % (ticks / 100 + 12)
     cmd = [ghdl, "-r", "--std=93c", "--workdir=" + obj, "tb_ascal_stage",
            "-gTRACE_FILE=" + trace, "--stop-time=" + stop]
@@ -269,6 +281,21 @@ def run(ghdl, work, name, src, gapped, vmode=0, gens=None):
     # otherwise be a second copy of the plain one and still pass
     if gapped and "OCE low=" not in done.stdout:
         sys.exit("o_ce was never held low: the gapped clock did not arrive")
+    # a long gap is a claim about a run of disabled clocks, so the bench has to
+    # have seen one: the longest run it reports is compared with the request
+    if low > 1:
+        runs = [int(m) for m in re.findall(r"OCE run=(\d+)", done.stdout)]
+        if not runs or max(runs) < low:
+            sys.exit("no run of %d low clocks (saw %s)"
+                     % (low, runs or "none"))
+    # a read is a burst: one has to complete, and the stub checks that every
+    # beat the command asked for came back -- the old stub answered without
+    # counting, so a short burst read as a scaler that merely went quiet
+    if "BURST done=" not in done.stdout:
+        sys.exit("no read burst completed: the scaler never read a line")
+    short = [l for l in done.stdout.splitlines() if "BURST short" in l]
+    if short:
+        sys.exit("a burst came back short:\n%s" % "\n".join(short[:5]))
     err = [l for l in done.stdout.splitlines() if "error" in l.lower()]
     if err and not os.path.isfile(trace):
         sys.exit("simulation failed:\n%s" % "\n".join(err[:5]))
@@ -359,6 +386,10 @@ def main():
         if "--stall" in sys.argv:
             extra["STALL_EVERY"] = 64
             extra["STALL_LEN"] = 3
+        gap_len = (int(sys.argv[sys.argv.index("--gap-len") + 1])
+                   if "--gap-len" in sys.argv else 1)
+        if not 0 < gap_len < 4:
+            sys.exit("--gap-len must be 1..3")
         if "--control" in sys.argv:
             # a stage that shifts the picture but carries the wrong pixels must
             # fail the same comparison the real stage passes, and in the same
@@ -366,8 +397,9 @@ def main():
             # gapped run
             bad_src = build(work, "control", hunks, CONTROL)
             for gapped in [m == "gapped" for m in modes]:
-                head = run(ghdl, work, "head", head_src, gapped)
-                bad = run(ghdl, work, "control", bad_src, gapped)
+                gens = {"OCE_LOW": gap_len} if gapped else {}
+                head = run(ghdl, work, "head", head_src, gapped, gens=gens)
+                bad = run(ghdl, work, "control", bad_src, gapped, gens=gens)
                 label = "control, %s" % ("gapped o_ce" if gapped
                                          else "o_ce every clock")
                 if check(head, bad, 2000, gapped):
@@ -380,6 +412,8 @@ def main():
             for video in videos:
                 vmode = VIDEO[video]
                 gens = dict(extra)
+                if gapped:
+                    gens["OCE_LOW"] = gap_len
                 if vmode >= 4:
                     gens["POLY"] = "true"
                 head = run(ghdl, work, "head", head_src, gapped, vmode, gens)
@@ -393,6 +427,8 @@ def main():
                     label = "%s, full frame" % label
                 if "STALL_EVERY" in extra:
                     label = "%s, stalls" % label
+                if gap_len > 1:
+                    label = "%s, %d-clock gaps" % (label, gap_len)
                 fails = check(head, stage, expect, gapped, video)
                 if fails:
                     problems.extend(fails)

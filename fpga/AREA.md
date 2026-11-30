@@ -4529,7 +4529,8 @@ transparent, the honest reading is that this tree is good enough for every
 release except a seed-2 one, which is a policy question and not an RTL one.
 
 The counters stay unexplained, and the record should say what is and is not
-known about them. The stage adds 29 registers and no logic; the fits report
+known about them. The patch adds 29 registers and no logic; the map prices
+the change at +31 registers and +51 ALUTs; the fits report
 1,150 fewer registers at seed 4 and 1,153 fewer at seed 2 -- 38,144 to
 36,994 and 38,185 to 37,032 -- with 2,378 and 2,326 fewer ALMs. The two
 seeds agree to within three registers, so the delta belongs to the netlist
@@ -4544,10 +4545,28 @@ logic. The reading that fits both is the fitter's own bookkeeping -- ALM
 register packing, and the retiming it is allowed to do -- rather than a
 decision inside `ascal`. That is a reading, not a measurement.
 
-The measurement that would settle it is a diff of two map reports' *Resource
-Utilization by Entity* table: `ascal` should read +29 and every other row 0,
-and a row that moves is the block to look at. It was not taken while the two
-trees existed, and the fit directories have since been pruned with the rest
-of the staged trees, so the number stands as a recorded observation with its
-attribution pending. The next stage fit should run `quartus_map NDS` on both
-trees first and keep both reports beside the rows above.
+The map settles that reading, because the arithmetic above only means
+something if the RTL really adds a few dozen registers. `quartus_map NDS`
+on the two sources -- Analysis & Synthesis only, 8 min 22 s and 8 min 55 s,
+no fitter involved -- gives:
+
+| entity | head (ALUTs / regs) | stage (ALUTs / regs) |
+|---|---|---|
+| `ascal:ascal` | 2,810 / 4,386 | 2,817 / 4,416 |
+| `sys_top`, own level | 52,174 / 30,428 | 52,218 / 30,429 |
+| `sys_top`, with children | 54,984 / 34,814 | 55,035 / 34,845 |
+
+The total moves 31 registers and 51 ALUTs, not 1,150 and 2,378: one is
+`scaler_out2` in `sys_top` and the rest is the stage. So the flops the change
+declares are in the netlist before the fitter runs, and the
+thousand-register delta appears only after it -- in retiming and ALM
+register packing, where the retiming-off control already moved 2,214
+registers and 2,892 ALMs on a QSF line that adds no logic. Measured, not
+inferred: the fit delta is the fitter's bookkeeping.
+
+The row split is good to four registers, not one. The inferred block
+`altshift_taps:sm_de2_rtl_0` (4 registers, 6 ALUTs) sits in `sys_top`'s own
+row on the head tree and is absent on the stage tree, where `ascal` instead
+holds `altshift_taps:o_v_poly_phase_a2.t3_rtl_0` with the same counts. The
+two cancel in the total, which is why the design-level +31 is the number to
+quote and a row is not.

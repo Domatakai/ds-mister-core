@@ -2334,6 +2334,10 @@ python tools/check_ascal_stage.py --modes plain --geometry down \
 # 26. the other two VSCAL muxes -- sharp bilinear and bicubic -- which the
 #     core cannot select but the stage still has to carry unchanged
 python tools/check_ascal_stage.py --modes plain --video sharp,bicubic
+
+# 27. long gaps: o_ce low three clocks at a time, so the stage has to sit
+#     through a run of disabled clocks and not just one
+python tools/check_ascal_stage.py --modes gapped --gap-len 3 --video nearest
 ```
 
 The benches are compile-clean with **Icarus Verilog 14**, which enforces
@@ -2382,6 +2386,8 @@ hand:
     python tools/check_ascal_stage.py --modes plain --geometry down \
            --full-frame --stall
     python tools/check_ascal_stage.py --modes plain --video sharp,bicubic
+    python tools/check_ascal_stage.py --modes gapped --gap-len 3 \
+           --video nearest
 
 Each is under three minutes; the sharp/bicubic step is 74 s for both. The
 first covers the interpolator the core actually selects and then
@@ -2393,6 +2399,18 @@ instead of a guess — and runs the control in that clock. The bench
 counts the clocks it held low and the tool fails a gapped run that
 reports none, so a flag that never reached the entity cannot pass as
 gapped.
+
+Long gaps are their own step rather than a bigger version of that one:
+`--gap-len 3` holds `o_ce` low three clocks in four, so the stage has to
+sit through a run of disabled clocks, and the bench reports the longest
+run it saw, which the tool compares with the request. It also found the
+stub's frame-buffer contract: in that clock the scaler presents its next
+read three beats before the last burst has come back. The stub now holds
+`avl_waitrequest` while a burst is in flight, as the DDR path above
+`vbuf` does, and checks the beat count of every burst it finishes, with
+an error if one comes back short. The tool requires at least one
+completed burst in every run, so a scaler that never read a line cannot
+pass on a quiet trace.
 
 The third is the other mode the core wires, and it needed coefficients to be
 testable at all: with `poly_a`/`poly_dw` left at zero the polyphase mux can

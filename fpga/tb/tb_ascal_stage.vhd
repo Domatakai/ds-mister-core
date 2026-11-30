@@ -22,6 +22,15 @@
 -- select, a whole output frame, and a scaler whose reads are not answered
 -- on the clock they are asked.
 --
+-- Two properties are asserted rather than assumed. OCE_LOW makes the gapped
+-- clock hold o_ce low for a run of clocks, and the bench reports the longest
+-- run it saw, so "the stage delays by one enabled clock" is measured across
+-- a stall it sits through, not only across a single skipped clock. And the
+-- frame-buffer stub is a burst slave: it answers every beat of the burst it
+-- accepted, reports each burst it finished, and fails the run if the scaler
+-- presents a second command while one is still in flight -- which the stub
+-- used to swallow, leaving a hang that looked like a broken scaler.
+--
 --   ghdl -a ascal.vhd tb_ascal_stage.vhd
 --   ghdl -e tb_ascal_stage
 --   ghdl -r tb_ascal_stage -gTRACE_FILE=trace.txt --stop-time=250us
@@ -36,7 +45,8 @@ entity tb_ascal_stage is
         TRACE_FILE  : string  := "trace.txt";
         TRACE_START : natural := 14000;   -- enabled ticks to skip first
         TRACE_LEN   : natural := 2000;   -- enabled ticks to record
-        OCE_GAPPED  : boolean := false;  -- hold o_ce low one cycle in four
+        OCE_GAPPED  : boolean := false;  -- hold o_ce low in each group of
+        OCE_LOW     : natural := 1;      -- four: this many clocks
         VMODE       : natural := 0;      -- 0 nearest, 1 bilinear,
                                          -- 2 sharp bilinear, 3 bicubic,
                                          -- 4 polyphase
@@ -191,6 +201,9 @@ architecture sim of tb_ascal_stage is
     -- many command clocks it actually refused
     signal fb_cnt : unsigned(15 downto 0) := (others => '0');
     signal held   : natural := 0;
+    signal bursts : natural := 0;      -- read bursts the stub has finished
+    signal rd_active : std_logic := '0';  -- a burst is still coming back
+    signal busy_wait : natural := 0;      -- reads held off by that burst
 
 begin
 
@@ -239,12 +252,18 @@ begin
     vimin <= 0;
     vimax <= 0;
 
-    -- o_ce: every clock, or held low one clock in four
+    -- o_ce: every clock, or low OCE_LOW clocks out of every four. A long gap
+    -- is a run of disabled clocks -- several in a row -- that the stage has to
+    -- sit through, not one clock it skips.
+    assert OCE_LOW < 4
+        report "OCE_LOW must leave a clock in four enabled"
+        severity failure;
+
     oce : process(clk)
         variable n : natural := 0;
     begin
         if rising_edge(clk) and OCE_GAPPED then
-            if (n mod 4) = 3 then
+            if (n mod 4) < OCE_LOW then
                 o_ce <= '0';
             else
                 o_ce <= '1';
@@ -256,16 +275,27 @@ begin
     -- the tool needs to know a gapped run was really gapped: every clock o_ce
     -- is held low is counted, and 32 of them are reported once, so a flag that
     -- never reached the entity fails the run instead of passing as a second
-    -- copy of the plain one
+    -- copy of the plain one. The longest run is reported too, because a run of
+    -- OCE_LOW clocks in a row is a different claim from single-clock gaps and
+    -- the tool has to see it rather than take the generic's word for it.
     gap_counter : process(clk)
-        variable n : natural := 0;
+        variable n   : natural := 0;  -- clocks o_ce has been low, all told
+        variable run : natural := 0;  -- this run of low clocks
+        variable top : natural := 0;  -- the longest run so far
     begin
         if rising_edge(clk) then
             if o_ce = '0' then
                 n := n + 1;
+                run := run + 1;
+                if run > top then
+                    top := run;
+                    report "OCE run=" & integer'image(run);
+                end if;
                 if n = 32 then
                     report "OCE low=" & integer'image(n);
                 end if;
+            else
+                run := 0;
             end if;
         end if;
     end process gap_counter;
@@ -389,22 +419,36 @@ begin
     -- stall began and then never get its data -- a lost burst, which looks like
     -- a broken scaler. So the stall is a free-running window, and both sides
     -- see it on the same clock.
-    avl_waitrequest <= wait_now(to_integer(fb_cnt));
+    --
+    -- The stub takes one burst at a time and says so: while a burst is still
+    -- coming back, a read command is held off with waitrequest instead of
+    -- dropped, which is what the DDR path above vbuf does (vbuf_waitrequest is
+    -- its busy). A gapped o_ce drifts the scaler's next request into the tail
+    -- of the previous burst -- measured, three beats early -- and the old stub
+    -- swallowed that request, leaving the scaler waiting for data that never
+    -- came while the trace looked merely short.
+    avl_waitrequest <= wait_now(to_integer(fb_cnt)) or
+                       (avl_read and rd_active);
 
     fb : process(clk)
         -- Avalon: a read command carries avl_burstcount beats; ascal keeps the
         -- port busy until the whole burst has come back, so the stub has to
         -- answer every beat or the scaler waits forever after the first.
-        variable beats   : natural := 0;   -- beats still to deliver
-        variable latency : natural := 0;   -- clocks before the first beat
-        variable ra      : natural := 0;
-        variable wa      : natural := 0;
+        variable beats    : natural := 0;  -- beats still to deliver
+        variable latency  : natural := 0;  -- clocks before the first beat
+        variable expected : natural := 0;  -- beats the command asked for
+        variable answered : natural := 0;  -- beats this burst has answered
+        variable ra       : natural := 0;
+        variable wa       : natural := 0;
     begin
         if rising_edge(clk) then
             fb_cnt <= fb_cnt + 1;
             avl_readdatavalid <= '0';
 
-            if avl_waitrequest = '1' and
+            -- the stall window is what the tool's --stall guard is about, so
+            -- only it counts here: a command held off because the stub is busy
+            -- must not pass for the window
+            if wait_now(to_integer(fb_cnt)) = '1' and
                (avl_read = '1' or avl_write = '1') then
                 held <= held + 1;
                 if held = 1 or (held mod 256) = 0 then
@@ -412,19 +456,33 @@ begin
                 end if;
             end if;
 
+            -- how often the scaler asks again before the last burst is done:
+            -- counted, not asserted, because the busy path is legal
+            if avl_read = '1' and avl_waitrequest = '1' and
+               (beats > 0 or latency > 0) then
+                if busy_wait = 0 then
+                    report "BURST busy=" & integer'image(busy_wait + 1);
+                end if;
+                busy_wait <= busy_wait + 1;
+            end if;
+
             if avl_write = '1' and avl_waitrequest = '0' then
                 wa := to_integer(unsigned(avl_address(10 downto 0))) mod MEM_WORDS;
                 mem(wa) <= avl_writedata;
             end if;
 
-            if avl_read = '1' and avl_waitrequest = '0' and
-               beats = 0 and latency = 0 then
-                ra    := to_integer(unsigned(avl_address(10 downto 0))) mod MEM_WORDS;
-                beats := to_integer(unsigned(avl_burstcount));
+            -- waitrequest already covers rd_active, so an accepted command is
+            -- the only one in flight
+            if avl_read = '1' and avl_waitrequest = '0' then
+                ra       := to_integer(unsigned(avl_address(10 downto 0))) mod MEM_WORDS;
+                beats    := to_integer(unsigned(avl_burstcount));
                 if beats = 0 then
                     beats := 1;
                 end if;
-                latency := 2;
+                expected  := beats;
+                answered  := 0;
+                latency   := 2;
+                rd_active <= '1';
             end if;
 
             if latency > 0 then
@@ -434,6 +492,22 @@ begin
                 avl_readdatavalid <= '1';
                 ra    := (ra + 1) mod MEM_WORDS;
                 beats := beats - 1;
+                answered := answered + 1;
+                if beats = 0 then
+                    rd_active <= '0';
+                    bursts <= bursts + 1;
+                    -- every beat the command asked for has to come back, or
+                    -- the scaler is waiting for data that is not coming: the
+                    -- old stub answered bursts it never checked
+                    if answered /= expected then
+                        report "BURST short: " & integer'image(answered) &
+                               " of " & integer'image(expected)
+                            severity error;
+                    end if;
+                    if bursts < 2 or (bursts mod 64) = 63 then
+                        report "BURST done=" & integer'image(bursts + 1);
+                    end if;
+                end if;
             end if;
         end if;
     end process fb;
