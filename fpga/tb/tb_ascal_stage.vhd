@@ -10,7 +10,7 @@
 --
 -- Tick counts enabled clocks only, so a stage that delays every port by one
 -- enabled clock shows up as "trace of A, shifted by one line, equals trace of
--- B". fpga/tools/ascal_stage_check.py runs this twice -- once over the tree's
+-- B". fpga/tools/check_ascal_stage.py runs this twice -- once over the tree's
 -- ascal.vhd and once over the unshipped output stage -- and asserts exactly
 -- that, in both a 1:1 clock and a gapped o_ce, so the delay is proven to be
 -- one *enabled* clock rather than one clock.
@@ -27,9 +27,11 @@ use std.textio.all;
 entity tb_ascal_stage is
     generic (
         TRACE_FILE  : string  := "trace.txt";
-        TRACE_START : natural := 20000;   -- enabled ticks to skip first
+        TRACE_START : natural := 14000;   -- enabled ticks to skip first
         TRACE_LEN   : natural := 2000;   -- enabled ticks to record
         OCE_GAPPED  : boolean := false;  -- hold o_ce low one cycle in four
+        VMODE       : natural := 0;      -- 0 nearest, 1 bilinear,
+                                         -- 2 sharp bilinear, 3 bicubic
         IN_W        : natural := 48;
         IN_H        : natural := 24;
         N_FRAMES    : natural := 14;
@@ -97,7 +99,11 @@ architecture sim of tb_ascal_stage is
 
     signal run        : std_logic := '1';
     signal freeze     : std_logic := '0';
-    signal mode       : unsigned(4 downto 0) := "10000"; -- no lowlat, nearest
+    -- mode(2 downto 0) picks the interpolator, mode(4) the low-latency path:
+    -- ascal's VSCAL muxes on o_vmode(2 downto 0), so the bench selects it
+    -- rather than leaving every branch except nearest unreachable.
+    signal mode       : unsigned(4 downto 0) :=
+                        "1" & "0" & to_unsigned(VMODE mod 8, 3);
     signal bob_deint  : std_logic := '0';
     signal vrr        : std_logic := '0';
     signal vrrmax : nat12 := 71;

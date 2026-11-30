@@ -34,7 +34,12 @@ source when two variants are compared:
   * the bench does not preset the input window: ascal measures the frame from
     its syncs, as the core's `iauto='1'` does.
 
-Usage:  python tools/ascal_stage_check.py [--keep] [--ghdl PATH]
+The bench selects the interpolator (`--video nearest,bilinear,sharp,bicubic`)
+and the clock (`--modes plain,gapped`), so the muxes the core does not wire
+still get run rather than being compiled and never taken.
+
+Usage:  python tools/check_ascal_stage.py [--keep] [--ghdl PATH]
+        [--modes plain|gapped] [--video nearest,bilinear] [--control]
 """
 from __future__ import print_function
 
@@ -76,8 +81,11 @@ SIM_ONLY = [
      "(o_hcpt + OHRESH - o_hmin) MOD OHRESH"),
 ]
 
-STOP_PLAIN = "250us"
-STOP_GAPPED = "340us"
+STOP_PLAIN = "160us"
+STOP_GAPPED = "215us"
+
+# mode(2 downto 0) of ascal's mux: the interpolators VSCAL can select
+VIDEO = {"nearest": 0, "bilinear": 1, "sharp": 2, "bicubic": 3}
 
 GHDL_DEFAULTS = [
     os.path.join(os.environ.get("LOCALAPPDATA", ""), "ghdl-6.1.0", "bin",
@@ -99,7 +107,7 @@ def find_ghdl(explicit=None):
     for path in candidates:
         if path and os.path.isfile(path):
             return path
-    sys.exit("ascal_stage_check: no ghdl found; install GHDL or set GHDL")
+    sys.exit("check_ascal_stage: no ghdl found; install GHDL or set GHDL")
 
 
 def read(path):
@@ -122,7 +130,7 @@ def stage_section():
         if inside:
             out.append(line)
     if not out:
-        sys.exit("ascal_stage_check: no ascal section in %s" % PATCH)
+        sys.exit("check_ascal_stage: no ascal section in %s" % PATCH)
     return out
 
 
@@ -151,7 +159,7 @@ def stage_hunks():
         if "p_hs" in added or "o_hs<=p_hs" in added or "p_r" in added:
             picked.append(hunk)
     if not picked:
-        sys.exit("ascal_stage_check: no stage hunks found in the patch")
+        sys.exit("check_ascal_stage: no stage hunks found in the patch")
     return header + [l for hunk in picked for l in hunk]
 
 
@@ -192,13 +200,14 @@ def build(work, name, root, hunks=None, mutate=None):
     return src
 
 
-def run(ghdl, work, name, src, gapped):
-    key = (name, gapped)
+def run(ghdl, work, name, src, gapped, vmode=0):
+    key = (name, gapped, vmode)
     if key in _CACHE:
         return _CACHE[key]
     _SEQ[0] += 1
-    obj = os.path.join(work, "obj%d-%s%s" % (_SEQ[0], name,
-                                              "-gap" if gapped else ""))
+    obj = os.path.join(work, "obj%d-%s%s-m%d" % (_SEQ[0], name,
+                                                  "-gap" if gapped else "",
+                                                  vmode))
     os.makedirs(obj)
     trace = os.path.join(obj, "trace.txt")
     steps = [
@@ -213,9 +222,10 @@ def run(ghdl, work, name, src, gapped):
             sys.exit("ghdl %s failed:\n%s" % (cmd[1], done.stdout[-4000:]))
     # the bench fills its window and the run is stopped there: with o_ce held low
     # one clock in four the same window takes a third longer to reach
+    stop = STOP_GAPPED if gapped else STOP_PLAIN
     cmd = [ghdl, "-r", "--std=93c", "--workdir=" + obj, "tb_ascal_stage",
-           "-gTRACE_FILE=" + trace, "--stop-time=" + STOP_GAPPED if gapped
-           else "--stop-time=" + STOP_PLAIN]
+           "-gTRACE_FILE=" + trace, "--stop-time=" + stop,
+           "-gVMODE=%d" % vmode]
     if gapped:
         cmd.insert(-1, "-gOCE_GAPPED=true")
     done = subprocess.run(cmd, stdout=subprocess.PIPE,
@@ -234,8 +244,8 @@ def run(ghdl, work, name, src, gapped):
     return rows
 
 
-def check(head, stage, gapped):
-    mode = "gapped o_ce" if gapped else "o_ce every clock"
+def check(head, stage, gapped, video="nearest"):
+    mode = "%s, %s" % (video, "gapped o_ce" if gapped else "o_ce every clock")
     if len(head) < 100 or len(stage) < 100:
         return ["%s: only %d/%d traced ticks" % (mode, len(head), len(stage))]
     payload = set(tuple(r) for r in head)
@@ -279,6 +289,12 @@ def main():
         stage_src = build(work, "stage", None, hunks)
         modes = (sys.argv[sys.argv.index("--modes") + 1].split(",")
                  if "--modes" in sys.argv else ["plain", "gapped"])
+        videos = (sys.argv[sys.argv.index("--video") + 1].split(",")
+                  if "--video" in sys.argv else ["nearest"])
+        for v in videos:
+            if v not in VIDEO:
+                sys.exit("unknown --video %r (have %s)"
+                         % (v, ", ".join(sorted(VIDEO))))
         if "--control" in sys.argv:
             # a stage that shifts the picture but carries the wrong pixels must
             # fail the same comparison the real stage passes
@@ -291,26 +307,29 @@ def main():
                 problems.append("control: a broken stage passed the check")
                 print("FAIL control")
         for gapped in [m == "gapped" for m in modes]:
-            head = run(ghdl, work, "head", head_src, gapped)
-            stage = run(ghdl, work, "stage", stage_src, gapped)
-            label = "gapped o_ce" if gapped else "o_ce every clock"
-            fails = check(head, stage, gapped)
-            if fails:
-                problems.extend(fails)
-                print("FAIL %s" % label)
-            else:
-                print("ok   %s: %d ticks, %d distinct samples"
-                      % (label, len(head),
-                         len(set(tuple(r) for r in head))))
+            for video in videos:
+                vmode = VIDEO[video]
+                head = run(ghdl, work, "head", head_src, gapped, vmode)
+                stage = run(ghdl, work, "stage", stage_src, gapped, vmode)
+                label = "%s, %s" % (video, "gapped o_ce" if gapped
+                                     else "o_ce every clock")
+                fails = check(head, stage, gapped, video)
+                if fails:
+                    problems.extend(fails)
+                    print("FAIL %s" % label)
+                else:
+                    print("ok   %s: %d ticks, %d distinct samples"
+                          % (label, len(head),
+                             len(set(tuple(r) for r in head))))
     finally:
         if not keep:
             shutil.rmtree(work, ignore_errors=True)
     if problems:
-        print("\nascal_stage_check: FAIL")
+        print("\ncheck_ascal_stage: FAIL")
         for p in problems:
             print("  " + p)
         return 1
-    print("\nascal_stage_check: PASS")
+    print("\ncheck_ascal_stage: PASS")
     return 0
 
 

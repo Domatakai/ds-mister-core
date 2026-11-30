@@ -2312,6 +2312,13 @@ verilator --lint-only -sv --top-module emu \
 # VERILATOR_ROOT=<sdk>/share/verilator and call verilator_bin directly. A
 # wrapper that dies before reaching Verilator at all ("Can't locate
 # Pod/Usage.pm" on a minimal Perl) is fixed the same way.
+
+# 23. ascal's output stage (VHDL, GHDL) — the tree's ascal against the
+#     unshipped output stage from docs/line-collector.patch: every output
+#     port one *enabled* pixel clock later, in a 1:1 clock and a gapped one,
+#     plus a control that must be rejected
+python tools/check_ascal_stage.py --modes plain --video nearest,bilinear
+python tools/check_ascal_stage.py --modes gapped --control
 ```
 
 The benches are compile-clean with **Icarus Verilog 14**, which enforces
@@ -2335,7 +2342,7 @@ functional coverage at all. It needs no vendor primitives (only
     https://github.com/ghdl/ghdl/releases  ->  ghdl-mcode-6.1.0-ucrt64.zip
     unpack into %LOCALAPPDATA%\ghdl-6.1.0   (no PATH change needed)
 
-`tools/ascal_stage_check.py` finds that copy, or `GHDL`, or `ghdl` on
+`tools/check_ascal_stage.py` finds that copy, or `GHDL`, or `ghdl` on
 `PATH`, builds two variants of the file and compares their traces:
 
     head   sys/ascal.vhd as the tree has it
@@ -2350,22 +2357,33 @@ the check is
 
     stage[i+1] == head[i]      all 2000 traced ticks, all eight fields
 
-run twice: with `o_ce` high every clock, and with it held low one clock in
-four. The second run is what makes "enabled" a measurement instead of a
-guess — a stage that counted clocks rather than enabled clocks fails it.
+`run_benches.py` takes it as two steps, and this is also how to run it by
+hand:
 
-    python tools/ascal_stage_check.py --control      # ~4 min, both modes
+    python tools/check_ascal_stage.py --modes plain --video nearest,bilinear
+    python tools/check_ascal_stage.py --modes gapped --control
+
+Each is under three minutes. The first covers the interpolator the core
+actually selects and then bilinear: ascal's `mode(2 downto 0)` picks the
+VSCAL mux, the core wires only nearest and polyphase, and without this the
+bilinear branch would be compiled and never taken. The second holds `o_ce`
+low one clock in four — which is what makes "enabled" a measurement
+instead of a guess, since a stage that counted clocks rather than enabled
+clocks fails it — and runs the control.
+
+    ok   nearest, o_ce every clock: 2000 ticks, 59 distinct samples
+    ok   bilinear, o_ce every clock: 2000 ticks, 403 distinct samples
     ok   control: a wrong stage is rejected
-    ok   o_ce every clock: 2000 ticks, 56 distinct samples
-    ok   gapped o_ce: 2000 ticks, 56 distinct samples
-    ascal_stage_check: PASS
+    ok   nearest, gapped o_ce: 2000 ticks, 58 distinct samples
+    check_ascal_stage: PASS
 
 The control is part of the claim: it rebuilds the stage with `o_hsv(10)`
 where the patch has `o_hsv(11)` and requires the comparison to reject it, so
 a comparison that passed on anything could not report PASS. The run also
 refuses a frozen picture — fewer than 50 distinct samples, `de` never
 asserting, or a constant rgb — so a stage that stopped the block would not
-pass either.
+pass either. `--video sharp,bicubic` runs the other two muxes the same way;
+they are not in the default steps because the core cannot select them.
 
 Two rewrites reach GHDL in both variants, listed at the top of the tool:
 ascal relies on unsigned wraparound in a handful of `(A - B + K) MOD K`
