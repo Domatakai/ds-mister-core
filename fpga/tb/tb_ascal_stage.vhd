@@ -46,7 +46,6 @@ entity tb_ascal_stage is
         IN_W        : natural := 48;
         IN_H        : natural := 24;
         N_FRAMES    : natural := 14;
-        PREROLL     : natural := 4;
         -- output geometry, so the same bench can upscale and downscale
         H_TOTAL     : natural := 160;
         H_SS        : natural := 140;
@@ -254,6 +253,23 @@ begin
         end if;
     end process oce;
 
+    -- the tool needs to know a gapped run was really gapped: every clock o_ce
+    -- is held low is counted, and 32 of them are reported once, so a flag that
+    -- never reached the entity fails the run instead of passing as a second
+    -- copy of the plain one
+    gap_counter : process(clk)
+        variable n : natural := 0;
+    begin
+        if rising_edge(clk) then
+            if o_ce = '0' then
+                n := n + 1;
+                if n = 32 then
+                    report "OCE low=" & integer'image(n);
+                end if;
+            end if;
+        end if;
+    end process gap_counter;
+
     dut : entity work.ascal
         generic map (
             MASK      => x"FF",
@@ -383,7 +399,6 @@ begin
         variable latency : natural := 0;   -- clocks before the first beat
         variable ra      : natural := 0;
         variable wa      : natural := 0;
-        variable cmds    : natural := 0;   -- read commands accepted
     begin
         if rising_edge(clk) then
             fb_cnt <= fb_cnt + 1;
@@ -404,7 +419,6 @@ begin
 
             if avl_read = '1' and avl_waitrequest = '0' and
                beats = 0 and latency = 0 then
-                cmds  := cmds + 1;
                 ra    := to_integer(unsigned(avl_address(10 downto 0))) mod MEM_WORDS;
                 beats := to_integer(unsigned(avl_burstcount));
                 if beats = 0 then

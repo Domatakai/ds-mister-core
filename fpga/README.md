@@ -2389,7 +2389,10 @@ bilinear: ascal's `mode(2 downto 0)` picks the
 VSCAL mux, the core wires only nearest and polyphase, and without this the
 bilinear branch would be compiled and never taken. The second holds `o_ce`
 low one clock in four — which is what makes "enabled" a measurement
-instead of a guess — and runs the control.
+instead of a guess — and runs the control in that clock. The bench
+counts the clocks it held low and the tool fails a gapped run that
+reports none, so a flag that never reached the entity cannot pass as
+gapped.
 
 The third is the other mode the core wires, and it needed coefficients to be
 testable at all: with `poly_a`/`poly_dw` left at zero the polyphase mux can
@@ -2436,10 +2439,9 @@ pass either.
 The last step is the two muxes the core cannot select, sharp bilinear and
 bicubic, and the stage carries them the same way nearest and bilinear:
 294 and 380 distinct samples over the same 2,000 ticks, 74 s for the
-pair. `--quick` is for iterating on the bench rather than for the claim:
-it traces 700 ticks and lowers the distinct-sample floor from 50 to 20 in
-proportion, which brings a single mux to 31-34 s and is why the four modes
-were checked that way before the full windows were measured.
+pair. `--modes plain --video nearest` alone is the quick check, at 31 s:
+a shorter window saves almost nothing, because analyse and elaborate
+are what a run costs, so there is no `--quick` window to offer.
 
 Two rewrites reach GHDL in both variants, listed at the top of the tool:
 ascal relies on unsigned wraparound in a handful of `(A - B + K) MOD K`

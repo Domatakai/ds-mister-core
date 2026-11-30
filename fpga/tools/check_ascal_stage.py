@@ -43,11 +43,11 @@ lines.
 
 Usage:  python tools/check_ascal_stage.py [--keep] [--ghdl PATH]
         [--modes plain|gapped] [--video nearest,bilinear] [--control]
-        [--geometry up|down] [--full-frame] [--stall] [--quick]
+        [--geometry up|down] [--full-frame] [--stall]
 
-`--quick` traces 700 ticks instead of 2,000 and lowers the distinct-sample
-floor from 50 to 20 in proportion. It is a smoke test for iterating on the
-bench, not the claim: the full steps are what say the stage is transparent.
+A single mux is the quick check: `--modes plain --video nearest` is 31 s.
+Shortening the trace saves almost nothing, because analyse and elaborate --
+not the simulation -- are what a run costs, so there is no quick window.
 """
 from __future__ import print_function
 
@@ -88,11 +88,6 @@ SIM_ONLY = [
     ("(o_hcpt - o_hmin       + OHRESH) MOD OHRESH",
      "(o_hcpt + OHRESH - o_hmin) MOD OHRESH"),
 ]
-
-# reference timings; run() derives the stop time from the trace window it is
-# asked for, so a frame-long trace needs no separate constant
-STOP_PLAIN = "172us"
-STOP_GAPPED = "225us"
 
 # mode(2 downto 0) of ascal's mux: the interpolators VSCAL can select
 VIDEO = {"nearest": 0, "bilinear": 1, "sharp": 2, "bicubic": 3, "poly": 4}
@@ -191,7 +186,7 @@ def stage_hunks():
 CONTROL = [("p_hs<=o_hsv(11);", "p_hs<=o_hsv(10);")]
 
 
-def build(work, name, root, hunks=None, mutate=None):
+def build(work, name, hunks=None, mutate=None):
     """Lay out one variant and return its ascal source path."""
     tree = os.path.join(work, name)
     os.makedirs(os.path.join(tree, "fpga", "sys"))
@@ -252,8 +247,6 @@ def run(ghdl, work, name, src, gapped, vmode=0, gens=None):
                               stderr=subprocess.STDOUT, text=True)
         if done.returncode != 0:
             sys.exit("ghdl %s failed:\n%s" % (cmd[1], done.stdout[-4000:]))
-    # the bench fills its window and the run is stopped there: with o_ce held low
-    # one clock in four the same window takes a third longer to reach
     # stop once the bench has filled its window; a gapped clock takes a third
     # longer to reach the same number of enabled ticks
     start = int(gens.get("TRACE_START", 14000))
@@ -272,6 +265,10 @@ def run(ghdl, work, name, src, gapped, vmode=0, gens=None):
                           stderr=subprocess.STDOUT, text=True)
     if gens.get("STALL_EVERY") and "STALL held=" not in done.stdout:
         sys.exit("the stub never held a read command: --stall did nothing")
+    # and the same for the clock: a gapped run that never held o_ce low would
+    # otherwise be a second copy of the plain one and still pass
+    if gapped and "OCE low=" not in done.stdout:
+        sys.exit("o_ce was never held low: the gapped clock did not arrive")
     err = [l for l in done.stdout.splitlines() if "error" in l.lower()]
     if err and not os.path.isfile(trace):
         sys.exit("simulation failed:\n%s" % "\n".join(err[:5]))
@@ -286,26 +283,33 @@ def run(ghdl, work, name, src, gapped, vmode=0, gens=None):
     return rows
 
 
-def check(head, stage, gapped, video="nearest", floor=50):
+def check(head, stage, expect, gapped, video="nearest"):
+    """Every guard, then the delay itself, over a window of `expect` ticks.
+
+    The count is asserted rather than compared: two traces that both stopped
+    early -- a stub deadlock does that to both variants at once -- would
+    otherwise agree on the prefix and pass.
+    """
     mode = "%s, %s" % (video, "gapped o_ce" if gapped else "o_ce every clock")
-    if len(head) < 100 or len(stage) < 100:
-        return ["%s: only %d/%d traced ticks" % (mode, len(head), len(stage))]
-    # a stage that stopped tracing, or that trailed the head by a line, would
-    # otherwise be compared only as far as it got and pass on the prefix
-    if abs(len(head) - len(stage)) > 1:
-        return ["%s: head traced %d ticks, stage %d"
-                % (mode, len(head), len(stage))]
+    if len(head) != expect:
+        return ["%s: head traced %d ticks, the window is %d"
+                % (mode, len(head), expect)]
+    if len(stage) not in (expect, expect - 1):
+        return ["%s: stage traced %d ticks, the window is %d"
+                % (mode, len(stage), expect)]
     payload = set(tuple(r) for r in head)
-    if len(payload) < floor:
-        return ["%s: outputs barely move (%d distinct samples, floor %d)"
-                % (mode, len(payload), floor)]
+    if len(payload) < 50:
+        return ["%s: outputs barely move (%d distinct samples)"
+                % (mode, len(payload))]
     if not any(r[0] == "1" for r in head):
         return ["%s: o_de never asserts" % mode]
     if len(set(r[5] + r[6] + r[7] for r in head)) < 20:
         return ["%s: rgb is a constant" % mode]
     bad = 0
     first = None
-    for i in range(1, min(len(head), len(stage))):
+    # every tick the stage did emit is compared, so a stage that ran longer
+    # than the head cannot leave its last tick unchecked
+    for i in range(1, len(stage)):
         if stage[i] != head[i - 1]:
             bad += 1
             if first is None:
@@ -316,7 +320,7 @@ def check(head, stage, gapped, video="nearest", floor=50):
             detail = ("\n  first at tick %d: head=%s stage=%s"
                       % (first[0], " ".join(first[1]), " ".join(first[2])))
         return ["%s: %d of %d ticks are not the head trace delayed by one"
-                % (mode, bad, len(head)) + detail]
+                % (mode, bad, len(stage) - 1) + detail]
     return []
 
 
@@ -333,8 +337,8 @@ def main():
     problems = []
     try:
         hunks = stage_hunks()
-        head_src = build(work, "head", None)
-        stage_src = build(work, "stage", None, hunks)
+        head_src = build(work, "head")
+        stage_src = build(work, "stage", hunks)
         modes = (sys.argv[sys.argv.index("--modes") + 1].split(",")
                  if "--modes" in sys.argv else ["plain", "gapped"])
         videos = (sys.argv[sys.argv.index("--video") + 1].split(",")
@@ -348,28 +352,30 @@ def main():
         if geometry not in GEOMETRY:
             sys.exit("unknown --geometry %r (have %s)"
                      % (geometry, ", ".join(sorted(GEOMETRY))))
-        quick = "--quick" in sys.argv
-        if quick and "--full-frame" in sys.argv:
-            sys.exit("--quick and --full-frame ask for different trace windows")
         extra = dict(GEOMETRY[geometry])
         if "--full-frame" in sys.argv:
             extra["TRACE_LEN"] = 11200
-        if quick:
-            extra["TRACE_LEN"] = 700
+        expect = int(extra.get("TRACE_LEN", 2000))
         if "--stall" in sys.argv:
             extra["STALL_EVERY"] = 64
             extra["STALL_LEN"] = 3
         if "--control" in sys.argv:
             # a stage that shifts the picture but carries the wrong pixels must
-            # fail the same comparison the real stage passes
-            bad_src = build(work, "control", None, hunks, CONTROL)
-            head = run(ghdl, work, "head", head_src, False)
-            bad = run(ghdl, work, "control", bad_src, False)
-            if check(head, bad, False):
-                say("ok   control: a wrong stage is rejected")
-            else:
-                problems.append("control: a broken stage passed the check")
-                say("FAIL control")
+            # fail the same comparison the real stage passes, and in the same
+            # clock -- a control that is only ever plain would not test a
+            # gapped run
+            bad_src = build(work, "control", hunks, CONTROL)
+            for gapped in [m == "gapped" for m in modes]:
+                head = run(ghdl, work, "head", head_src, gapped)
+                bad = run(ghdl, work, "control", bad_src, gapped)
+                label = "control, %s" % ("gapped o_ce" if gapped
+                                         else "o_ce every clock")
+                if check(head, bad, 2000, gapped):
+                    say("ok   %s: a wrong stage is rejected" % label)
+                else:
+                    problems.append("%s: a broken stage passed the check"
+                                    % label)
+                    say("FAIL %s" % label)
         for gapped in [m == "gapped" for m in modes]:
             for video in videos:
                 vmode = VIDEO[video]
@@ -383,18 +389,11 @@ def main():
                                      else "o_ce every clock")
                 if geometry != "up":
                     label = "%s, %s" % (label, geometry)
-                if "TRACE_LEN" in extra and not quick:
+                if "TRACE_LEN" in extra:
                     label = "%s, full frame" % label
-                if quick:
-                    label = "%s, quick" % label
                 if "STALL_EVERY" in extra:
                     label = "%s, stalls" % label
-                # the sample floor is a rate for a shorter window, and stays
-                # at 50 for a longer one: a frame-long trace does not have to
-                # be denser than a line-long one to be a moving picture
-                floor = min(50, max(20, 50 * int(extra.get("TRACE_LEN", 2000))
-                                        // 2000))
-                fails = check(head, stage, gapped, video, floor)
+                fails = check(head, stage, expect, gapped, video)
                 if fails:
                     problems.extend(fails)
                     say("FAIL %s" % label)

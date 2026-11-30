@@ -4488,8 +4488,10 @@ set (`p_r`, `p_g`, `p_b`, `p_hs`, `p_vs`, `p_de`, `p_vbl`, `p_brd`) loaded on
 the same enabled clock, and `o_r<=p_r` plus its seven siblings at the end of
 the process leave every output one pixel clock late and nothing else changed.
 Transparent by construction: one cycle of video delay, no new state, no reset.
-No bench compiles `ascal` -- it is VHDL and there is no ghdl here -- so the
-Quartus map is the only check it gets, and it maps with 0 errors.
+No bench compiled `ascal` when this fit was run -- it is VHDL and there was
+no ghdl on the machine then -- so the Quartus map was the only check it
+got; `tb/tb_ascal_stage.vhd` is that check now (README, *ascal's output
+stage*), and the map still gives 0 errors.
 
 | tree | seed | LABs | ALMs | regs | `emu` setup | `pll_hdmi` | worst path |
 |---|---|---|---|---|---|---|---|
