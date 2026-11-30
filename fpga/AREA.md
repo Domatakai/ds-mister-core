@@ -4478,7 +4478,7 @@ the next change worth a fit was one that adds a register rather than one that
 asks the fitter to look harder. *An output stage in `ascal`* below is that
 change, and it still fails the second seed.
 
-### An output stage in `ascal`: green at seed 4, red at seed 2 (2026-11-29)
+### An output stage in `ascal`: green at three seeds, red at the pair
 
 Two measurements say the video domain has no depth left to remove: its worst
 paths are near-ties inside `ascal` and the shadowmask, and an identical tree
@@ -4493,25 +4493,38 @@ Quartus map is the only check it gets, and it maps with 0 errors.
 
 | tree | seed | LABs | ALMs | regs | `emu` setup | `pll_hdmi` | worst path |
 |---|---|---|---|---|---|---|---|
-| shipped (`nds-hdr-s4`) | 4 | 4,191 | 40,283 | 38,144 | -5.300 | **+0.038** | `sm_d1` RAM -> `vga_out` RAM |
-| output stage (`nds-cepipe`) | 4 | 4,128 | 37,905 | 36,994 | -5.869 | **+0.092** | `ascal` `o_hbcpt[2]` -> `o_fload[0]` |
 | shipped (`nds-ship-s2`) | 2 | 4,191 | 40,325 | 38,185 | -4.969 | **-0.526** | `ascal` poly phase |
+| shipped (`nds-hdr-s4`) | 4 | 4,191 | 40,283 | 38,144 | -5.300 | **+0.038** | `sm_d1` RAM -> `vga_out` RAM |
+| shipped (`nds-ship-s5`) | 5 | 4,190 | 40,200 | 38,258 | -4.764 | **-0.066** | `osd` mux |
+| output stage (`nds-cepipe-s1`) | 1 | 4,149 | 37,981 | 37,138 | -5.832 | **+0.215** | `ascal` `o_b[4]` -> `sm_d1` RAM |
 | output stage (`nds-cepipe-s2`) | 2 | 4,108 | 37,999 | 37,032 | -5.728 | **-0.032** | `sm_de2` RAM -> `hdmi_osd` `multiscan[1]` |
+| output stage (`nds-cepipe`) | 4 | 4,128 | 37,905 | 36,994 | -5.869 | **+0.092** | `ascal` `o_hbcpt[2]` -> `o_fload[0]` |
+| output stage (`nds-cepipe-s5`) | 5 | 4,122 | 37,955 | 37,098 | -6.093 | **+0.046** | `ascal` `o_acpt4[3]` -> `o_hpixs.b[1]` |
 
-Verdict: it does not ship. Green at seed 4, red at seed 2 -- the pair the seed
-policy exists to stop -- so the stage goes into
-`fpga/docs/line-collector.patch` with the rest of the unshipped work and out of
-the tree.
+Verdict: it does not ship, by the rule as written. Green at seeds 1, 4 and 5,
+red at seed 2 by 32 ps -- and seed 2 is the declared confirmation -- so the
+stage stays in `fpga/docs/line-collector.patch` with the rest of the unshipped
+work. Counting three green seeds and calling it a pass would be the seed hunt
+the policy forbids; what the fourth fit changes is what the failure looks
+like.
 
-What the pair is worth is the size of the seed-2 failure: 0.032 against 0.526
-on the shipped tree, sixteen times smaller, and the spread between this tree's
-own two seeds is 0.124 ns against 0.564. Both fits fail on a different path --
-`ascal` internals at seed 4, the shadowmask into the OSD mux at seed 2 -- so
-nothing was fixed in place; the domain moved as a whole. That is the first
-change recorded here to move the seed-2 number by more than half a nanosecond,
-and it repeats the retiming result from the other direction: the failures are
-relocatable, which is what a domain ruled by placement looks like, and no
-single path in it is the thing to attack.
+What four seeds say that two could not. The stage's own spread is 0.247 ns
+across 1, 2, 4 and 5, against 0.564 across the shipped tree's three, and its
+worst seed violates by 0.032 where the shipped tree's worst violates by 0.526.
+Green at three of four against the shipped tree's one of three -- and the seed
+that fails does not fail on the shipped tree's path: `sm_de2` RAM into
+`hdmi_osd`'s `multiscan[1]`, where the shipped tree's seed-2 failure is inside
+`ascal`'s poly phase. Every seed has its own worst path: `ascal` `o_b[4]` into
+the shadowmask RAM at seed 1, `ascal` `o_acpt4[3]` into `o_hpixs.b[1]` at seed
+5. Nothing is being fixed in place; the domain moves as a whole and now moves
+it 0.215 ns at its best seed, which is the placement thesis again with a tree
+that survives three placements out of four.
+
+It also prices the next attempt. The pair fails by 32 ps on one path that is
+now named, so the change worth a fit is not another general stage but a
+register where `sm_de2` meets the OSD mux -- and if that cannot be made
+transparent, the honest reading is that this tree is good enough for every
+release except a seed-2 one, which is a policy question and not an RTL one.
 
 The counters stay unreadable. ALMs -2,378 and registers -1,150 against the
 shipped tree for 29 added registers is not a saving; it is the fitter packing

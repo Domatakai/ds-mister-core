@@ -1156,8 +1156,9 @@ the fit, so the rule is:
 The shipped tree does not meet the rule yet: it is green at seed 4 (+0.038)
 and red at seed 2 (-0.526), so the current release stands as a recorded
 exception, not as a passing pair, until a tree reads green at both. The nearest
-miss is ascal's output stage at +0.092 and -0.032 (AREA.md, *An output stage in
-`ascal`*): red at the confirmation seed, so it waits in
+miss is ascal's output stage, now fitted at four seeds: green at 1, 4 and 5
+(+0.215, +0.092, +0.046), red at 2 by 0.032 (AREA.md, *An output stage in
+`ascal`*). It still fails the pair, so it waits in
 `fpga/docs/line-collector.patch` like the rest.
 
 The spread also sets what a measurement may claim. A change is resolved only
