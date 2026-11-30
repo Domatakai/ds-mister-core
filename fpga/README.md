@@ -2330,6 +2330,10 @@ python tools/check_ascal_stage.py --modes plain --video poly \
 #     forces the nearest mux and the copy has to reduce instead of extend
 python tools/check_ascal_stage.py --modes plain --geometry down \
            --full-frame --stall
+
+# 26. the other two VSCAL muxes -- sharp bilinear and bicubic -- which the
+#     core cannot select but the stage still has to carry unchanged
+python tools/check_ascal_stage.py --modes plain --video sharp,bicubic
 ```
 
 The benches are compile-clean with **Icarus Verilog 14**, which enforces
@@ -2368,7 +2372,7 @@ the check is
 
     stage[i+1] == head[i]      all 2000 traced ticks, all eight fields
 
-`run_benches.py` takes it as four steps, and this is also how to run it by
+`run_benches.py` takes it as five steps, and this is also how to run it by
 hand:
 
     python tools/check_ascal_stage.py --modes plain --video nearest,bilinear
@@ -2377,9 +2381,11 @@ hand:
            --full-frame --stall
     python tools/check_ascal_stage.py --modes plain --geometry down \
            --full-frame --stall
+    python tools/check_ascal_stage.py --modes plain --video sharp,bicubic
 
-Each is under three minutes. The first covers the interpolator the core
-actually selects and then bilinear: ascal's `mode(2 downto 0)` picks the
+Each is under three minutes; the sharp/bicubic step is 74 s for both. The
+first covers the interpolator the core actually selects and then
+bilinear: ascal's `mode(2 downto 0)` picks the
 VSCAL mux, the core wires only nearest and polyphase, and without this the
 bilinear branch would be compiled and never taken. The second holds `o_ce`
 low one clock in four — which is what makes "enabled" a measurement
@@ -2425,8 +2431,15 @@ where the patch has `o_hsv(11)` and requires the comparison to reject it, so
 a comparison that passed on anything could not report PASS. The run also
 refuses a frozen picture — fewer than 50 distinct samples, `de` never
 asserting, or a constant rgb — so a stage that stopped the block would not
-pass either. `--video sharp,bicubic` runs the other two muxes the same way;
-they are not in the default steps because the core cannot select them.
+pass either.
+
+The last step is the two muxes the core cannot select, sharp bilinear and
+bicubic, and the stage carries them the same way nearest and bilinear:
+294 and 380 distinct samples over the same 2,000 ticks, 74 s for the
+pair. `--quick` is for iterating on the bench rather than for the claim:
+it traces 700 ticks and lowers the distinct-sample floor from 50 to 20 in
+proportion, which brings a single mux to 31-34 s and is why the four modes
+were checked that way before the full windows were measured.
 
 Two rewrites reach GHDL in both variants, listed at the top of the tool:
 ascal relies on unsigned wraparound in a handful of `(A - B + K) MOD K`

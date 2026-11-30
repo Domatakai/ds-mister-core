@@ -4526,7 +4526,26 @@ register where `sm_de2` meets the OSD mux -- and if that cannot be made
 transparent, the honest reading is that this tree is good enough for every
 release except a seed-2 one, which is a policy question and not an RTL one.
 
-The counters stay unreadable. ALMs -2,378 and registers -1,150 against the
-shipped tree for 29 added registers is not a saving; it is the fitter packing
-the same logic into ALM inputs and BRAM, the same accounting that turned
-retiming off into -2,214 registers above.
+The counters stay unexplained, and the record should say what is and is not
+known about them. The stage adds 29 registers and no logic; the fits report
+1,150 fewer registers at seed 4 and 1,153 fewer at seed 2 -- 38,144 to
+36,994 and 38,185 to 37,032 -- with 2,378 and 2,326 fewer ALMs. The two
+seeds agree to within three registers, so the delta belongs to the netlist
+rather than to placement, and it is forty times the register count the
+change adds: it is not the stage's own flops on either side. The patch
+adds those flops and the `o_ce` -> `o_ce2` copy, and nothing else.
+
+Swings that size do not need an RTL change. Turning
+`PHYSICAL_SYNTHESIS_REGISTER_RETIMING` off on the shipped tree moved 2,214
+registers and 2,892 ALMs at one seed, on a QSF line that adds and removes no
+logic. The reading that fits both is the fitter's own bookkeeping -- ALM
+register packing, and the retiming it is allowed to do -- rather than a
+decision inside `ascal`. That is a reading, not a measurement.
+
+The measurement that would settle it is a diff of two map reports' *Resource
+Utilization by Entity* table: `ascal` should read +29 and every other row 0,
+and a row that moves is the block to look at. It was not taken while the two
+trees existed, and the fit directories have since been pruned with the rest
+of the staged trees, so the number stands as a recorded observation with its
+attribution pending. The next stage fit should run `quartus_map NDS` on both
+trees first and keep both reports beside the rows above.

@@ -43,7 +43,11 @@ lines.
 
 Usage:  python tools/check_ascal_stage.py [--keep] [--ghdl PATH]
         [--modes plain|gapped] [--video nearest,bilinear] [--control]
-        [--geometry up|down] [--full-frame] [--stall]
+        [--geometry up|down] [--full-frame] [--stall] [--quick]
+
+`--quick` traces 700 ticks instead of 2,000 and lowers the distinct-sample
+floor from 50 to 20 in proportion. It is a smoke test for iterating on the
+bench, not the claim: the full steps are what say the stage is transparent.
 """
 from __future__ import print_function
 
@@ -219,6 +223,13 @@ def build(work, name, root, hunks=None, mutate=None):
     return src
 
 
+def say(line):
+    """One line, flushed: a step the runner kills at its time limit still
+    leaves its log readable instead of an empty file."""
+    sys.stdout.write(line + "\n")
+    sys.stdout.flush()
+
+
 def run(ghdl, work, name, src, gapped, vmode=0, gens=None):
     gens = dict(gens or {})
     gens["VMODE"] = vmode
@@ -275,13 +286,19 @@ def run(ghdl, work, name, src, gapped, vmode=0, gens=None):
     return rows
 
 
-def check(head, stage, gapped, video="nearest"):
+def check(head, stage, gapped, video="nearest", floor=50):
     mode = "%s, %s" % (video, "gapped o_ce" if gapped else "o_ce every clock")
     if len(head) < 100 or len(stage) < 100:
         return ["%s: only %d/%d traced ticks" % (mode, len(head), len(stage))]
+    # a stage that stopped tracing, or that trailed the head by a line, would
+    # otherwise be compared only as far as it got and pass on the prefix
+    if abs(len(head) - len(stage)) > 1:
+        return ["%s: head traced %d ticks, stage %d"
+                % (mode, len(head), len(stage))]
     payload = set(tuple(r) for r in head)
-    if len(payload) < 50:
-        return ["%s: outputs barely move (%d distinct samples)" % (mode, len(payload))]
+    if len(payload) < floor:
+        return ["%s: outputs barely move (%d distinct samples, floor %d)"
+                % (mode, len(payload), floor)]
     if not any(r[0] == "1" for r in head):
         return ["%s: o_de never asserts" % mode]
     if len(set(r[5] + r[6] + r[7] for r in head)) < 20:
@@ -311,8 +328,8 @@ def main():
     ghdl = find_ghdl(ghdl)
 
     work = tempfile.mkdtemp(prefix="ascal-stage-")
-    print("ghdl: %s" % ghdl)
-    print("work: %s" % work)
+    say("ghdl: %s" % ghdl)
+    say("work: %s" % work)
     problems = []
     try:
         hunks = stage_hunks()
@@ -331,9 +348,14 @@ def main():
         if geometry not in GEOMETRY:
             sys.exit("unknown --geometry %r (have %s)"
                      % (geometry, ", ".join(sorted(GEOMETRY))))
+        quick = "--quick" in sys.argv
+        if quick and "--full-frame" in sys.argv:
+            sys.exit("--quick and --full-frame ask for different trace windows")
         extra = dict(GEOMETRY[geometry])
         if "--full-frame" in sys.argv:
             extra["TRACE_LEN"] = 11200
+        if quick:
+            extra["TRACE_LEN"] = 700
         if "--stall" in sys.argv:
             extra["STALL_EVERY"] = 64
             extra["STALL_LEN"] = 3
@@ -344,10 +366,10 @@ def main():
             head = run(ghdl, work, "head", head_src, False)
             bad = run(ghdl, work, "control", bad_src, False)
             if check(head, bad, False):
-                print("ok   control: a wrong stage is rejected")
+                say("ok   control: a wrong stage is rejected")
             else:
                 problems.append("control: a broken stage passed the check")
-                print("FAIL control")
+                say("FAIL control")
         for gapped in [m == "gapped" for m in modes]:
             for video in videos:
                 vmode = VIDEO[video]
@@ -361,27 +383,34 @@ def main():
                                      else "o_ce every clock")
                 if geometry != "up":
                     label = "%s, %s" % (label, geometry)
-                if "TRACE_LEN" in extra:
+                if "TRACE_LEN" in extra and not quick:
                     label = "%s, full frame" % label
+                if quick:
+                    label = "%s, quick" % label
                 if "STALL_EVERY" in extra:
                     label = "%s, stalls" % label
-                fails = check(head, stage, gapped, video)
+                # the sample floor is a rate for a shorter window, and stays
+                # at 50 for a longer one: a frame-long trace does not have to
+                # be denser than a line-long one to be a moving picture
+                floor = min(50, max(20, 50 * int(extra.get("TRACE_LEN", 2000))
+                                        // 2000))
+                fails = check(head, stage, gapped, video, floor)
                 if fails:
                     problems.extend(fails)
-                    print("FAIL %s" % label)
+                    say("FAIL %s" % label)
                 else:
-                    print("ok   %s: %d ticks, %d distinct samples"
-                          % (label, len(head),
-                             len(set(tuple(r) for r in head))))
+                    say("ok   %s: %d ticks, %d distinct samples"
+                        % (label, len(head),
+                           len(set(tuple(r) for r in head))))
     finally:
         if not keep:
             shutil.rmtree(work, ignore_errors=True)
     if problems:
-        print("\ncheck_ascal_stage: FAIL")
+        say("\ncheck_ascal_stage: FAIL")
         for p in problems:
-            print("  " + p)
+            say("  " + p)
         return 1
-    print("\ncheck_ascal_stage: PASS")
+    say("\ncheck_ascal_stage: PASS")
     return 0
 
 
