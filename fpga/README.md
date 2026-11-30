@@ -2323,6 +2323,61 @@ so no bench depends on implicit-net tolerance.
 altera primitives) that Quartus accepts — they are framework files
 compiled by Quartus, not by this lint.
 
+### ascal's output stage (VHDL)
+
+Everything above is SystemVerilog under Icarus. `sys/ascal.vhd` is the
+framework's scaler, it is VHDL, and until now nothing in this tree compiled
+it — the binding block of the only clock domain that fails had no
+functional coverage at all. It needs no vendor primitives (only
+`ieee.std_logic_1164` and `ieee.numeric_std`), so GHDL takes it as it is:
+
+    choco and winget want admin; the release zip does not
+    https://github.com/ghdl/ghdl/releases  ->  ghdl-mcode-6.1.0-ucrt64.zip
+    unpack into %LOCALAPPDATA%\ghdl-6.1.0   (no PATH change needed)
+
+`tools/ascal_stage_check.py` finds that copy, or `GHDL`, or `ghdl` on
+`PATH`, builds two variants of the file and compares their traces:
+
+    head   sys/ascal.vhd as the tree has it
+    stage  the same file plus only the output stage's hunks from the
+           unshipped fpga/docs/line-collector.patch
+
+`tb/tb_ascal_stage.vhd` drives a 48x24 frame into a 112x56 window, answers
+the scaler's Avalon bursts from a 32 KB stub, and writes one line per
+enabled output clock: `tick de hs vs vbl brd r g b`. The stage's claim is
+that it delays every port by one enabled clock and changes nothing else, so
+the check is
+
+    stage[i+1] == head[i]      all 2000 traced ticks, all eight fields
+
+run twice: with `o_ce` high every clock, and with it held low one clock in
+four. The second run is what makes "enabled" a measurement instead of a
+guess — a stage that counted clocks rather than enabled clocks fails it.
+
+    python tools/ascal_stage_check.py --control      # ~4 min, both modes
+    ok   control: a wrong stage is rejected
+    ok   o_ce every clock: 2000 ticks, 56 distinct samples
+    ok   gapped o_ce: 2000 ticks, 56 distinct samples
+    ascal_stage_check: PASS
+
+The control is part of the claim: it rebuilds the stage with `o_hsv(10)`
+where the patch has `o_hsv(11)` and requires the comparison to reject it, so
+a comparison that passed on anything could not report PASS. The run also
+refuses a frozen picture — fewer than 50 distinct samples, `de` never
+asserting, or a constant rgb — so a stage that stopped the block would not
+pass either.
+
+Two rewrites reach GHDL in both variants, listed at the top of the tool:
+ascal relies on unsigned wraparound in a handful of `(A - B + K) MOD K`
+expressions and in `o_pshift<=o_off(0)-1`, and GHDL's range check aborts on
+the first cycle after reset, before the sizes are consistent. Each is
+rewritten into an algebraically identical form that cannot underflow;
+hardware wraps, so the value is the same.
+
+One more thing the bench had to get right: ascal's Avalon port is a burst
+master. A stub that answers one beat per read request stalls the scaler
+after its first word, and the picture never arrives.
+
 ## Controls
 
 Everything needed to play, including the touch screen, mapped from the

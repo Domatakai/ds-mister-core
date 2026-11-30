@@ -1,0 +1,421 @@
+--------------------------------------------------------------------------------
+-- tb_ascal_stage -- what ascal's output stage does to every output port.
+--
+-- ascal is VHDL and no other bench in this tree compiles it, so this is the
+-- block's only functional check. It does not model the scaler: it drives a
+-- small input frame, gives ascal a frame-buffer stub that answers reads, and
+-- writes one line to TRACE_FILE for every enabled output clock:
+--
+--     <tick> <de> <hs> <vs> <vbl> <brd> <r> <g> <b>
+--
+-- Tick counts enabled clocks only, so a stage that delays every port by one
+-- enabled clock shows up as "trace of A, shifted by one line, equals trace of
+-- B". fpga/tools/ascal_stage_check.py runs this twice -- once over the tree's
+-- ascal.vhd and once over the unshipped output stage -- and asserts exactly
+-- that, in both a 1:1 clock and a gapped o_ce, so the delay is proven to be
+-- one *enabled* clock rather than one clock.
+--
+--   ghdl -a ascal.vhd tb_ascal_stage.vhd
+--   ghdl -e tb_ascal_stage
+--   ghdl -r tb_ascal_stage -gTRACE_FILE=trace.txt --stop-time=250us
+--------------------------------------------------------------------------------
+library ieee;
+use ieee.std_logic_1164.all;
+use ieee.numeric_std.all;
+use std.textio.all;
+
+entity tb_ascal_stage is
+    generic (
+        TRACE_FILE  : string  := "trace.txt";
+        TRACE_START : natural := 20000;   -- enabled ticks to skip first
+        TRACE_LEN   : natural := 2000;   -- enabled ticks to record
+        OCE_GAPPED  : boolean := false;  -- hold o_ce low one cycle in four
+        IN_W        : natural := 48;
+        IN_H        : natural := 24;
+        N_FRAMES    : natural := 14;
+        PREROLL     : natural := 4
+    );
+end entity tb_ascal_stage;
+
+architecture sim of tb_ascal_stage is
+
+    constant CLK_PERIOD : time    := 10 ns;
+
+    -- ascal's geometry ports are 12-bit naturals; an unconstrained natural
+    -- actual does not match their subtype, so the bench uses the same one
+    subtype nat12 is natural range 0 to 4095;
+    constant MEM_WORDS  : natural := 2048;
+
+    type mem_array is array (0 to MEM_WORDS - 1) of std_logic_vector(127 downto 0);
+
+    function init_mem return mem_array is
+        variable m : mem_array;
+    begin
+        for k in 0 to MEM_WORDS - 1 loop
+            m(k) := std_logic_vector(to_unsigned((k * 7919 + 3) mod 65521, 128));
+        end loop;
+        return m;
+    end function init_mem;
+
+    function sl (v : std_logic) return string is
+    begin
+        if v = '1' then
+            return "1";
+        else
+            return "0";
+        end if;
+    end function sl;
+
+    signal clk : std_logic := '0';
+
+    -- input video
+    signal i_r, i_g, i_b          : unsigned(7 downto 0) := (others => '0');
+    signal i_hs, i_vs, i_fl, i_de : std_logic := '1';
+    signal i_ce                   : std_logic := '1';
+
+    -- output video
+    signal o_r, o_g, o_b                  : unsigned(7 downto 0);
+    signal o_hs, o_vs, o_de, o_vbl, o_brd : std_logic;
+    signal o_ce                           : std_logic := '1';
+    signal o_lltune                       : unsigned(15 downto 0);
+
+    signal reset_na : std_logic := '0';
+
+    -- output geometry: a 64x32 window inside a 96x40 frame
+    signal htotal : nat12 := 160;
+    signal hsstart : nat12 := 140;
+    signal hsend : nat12 := 148;
+    signal hdisp : nat12 := 128;
+    signal hmin : nat12 := 16;
+    signal hmax : nat12 := 127;
+    signal vtotal : nat12 := 70;
+    signal vsstart : nat12 := 66;
+    signal vsend : nat12 := 68;
+    signal vdisp : nat12 := 64;
+    signal vmin : nat12 := 8;
+    signal vmax : nat12 := 63;
+
+    signal run        : std_logic := '1';
+    signal freeze     : std_logic := '0';
+    signal mode       : unsigned(4 downto 0) := "10000"; -- no lowlat, nearest
+    signal bob_deint  : std_logic := '0';
+    signal vrr        : std_logic := '0';
+    signal vrrmax : nat12 := 71;
+    signal swblack    : std_logic := '0';
+    signal format     : unsigned(1 downto 0) := "01";
+    signal o_border   : unsigned(23 downto 0) := x"102030";
+
+    -- frame buffer parameters
+    signal o_fb_ena    : std_logic := '1';
+    signal o_fb_hsize  : nat12 := 64;
+    signal o_fb_vsize  : nat12 := 32;
+    signal o_fb_format : unsigned(5 downto 0) := "000100";
+    signal o_fb_base   : unsigned(31 downto 0) := x"2000_0000";
+    signal o_fb_stride : unsigned(13 downto 0) := to_unsigned(128, 14);
+
+    -- palette
+    signal pal1_clk, pal1_wr, pal_n, pal2_clk, pal2_wr : std_logic := '0';
+    signal pal1_dw, pal1_dr : unsigned(47 downto 0) := (others => '0');
+    signal pal1_a           : unsigned(6 downto 0)  := (others => '0');
+    signal pal2_dw, pal2_dr : unsigned(23 downto 0) := (others => '0');
+    signal pal2_a           : unsigned(7 downto 0)  := (others => '0');
+
+    -- input window
+    signal iauto  : std_logic := '1';
+    signal himin, himax, vimin, vimax : nat12 := 0;
+
+    -- polyphase coefficients (unused in nearest mode)
+    signal poly_clk : std_logic := '0';
+    signal poly_dw  : unsigned(9 downto 0) := (others => '0');
+    signal poly_a   : unsigned(11 downto 0) := (others => '0');
+    signal poly_wr  : std_logic := '0';
+
+    -- Avalon frame-buffer stub
+    signal avl_waitrequest   : std_logic := '0';
+    signal avl_readdata      : std_logic_vector(127 downto 0) := (others => '0');
+    signal avl_readdatavalid : std_logic := '0';
+    signal avl_burstcount    : std_logic_vector(7 downto 0);
+    signal avl_writedata     : std_logic_vector(127 downto 0);
+    signal avl_address       : std_logic_vector(15 downto 0);
+    signal avl_write         : std_logic;
+    signal avl_read          : std_logic;
+    signal avl_byteenable    : std_logic_vector(15 downto 0);
+
+    signal mem : mem_array := init_mem;
+
+begin
+
+    clk <= not clk after CLK_PERIOD / 2;
+
+    -- one input pixel every clock, at 1:1 with the output clock
+    i_ce     <= '1';
+    poly_clk <= clk;
+
+    -- the core runs with iauto='1': ascal measures the input frame from the
+    -- syncs it sees, so the bench does not preset a window
+    himin <= 0;
+    himax <= 0;
+    vimin <= 0;
+    vimax <= 0;
+
+    -- o_ce: every clock, or held low one clock in four
+    oce : process(clk)
+        variable n : natural := 0;
+    begin
+        if rising_edge(clk) and OCE_GAPPED then
+            if (n mod 4) = 3 then
+                o_ce <= '0';
+            else
+                o_ce <= '1';
+            end if;
+            n := n + 1;
+        end if;
+    end process oce;
+
+    dut : entity work.ascal
+        generic map (
+            MASK      => x"FF",
+            RAMBASE   => x"2000_0000",
+            RAMSIZE   => x"0000_1000",
+            INTER     => true,
+            HEADER    => true,
+            DOWNSCALE => true,
+            BYTESWAP  => true,
+            PALETTE   => true,
+            PALETTE2  => false,
+            ADAPTIVE  => false,
+            FRAC      => 8,
+            OHRES     => 4096,
+            IHRES     => 2048,
+            N_DW      => 128,
+            N_AW      => 16,
+            N_BURST   => 256
+        )
+        port map (
+            reset_na  => reset_na,
+            run       => run,
+            freeze    => freeze,
+            bob_deint => bob_deint,
+            mode      => mode,
+            format    => format,
+
+            i_clk => clk,
+            i_ce  => i_ce,
+            i_r   => i_r,
+            i_g   => i_g,
+            i_b   => i_b,
+            i_hs  => i_hs,
+            i_vs  => i_vs,
+            i_fl  => i_fl,
+            i_de  => i_de,
+            iauto => iauto,
+            himin => himin,
+            himax => himax,
+            vimin => vimin,
+            vimax => vimax,
+
+            i_hdmax => open,
+            i_vdmax => open,
+
+            o_clk    => clk,
+            o_ce     => o_ce,
+            o_r      => o_r,
+            o_g      => o_g,
+            o_b      => o_b,
+            o_hs     => o_hs,
+            o_vs     => o_vs,
+            o_de     => o_de,
+            o_vbl    => o_vbl,
+            o_brd    => o_brd,
+            o_lltune => o_lltune,
+            o_border => o_border,
+
+            htotal  => htotal,
+            hsstart => hsstart,
+            hsend   => hsend,
+            hdisp   => hdisp,
+            hmin    => hmin,
+            hmax    => hmax,
+            vtotal  => vtotal,
+            vsstart => vsstart,
+            vsend   => vsend,
+            vdisp   => vdisp,
+            vmin    => vmin,
+            vmax    => vmax,
+            vrr     => vrr,
+            vrrmax  => vrrmax,
+            swblack => swblack,
+
+            o_fb_ena    => o_fb_ena,
+            o_fb_hsize  => o_fb_hsize,
+            o_fb_vsize  => o_fb_vsize,
+            o_fb_format => o_fb_format,
+            o_fb_base   => o_fb_base,
+            o_fb_stride => o_fb_stride,
+
+            pal1_clk => pal1_clk,
+            pal1_dw  => pal1_dw,
+            pal1_dr  => pal1_dr,
+            pal1_a   => pal1_a,
+            pal1_wr  => pal1_wr,
+            pal_n    => pal_n,
+            pal2_clk => pal2_clk,
+            pal2_dw  => pal2_dw,
+            pal2_dr  => pal2_dr,
+            pal2_a   => pal2_a,
+            pal2_wr  => pal2_wr,
+
+            poly_clk => poly_clk,
+            poly_dw  => poly_dw,
+            poly_a   => poly_a,
+            poly_wr  => poly_wr,
+
+            avl_clk           => clk,
+            avl_waitrequest   => avl_waitrequest,
+            avl_readdata      => avl_readdata,
+            avl_readdatavalid => avl_readdatavalid,
+            avl_burstcount    => avl_burstcount,
+            avl_writedata     => avl_writedata,
+            avl_address       => avl_address,
+            avl_write         => avl_write,
+            avl_read          => avl_read,
+            avl_byteenable    => avl_byteenable
+        );
+
+    ----------------------------------------------------------------------------
+    -- frame-buffer stub: a RAM that takes writes and answers reads in 2 clocks
+    ----------------------------------------------------------------------------
+    fb : process(clk)
+        -- Avalon: a read command carries avl_burstcount beats; ascal keeps the
+        -- port busy until the whole burst has come back, so the stub has to
+        -- answer every beat or the scaler waits forever after the first.
+        variable beats   : natural := 0;   -- beats still to deliver
+        variable latency : natural := 0;   -- clocks before the first beat
+        variable ra      : natural := 0;
+        variable wa      : natural := 0;
+    begin
+        if rising_edge(clk) then
+            avl_readdatavalid <= '0';
+            avl_waitrequest   <= '0';
+
+            if avl_write = '1' then
+                wa := to_integer(unsigned(avl_address(10 downto 0))) mod MEM_WORDS;
+                mem(wa) <= avl_writedata;
+            end if;
+
+            if avl_read = '1' and beats = 0 and latency = 0 then
+                ra      := to_integer(unsigned(avl_address(10 downto 0))) mod MEM_WORDS;
+                beats   := to_integer(unsigned(avl_burstcount));
+                if beats = 0 then
+                    beats := 1;
+                end if;
+                latency := 2;
+            end if;
+
+            if latency > 0 then
+                latency := latency - 1;
+            elsif beats > 0 then
+                avl_readdata      <= mem(ra);
+                avl_readdatavalid <= '1';
+                ra    := (ra + 1) mod MEM_WORDS;
+                beats := beats - 1;
+            end if;
+        end if;
+    end process fb;
+
+    ----------------------------------------------------------------------------
+    -- stimulus: line-synchronous frames of a walking pattern
+    ----------------------------------------------------------------------------
+    stim : process
+    begin
+        reset_na <= '0';
+        i_hs <= '1';
+        i_vs <= '1';
+        i_de <= '0';
+        i_r  <= x"00";
+        i_g  <= x"00";
+        i_b  <= x"00";
+        wait for 20 * CLK_PERIOD;
+        reset_na <= '1';
+
+        -- Idle input for two output frames before the first one arrives: ascal
+        -- measures the incoming size from its syncs and loads it at an output
+        -- VS, so a frame that ends before the scaler has swept once starts a
+        -- copy with a size of zero. That is how the core is sequenced in
+        -- practice -- the scaler is up before the emulator's video is.
+        wait for 800 * CLK_PERIOD;
+
+        for frame in 0 to N_FRAMES - 1 loop
+
+            i_vs <= '0';
+            wait for 4 * CLK_PERIOD;
+            i_vs <= '1';
+
+            for y in 0 to IN_H - 1 loop
+                i_hs <= '0';
+                wait for 2 * CLK_PERIOD;
+                i_hs <= '1';
+
+                i_de <= '1';
+                for x in 0 to IN_W - 1 loop
+                    i_r <= to_unsigned((x * 3 + y * 5 + frame) mod 256, 8);
+                    i_g <= to_unsigned((x * 7 + y * 11) mod 256, 8);
+                    i_b <= to_unsigned((x * 13 + y * 17 + frame * 7) mod 256, 8);
+                    wait for CLK_PERIOD;
+                end loop;
+                i_de <= '0';
+                wait for 80 * CLK_PERIOD;
+            end loop;
+
+            wait for 200 * CLK_PERIOD;
+        end loop;
+
+        wait;
+    end process stim;
+
+    ----------------------------------------------------------------------------
+    -- trace: one line per enabled output clock
+    ----------------------------------------------------------------------------
+    trace : process(clk)
+        file     f        : text;
+        variable opened   : boolean := false;
+        variable finished : boolean := false;
+        variable l        : line;
+        variable cnt      : natural := 0;
+    begin
+        if rising_edge(clk) then
+            if o_ce = '1' and not finished then
+                cnt := cnt + 1;
+                if cnt > TRACE_START then
+                    if not opened then
+                        file_open(f, TRACE_FILE, write_mode);
+                        opened := true;
+                    end if;
+                    write(l, cnt);
+                    write(l, string'(" "));
+                    write(l, sl(o_de));
+                    write(l, string'(" "));
+                    write(l, sl(o_hs));
+                    write(l, string'(" "));
+                    write(l, sl(o_vs));
+                    write(l, string'(" "));
+                    write(l, sl(o_vbl));
+                    write(l, string'(" "));
+                    write(l, sl(o_brd));
+                    write(l, string'(" "));
+                    write(l, to_integer(o_r));
+                    write(l, string'(" "));
+                    write(l, to_integer(o_g));
+                    write(l, string'(" "));
+                    write(l, to_integer(o_b));
+                    writeline(f, l);
+                end if;
+                if cnt >= TRACE_START + TRACE_LEN then
+                    file_close(f);
+                    finished := true;
+                end if;
+            end if;
+        end if;
+    end process trace;
+
+end architecture sim;

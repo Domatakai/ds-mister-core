@@ -1,0 +1,318 @@
+#!/usr/bin/env python
+"""Check ascal's output stage against the tree it came from, in GHDL.
+
+The output stage in `docs/line-collector.patch` adds a shadow register to
+ascal's VSCAL process: every output port is written from `p_*` instead of
+directly from the interpolator mux. The claim is that this is transparent --
+every port one enabled clock later, nothing else.
+
+This tool tests that claim instead of arguing it. It builds two copies of
+ascal:
+
+  head   sys/ascal.vhd as the tree has it
+  stage  the same file with only the stage's hunks from the unshipped patch
+
+and runs `tb/tb_ascal_stage.vhd` against each. The bench drives a small input
+frame, traces one line per enabled output clock, and the traces are compared:
+
+    stage[i+1] == head[i]      for every traced tick, in every port
+
+once with o_ce high every clock and once with it held low one clock in four,
+so what is proven is a delay of one *enabled* clock rather than one clock.
+The run also has to show a moving picture (distinct pixels, de both ways),
+otherwise a stage that froze the block would pass.
+
+Two departures from the tree, both deliberate and both applied to the *same*
+source when two variants are compared:
+
+  * ascal relies on unsigned wraparound in a handful of `(A - B + K) MOD K`
+    expressions and in `o_pshift<=o_off(0)-1`, all naturals. Hardware wraps;
+    GHDL's range check aborts on the first cycle after reset, before the sizes
+    are consistent. SIM_ONLY rewrites each into an algebraically identical
+    form that cannot underflow (`A + K - B`), and guards the one assignment
+    whose result hardware wraps to 15 and nothing reads.
+  * the bench does not preset the input window: ascal measures the frame from
+    its syncs, as the core's `iauto='1'` does.
+
+Usage:  python tools/ascal_stage_check.py [--keep] [--ghdl PATH]
+"""
+from __future__ import print_function
+
+import io
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+FPGA = os.path.dirname(HERE)
+ASCAL = os.path.join(FPGA, "sys", "ascal.vhd")
+BENCH = os.path.join(FPGA, "tb", "tb_ascal_stage.vhd")
+PATCH = os.path.join(FPGA, "docs", "line-collector.patch")
+
+# the one thing hardware does that GHDL's range check will not
+SIM_ONLY = [
+    # o_pshift is a natural 0..15 and hardware wraps -1 to 15; the value is read
+    # only in sSHIFT, which is entered only when o_off(0)>0.
+    ("o_pshift<=o_off(0) -1;",
+     "IF o_off(0)>0 THEN o_pshift<=o_off(0)-1; END IF; -- sim-only"),
+    # (A - B + K) MOD K written as (A + K - B) MOD K: the same value for every
+    # natural A,B < K, and it cannot underflow while B is still being updated.
+    ("o_vacc_ini<=(o_vsize - o_ivsize + 8192) MOD 8192;",
+     "o_vacc_ini<=(o_vsize + 8192 - o_ivsize) MOD 8192; -- sim-only"),
+    ("i_vacc<=(i_vsize - i_ovsize + 8192) MOD 8192;",
+     "i_vacc<=(i_vsize + 8192 - i_ovsize) MOD 8192; -- sim-only"),
+    ("i_vacc<=(i_vacc + 2*i_ovsize - 2*i_vsize + 8192) MOD 8192;",
+     "i_vacc<=(i_vacc + 8192 + 2*i_ovsize - 2*i_vsize) MOD 8192; -- sim-only"),
+    ("i_hacc<=(i_hsize - i_ohsize + 8192) MOD 8192;",
+     "i_hacc<=(i_hsize + 8192 - i_ohsize) MOD 8192; -- sim-only"),
+    ("i_hacc<=(i_hacc + 2*i_ohsize - 2*i_hsize + 8192) MOD 8192;",
+     "i_hacc<=(i_hacc + 8192 + 2*i_ohsize - 2*i_hsize) MOD 8192; -- sim-only"),
+    ("(o_hcpt - o_v_hmin_adj + OHRESH) MOD OHRESH",
+     "(o_hcpt + OHRESH - o_v_hmin_adj) MOD OHRESH"),
+    ("(o_hcpt - o_hmin       + OHRESH) MOD OHRESH",
+     "(o_hcpt + OHRESH - o_hmin) MOD OHRESH"),
+]
+
+STOP_PLAIN = "250us"
+STOP_GAPPED = "340us"
+
+GHDL_DEFAULTS = [
+    os.path.join(os.environ.get("LOCALAPPDATA", ""), "ghdl-6.1.0", "bin",
+                 "ghdl.exe"),
+    "/usr/bin/ghdl",
+    "/usr/local/bin/ghdl",
+]
+
+
+_SEQ = [0]
+_CACHE = {}
+
+
+def find_ghdl(explicit=None):
+    candidates = [explicit, os.environ.get("GHDL")] + GHDL_DEFAULTS
+    which = shutil.which("ghdl")
+    if which:
+        candidates.append(which)
+    for path in candidates:
+        if path and os.path.isfile(path):
+            return path
+    sys.exit("ascal_stage_check: no ghdl found; install GHDL or set GHDL")
+
+
+def read(path):
+    with io.open(path, "r", newline="") as f:
+        return f.read()
+
+
+def write(path, text):
+    with io.open(path, "w", newline="") as f:
+        f.write(text)
+
+
+def stage_section():
+    """The ascal section of the unshipped patch, header and hunks."""
+    text = read(PATCH).replace("\r\n", "\n").split("\n")
+    out, inside = [], False
+    for line in text:
+        if line.startswith("diff --git "):
+            inside = line.endswith("a/fpga/sys/ascal.vhd b/fpga/sys/ascal.vhd")
+        if inside:
+            out.append(line)
+    if not out:
+        sys.exit("ascal_stage_check: no ascal section in %s" % PATCH)
+    return out
+
+
+def stage_hunks():
+    """Only the hunks that add the output stage.
+
+    The section carries the fill collector's video-timing change as well; the
+    stage's hunks are the ones whose added lines declare or use the shadow
+    registers.
+    """
+    lines = stage_section()
+    header = [l for l in lines if not l.startswith("@@")]
+    hunks, current = [], None
+    for line in lines:
+        if line.startswith("@@"):
+            if current is not None:
+                hunks.append(current)
+            current = [line]
+        elif current is not None:
+            current.append(line)
+    if current is not None:
+        hunks.append(current)
+    picked = []
+    for hunk in hunks:
+        added = "".join(l for l in hunk if l.startswith("+"))
+        if "p_hs" in added or "o_hs<=p_hs" in added or "p_r" in added:
+            picked.append(hunk)
+    if not picked:
+        sys.exit("ascal_stage_check: no stage hunks found in the patch")
+    return header + [l for hunk in picked for l in hunk]
+
+
+# a stage that compiles and looks right but no longer carries the same picture:
+# the control run has to reject it, or the check proves nothing
+CONTROL = [("p_hs<=o_hsv(11);", "p_hs<=o_hsv(10);")]
+
+
+def build(work, name, root, hunks=None, mutate=None):
+    """Lay out one variant and return its ascal source path."""
+    tree = os.path.join(work, name)
+    os.makedirs(os.path.join(tree, "fpga", "sys"))
+    src = os.path.join(tree, "fpga", "sys", "ascal.vhd")
+    text = read(ASCAL)
+    write(src, text)
+    if hunks:
+        diff = os.path.join(work, name + ".diff")
+        write(diff, "\n".join(hunks) + "\n")
+        cmd = ["patch", "-p1", "-d", tree, "-i", diff,
+               "--no-backup-if-mismatch"]
+        done = subprocess.run(cmd, stdout=subprocess.PIPE,
+                             stderr=subprocess.STDOUT, text=True)
+        if done.returncode != 0:
+            sys.exit("patch failed for %s:\n%s" % (name, done.stdout))
+        if "p_hs" not in read(src):
+            sys.exit("%s: patch applied but the stage is not in it" % name)
+    out = read(src)
+    for old, new in mutate or []:
+        if old not in out:
+            sys.exit("%s: control mutation marker not found" % name)
+        out = out.replace(old, new)
+    # the simulation-only rewrite, identical for both variants
+    for old, new in SIM_ONLY:
+        if old not in out:
+            sys.exit("%s: simulation rewrite marker not found" % name)
+        out = out.replace(old, new)
+    write(src, out)
+    return src
+
+
+def run(ghdl, work, name, src, gapped):
+    key = (name, gapped)
+    if key in _CACHE:
+        return _CACHE[key]
+    _SEQ[0] += 1
+    obj = os.path.join(work, "obj%d-%s%s" % (_SEQ[0], name,
+                                              "-gap" if gapped else ""))
+    os.makedirs(obj)
+    trace = os.path.join(obj, "trace.txt")
+    steps = [
+        [ghdl, "-a", "--std=93c", "--workdir=" + obj, src],
+        [ghdl, "-a", "--std=93c", "--workdir=" + obj, BENCH],
+        [ghdl, "-e", "--std=93c", "--workdir=" + obj, "tb_ascal_stage"],
+    ]
+    for cmd in steps:
+        done = subprocess.run(cmd, stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT, text=True)
+        if done.returncode != 0:
+            sys.exit("ghdl %s failed:\n%s" % (cmd[1], done.stdout[-4000:]))
+    # the bench fills its window and the run is stopped there: with o_ce held low
+    # one clock in four the same window takes a third longer to reach
+    cmd = [ghdl, "-r", "--std=93c", "--workdir=" + obj, "tb_ascal_stage",
+           "-gTRACE_FILE=" + trace, "--stop-time=" + STOP_GAPPED if gapped
+           else "--stop-time=" + STOP_PLAIN]
+    if gapped:
+        cmd.insert(-1, "-gOCE_GAPPED=true")
+    done = subprocess.run(cmd, stdout=subprocess.PIPE,
+                          stderr=subprocess.STDOUT, text=True)
+    err = [l for l in done.stdout.splitlines() if "error" in l.lower()]
+    if err and not os.path.isfile(trace):
+        sys.exit("simulation failed:\n%s" % "\n".join(err[:5]))
+    if not os.path.isfile(trace):
+        sys.exit("no trace written")
+    rows = []
+    for line in read(trace).splitlines():
+        parts = line.split()
+        if len(parts) == 9:
+            rows.append(parts[1:])
+    _CACHE[key] = rows
+    return rows
+
+
+def check(head, stage, gapped):
+    mode = "gapped o_ce" if gapped else "o_ce every clock"
+    if len(head) < 100 or len(stage) < 100:
+        return ["%s: only %d/%d traced ticks" % (mode, len(head), len(stage))]
+    payload = set(tuple(r) for r in head)
+    if len(payload) < 50:
+        return ["%s: outputs barely move (%d distinct samples)" % (mode, len(payload))]
+    if not any(r[0] == "1" for r in head):
+        return ["%s: o_de never asserts" % mode]
+    if len(set(r[5] + r[6] + r[7] for r in head)) < 20:
+        return ["%s: rgb is a constant" % mode]
+    bad = 0
+    first = None
+    for i in range(1, min(len(head), len(stage))):
+        if stage[i] != head[i - 1]:
+            bad += 1
+            if first is None:
+                first = (i, head[i - 1], stage[i])
+    if bad:
+        detail = ""
+        if first:
+            detail = ("\n  first at tick %d: head=%s stage=%s"
+                      % (first[0], " ".join(first[1]), " ".join(first[2])))
+        return ["%s: %d of %d ticks are not the head trace delayed by one"
+                % (mode, bad, len(head)) + detail]
+    return []
+
+
+def main():
+    keep = "--keep" in sys.argv
+    ghdl = None
+    if "--ghdl" in sys.argv:
+        ghdl = sys.argv[sys.argv.index("--ghdl") + 1]
+    ghdl = find_ghdl(ghdl)
+
+    work = tempfile.mkdtemp(prefix="ascal-stage-")
+    print("ghdl: %s" % ghdl)
+    print("work: %s" % work)
+    problems = []
+    try:
+        hunks = stage_hunks()
+        head_src = build(work, "head", None)
+        stage_src = build(work, "stage", None, hunks)
+        modes = (sys.argv[sys.argv.index("--modes") + 1].split(",")
+                 if "--modes" in sys.argv else ["plain", "gapped"])
+        if "--control" in sys.argv:
+            # a stage that shifts the picture but carries the wrong pixels must
+            # fail the same comparison the real stage passes
+            bad_src = build(work, "control", None, hunks, CONTROL)
+            head = run(ghdl, work, "head", head_src, False)
+            bad = run(ghdl, work, "control", bad_src, False)
+            if check(head, bad, False):
+                print("ok   control: a wrong stage is rejected")
+            else:
+                problems.append("control: a broken stage passed the check")
+                print("FAIL control")
+        for gapped in [m == "gapped" for m in modes]:
+            head = run(ghdl, work, "head", head_src, gapped)
+            stage = run(ghdl, work, "stage", stage_src, gapped)
+            label = "gapped o_ce" if gapped else "o_ce every clock"
+            fails = check(head, stage, gapped)
+            if fails:
+                problems.extend(fails)
+                print("FAIL %s" % label)
+            else:
+                print("ok   %s: %d ticks, %d distinct samples"
+                      % (label, len(head),
+                         len(set(tuple(r) for r in head))))
+    finally:
+        if not keep:
+            shutil.rmtree(work, ignore_errors=True)
+    if problems:
+        print("\nascal_stage_check: FAIL")
+        for p in problems:
+            print("  " + p)
+        return 1
+    print("\nascal_stage_check: PASS")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
