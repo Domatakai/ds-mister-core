@@ -457,10 +457,12 @@ begin
             end if;
 
             -- how often the scaler asks again before the last burst is done:
-            -- counted, not asserted, because the busy path is legal
+            -- counted, not asserted, because the busy path is legal. Reported
+            -- every 64 so the count is observable and the tool can print it
+            -- beside the trace instead of guessing from one line.
             if avl_read = '1' and avl_waitrequest = '1' and
                (beats > 0 or latency > 0) then
-                if busy_wait = 0 then
+                if (busy_wait mod 64) = 0 then
                     report "BURST busy=" & integer'image(busy_wait + 1);
                 end if;
                 busy_wait <= busy_wait + 1;

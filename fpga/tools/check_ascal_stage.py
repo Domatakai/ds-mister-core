@@ -48,13 +48,14 @@ and the shrink path the core does not take are run rather than compiled and
 never taken. `--full-frame` traces a whole output frame instead of a dozen
 lines.
 
-`--gap-len N` (1..3) makes each gap a run of N disabled clocks rather than
-one, so "one enabled clock" is measured across a stall the stage sits through,
-not only across a single clock it skips.
+`--gap-len N[,M]` (1..3) makes each gap a run of N disabled clocks rather
+than one, so "one enabled clock" is measured across a stall the stage sits
+through, not only across a single clock it skips. Two lengths in one run
+keep the guard from being tuned to a number.
 
 Usage:  python tools/check_ascal_stage.py [--keep] [--ghdl PATH]
         [--modes plain|gapped] [--video nearest,bilinear] [--control]
-        [--geometry up|down] [--full-frame] [--stall] [--gap-len N]
+        [--geometry up|down] [--full-frame] [--stall] [--gap-len N[,M]]
 
 A single mux is the quick check: `--modes plain --video nearest` is 31 s.
 Shortening the trace saves almost nothing, because analyse and elaborate --
@@ -306,8 +307,13 @@ def run(ghdl, work, name, src, gapped, vmode=0, gens=None):
         parts = line.split()
         if len(parts) == 9:
             rows.append(parts[1:])
-    _CACHE[key] = rows
-    return rows
+    # how many reads the stub held off because the previous burst was still
+    # coming back: legal, and worth printing so the back-pressure is visible
+    busy = 0
+    for m in re.findall(r"BURST busy=(\d+)", done.stdout):
+        busy = max(busy, int(m))
+    _CACHE[key] = (rows, busy)
+    return rows, busy
 
 
 def check(head, stage, expect, gapped, video="nearest"):
@@ -386,10 +392,12 @@ def main():
         if "--stall" in sys.argv:
             extra["STALL_EVERY"] = 64
             extra["STALL_LEN"] = 3
-        gap_len = (int(sys.argv[sys.argv.index("--gap-len") + 1])
-                   if "--gap-len" in sys.argv else 1)
-        if not 0 < gap_len < 4:
-            sys.exit("--gap-len must be 1..3")
+        gaps = ([int(g) for g in
+                 sys.argv[sys.argv.index("--gap-len") + 1].split(",")]
+                if "--gap-len" in sys.argv else [1])
+        for g in gaps:
+            if not 0 < g < 4:
+                sys.exit("--gap-len takes 1..3, comma separated")
         if "--control" in sys.argv:
             # a stage that shifts the picture but carries the wrong pixels must
             # fail the same comparison the real stage passes, and in the same
@@ -397,9 +405,9 @@ def main():
             # gapped run
             bad_src = build(work, "control", hunks, CONTROL)
             for gapped in [m == "gapped" for m in modes]:
-                gens = {"OCE_LOW": gap_len} if gapped else {}
-                head = run(ghdl, work, "head", head_src, gapped, gens=gens)
-                bad = run(ghdl, work, "control", bad_src, gapped, gens=gens)
+                gens = {"OCE_LOW": gaps[0]} if gapped else {}
+                head, _ = run(ghdl, work, "head", head_src, gapped, gens=gens)
+                bad, _ = run(ghdl, work, "control", bad_src, gapped, gens=gens)
                 label = "control, %s" % ("gapped o_ce" if gapped
                                          else "o_ce every clock")
                 if check(head, bad, 2000, gapped):
@@ -409,34 +417,41 @@ def main():
                                     % label)
                     say("FAIL %s" % label)
         for gapped in [m == "gapped" for m in modes]:
-            for video in videos:
-                vmode = VIDEO[video]
-                gens = dict(extra)
-                if gapped:
-                    gens["OCE_LOW"] = gap_len
-                if vmode >= 4:
-                    gens["POLY"] = "true"
-                head = run(ghdl, work, "head", head_src, gapped, vmode, gens)
-                stage = run(ghdl, work, "stage", stage_src, gapped, vmode,
-                            gens)
-                label = "%s, %s" % (video, "gapped o_ce" if gapped
-                                     else "o_ce every clock")
-                if geometry != "up":
-                    label = "%s, %s" % (label, geometry)
-                if "TRACE_LEN" in extra:
-                    label = "%s, full frame" % label
-                if "STALL_EVERY" in extra:
-                    label = "%s, stalls" % label
-                if gap_len > 1:
-                    label = "%s, %d-clock gaps" % (label, gap_len)
-                fails = check(head, stage, expect, gapped, video)
-                if fails:
-                    problems.extend(fails)
-                    say("FAIL %s" % label)
-                else:
-                    say("ok   %s: %d ticks, %d distinct samples"
-                        % (label, len(head),
-                           len(set(tuple(r) for r in head))))
+            # the gap length is a claim about a run of disabled clocks, so it is
+            # run as a list: a guard that only ever sees three would be a guard
+            # tuned to three
+            for gap in (gaps if gapped else [1]):
+                for video in videos:
+                    vmode = VIDEO[video]
+                    gens = dict(extra)
+                    if gapped:
+                        gens["OCE_LOW"] = gap
+                    if vmode >= 4:
+                        gens["POLY"] = "true"
+                    head, busy = run(ghdl, work, "head", head_src, gapped,
+                                     vmode, gens)
+                    stage, _ = run(ghdl, work, "stage", stage_src, gapped,
+                                   vmode, gens)
+                    label = "%s, %s" % (video, "gapped o_ce" if gapped
+                                         else "o_ce every clock")
+                    if geometry != "up":
+                        label = "%s, %s" % (label, geometry)
+                    if "TRACE_LEN" in extra:
+                        label = "%s, full frame" % label
+                    if "STALL_EVERY" in extra:
+                        label = "%s, stalls" % label
+                    if gap > 1:
+                        label = "%s, %d-clock gaps" % (label, gap)
+                    if busy:
+                        label = "%s, %d busy waits" % (label, busy)
+                    fails = check(head, stage, expect, gapped, video)
+                    if fails:
+                        problems.extend(fails)
+                        say("FAIL %s" % label)
+                    else:
+                        say("ok   %s: %d ticks, %d distinct samples"
+                            % (label, len(head),
+                               len(set(tuple(r) for r in head))))
     finally:
         if not keep:
             shutil.rmtree(work, ignore_errors=True)

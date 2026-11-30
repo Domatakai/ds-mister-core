@@ -4502,6 +4502,7 @@ stage*), and the map still gives 0 errors.
 | output stage (`nds-cepipe-s2`) | 2 | 4,108 | 37,999 | 37,032 | -5.728 | **-0.032** | `sm_de2` RAM -> `hdmi_osd` `multiscan[1]` |
 | output stage (`nds-cepipe`) | 4 | 4,128 | 37,905 | 36,994 | -5.869 | **+0.092** | `ascal` `o_hbcpt[2]` -> `o_fload[0]` |
 | output stage (`nds-cepipe-s5`) | 5 | 4,122 | 37,955 | 37,098 | -6.093 | **+0.046** | `ascal` `o_acpt4[3]` -> `o_hpixs.b[1]` |
+| output stage, retiming off (`nds-psx-stage`) | 4 | 4,142 | 37,516 | 35,975 | -6.564 | **-0.146** | `sm_d1` RAM -> `vga_out` RAM |
 
 Verdict: it does not ship, by the rule as written. Green at seeds 1, 4 and 5,
 red at seed 2 by 32 ps -- and seed 2 is the declared confirmation -- so the
@@ -4570,3 +4571,14 @@ row on the head tree and is absent on the stage tree, where `ascal` instead
 holds `altshift_taps:o_v_poly_phase_a2.t3_rtl_0` with the same counts. The
 two cancel in the total, which is why the design-level +31 is the number to
 quote and a row is not.
+
+The same knob on the stage tree is the control for that reading. One fit at
+seed 4 with `PHYSICAL_SYNTHESIS_REGISTER_RETIMING` off -- the last row of the
+table, 47 minutes -- moves 36,994 registers to 35,975 (-1,019) and 37,905
+ALMs to 37,516 (-389), 89 % of the -1,150, and costs 0.238 ns and the green:
+`pll_hdmi` goes from +0.092 to -0.146, landing on the shipped tree's own
+`sm_d1` RAM -> `vga_out` path. Turn the knob off on both trees and the stage
+is +45 registers (35,930 -> 35,975), the map's +31 plus fit-level packing.
+So the thousand-register delta is retiming, and the 1,150 is a loan retiming
+takes back -- with the margin that came with it, which is why the QSF line
+stays `ON`.
