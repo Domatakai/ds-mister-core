@@ -2319,6 +2319,17 @@ verilator --lint-only -sv --top-module emu \
 #     plus a control that must be rejected
 python tools/check_ascal_stage.py --modes plain --video nearest,bilinear
 python tools/check_ascal_stage.py --modes gapped --control
+
+# 24. the interpolators the core cannot select, a whole output frame, and a
+#     frame-buffer stub that holds every fourth burst: ascal has to tolerate
+#     both and the stage still has to be exactly one enabled clock behind
+python tools/check_ascal_stage.py --modes plain --video poly \
+           --full-frame --stall
+
+# 25. the same, shrinking: a 96x48 frame into an 80x40 window, where o_vdown
+#     forces the nearest mux and the copy has to reduce instead of extend
+python tools/check_ascal_stage.py --modes plain --geometry down \
+           --full-frame --stall
 ```
 
 The benches are compile-clean with **Icarus Verilog 14**, which enforces
@@ -2357,25 +2368,57 @@ the check is
 
     stage[i+1] == head[i]      all 2000 traced ticks, all eight fields
 
-`run_benches.py` takes it as two steps, and this is also how to run it by
+`run_benches.py` takes it as four steps, and this is also how to run it by
 hand:
 
     python tools/check_ascal_stage.py --modes plain --video nearest,bilinear
     python tools/check_ascal_stage.py --modes gapped --control
+    python tools/check_ascal_stage.py --modes plain --video poly \
+           --full-frame --stall
+    python tools/check_ascal_stage.py --modes plain --geometry down \
+           --full-frame --stall
 
 Each is under three minutes. The first covers the interpolator the core
 actually selects and then bilinear: ascal's `mode(2 downto 0)` picks the
 VSCAL mux, the core wires only nearest and polyphase, and without this the
 bilinear branch would be compiled and never taken. The second holds `o_ce`
 low one clock in four — which is what makes "enabled" a measurement
-instead of a guess, since a stage that counted clocks rather than enabled
-clocks fails it — and runs the control.
+instead of a guess — and runs the control.
+
+The third is the other mode the core wires, and it needed coefficients to be
+testable at all: with `poly_a`/`poly_dw` left at zero the polyphase mux can
+only output black, which is why this bench drove none before. `POLY` loads a
+flat Q8 kernel — 64 per tap, four taps summing to 256, so the
+interpolator reproduces its input — into both modes and all 256 phases.
+That step also traces a whole output frame (11,200 ticks instead of 2,000, so
+the copy boundary is inside the window) and refuses a frame-buffer command in
+3 clocks of every 64, because a stub that never asserts `avl_waitrequest` left
+ascal's back-pressure untested. The tool fails a stalled run when no command
+was actually refused, so "stalled" is a checked fact and not a flag that did
+nothing.
+
+Getting that right took two corrections, both worth keeping in the record.
+The first stall model held every Nth read from a register, one clock late:
+ascal accepted the command in the cycle the stall began and never got its
+data, so 125 distinct samples fell to 52 -- and the non-vacuity guard is what
+noticed. Avalon wants `avl_waitrequest` valid in the same clock as the
+command it refuses, so the stub drives it from a free-running window (3 of
+every 64) and both sides see it on the same edge; the picture came back at
+303.
+
+The fourth shrinks instead of growing — a 96x48 frame into an 80x40
+window, where `o_vdown` forces the nearest mux and the copy has to reduce.
+The bench's geometry is generics now, so this is the same bench, not a fork.
 
     ok   nearest, o_ce every clock: 2000 ticks, 59 distinct samples
     ok   bilinear, o_ce every clock: 2000 ticks, 403 distinct samples
     ok   control: a wrong stage is rejected
     ok   nearest, gapped o_ce: 2000 ticks, 58 distinct samples
     check_ascal_stage: PASS
+
+The two long steps print the same shape with `poly ... full frame, stalls` or
+`down ... full frame, stalls` in the label, at 303 and 261 distinct samples;
+they are trimmed here only to keep the column.
 
 The control is part of the claim: it rebuilds the stage with `o_hsv(10)`
 where the patch has `o_hsv(11)` and requires the comparison to reject it, so

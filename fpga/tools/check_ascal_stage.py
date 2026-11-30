@@ -34,12 +34,16 @@ source when two variants are compared:
   * the bench does not preset the input window: ascal measures the frame from
     its syncs, as the core's `iauto='1'` does.
 
-The bench selects the interpolator (`--video nearest,bilinear,sharp,bicubic`)
-and the clock (`--modes plain,gapped`), so the muxes the core does not wire
-still get run rather than being compiled and never taken.
+The bench selects the interpolator (`--video nearest,bilinear,sharp,bicubic,
+poly`), the clock (`--modes plain,gapped`), the geometry (`--geometry up,down`)
+and whether the frame-buffer stub ever stalls a burst (`--stall`), so the muxes
+and the shrink path the core does not take are run rather than compiled and
+never taken. `--full-frame` traces a whole output frame instead of a dozen
+lines.
 
 Usage:  python tools/check_ascal_stage.py [--keep] [--ghdl PATH]
         [--modes plain|gapped] [--video nearest,bilinear] [--control]
+        [--geometry up|down] [--full-frame] [--stall]
 """
 from __future__ import print_function
 
@@ -81,11 +85,26 @@ SIM_ONLY = [
      "(o_hcpt + OHRESH - o_hmin) MOD OHRESH"),
 ]
 
-STOP_PLAIN = "160us"
-STOP_GAPPED = "215us"
+# reference timings; run() derives the stop time from the trace window it is
+# asked for, so a frame-long trace needs no separate constant
+STOP_PLAIN = "172us"
+STOP_GAPPED = "225us"
 
 # mode(2 downto 0) of ascal's mux: the interpolators VSCAL can select
-VIDEO = {"nearest": 0, "bilinear": 1, "sharp": 2, "bicubic": 3}
+VIDEO = {"nearest": 0, "bilinear": 1, "sharp": 2, "bicubic": 3, "poly": 4}
+
+# the bench's output window and input frame are generics: 48x24 into 112x56 is
+# an upscale, and "down" is a 96x48 frame into 80x40, where o_vdown forces the
+# nearest mux and the copy has to shrink both axes
+GEOMETRY = {
+    "up": {},
+    "down": {"IN_W": 96, "IN_H": 48,
+             "H_TOTAL": 104, "H_SS": 92, "H_SE": 96, "H_DISP": 80,
+             "H_MIN": 8, "H_MAX": 79,
+             "V_TOTAL": 46, "V_SS": 43, "V_SE": 44, "V_DISP": 40,
+             "V_MIN": 4, "V_MAX": 39, "V_RR": 47,
+             "TRACE_START": 18000},
+}
 
 GHDL_DEFAULTS = [
     os.path.join(os.environ.get("LOCALAPPDATA", ""), "ghdl-6.1.0", "bin",
@@ -200,8 +219,10 @@ def build(work, name, root, hunks=None, mutate=None):
     return src
 
 
-def run(ghdl, work, name, src, gapped, vmode=0):
-    key = (name, gapped, vmode)
+def run(ghdl, work, name, src, gapped, vmode=0, gens=None):
+    gens = dict(gens or {})
+    gens["VMODE"] = vmode
+    key = (name, gapped, tuple(sorted(gens.items())))
     if key in _CACHE:
         return _CACHE[key]
     _SEQ[0] += 1
@@ -222,14 +243,24 @@ def run(ghdl, work, name, src, gapped, vmode=0):
             sys.exit("ghdl %s failed:\n%s" % (cmd[1], done.stdout[-4000:]))
     # the bench fills its window and the run is stopped there: with o_ce held low
     # one clock in four the same window takes a third longer to reach
-    stop = STOP_GAPPED if gapped else STOP_PLAIN
+    # stop once the bench has filled its window; a gapped clock takes a third
+    # longer to reach the same number of enabled ticks
+    start = int(gens.get("TRACE_START", 14000))
+    length = int(gens.get("TRACE_LEN", 2000))
+    ticks = start + length
+    if gapped:
+        ticks = ticks * 4 // 3 + 8
+    stop = "%dus" % (ticks / 100 + 12)
     cmd = [ghdl, "-r", "--std=93c", "--workdir=" + obj, "tb_ascal_stage",
-           "-gTRACE_FILE=" + trace, "--stop-time=" + stop,
-           "-gVMODE=%d" % vmode]
+           "-gTRACE_FILE=" + trace, "--stop-time=" + stop]
     if gapped:
         cmd.insert(-1, "-gOCE_GAPPED=true")
+    for k, v in sorted(gens.items()):
+        cmd.insert(-1, "-g%s=%s" % (k, v))
     done = subprocess.run(cmd, stdout=subprocess.PIPE,
                           stderr=subprocess.STDOUT, text=True)
+    if gens.get("STALL_EVERY") and "STALL held=" not in done.stdout:
+        sys.exit("the stub never held a read command: --stall did nothing")
     err = [l for l in done.stdout.splitlines() if "error" in l.lower()]
     if err and not os.path.isfile(trace):
         sys.exit("simulation failed:\n%s" % "\n".join(err[:5]))
@@ -295,6 +326,17 @@ def main():
             if v not in VIDEO:
                 sys.exit("unknown --video %r (have %s)"
                          % (v, ", ".join(sorted(VIDEO))))
+        geometry = (sys.argv[sys.argv.index("--geometry") + 1]
+                    if "--geometry" in sys.argv else "up")
+        if geometry not in GEOMETRY:
+            sys.exit("unknown --geometry %r (have %s)"
+                     % (geometry, ", ".join(sorted(GEOMETRY))))
+        extra = dict(GEOMETRY[geometry])
+        if "--full-frame" in sys.argv:
+            extra["TRACE_LEN"] = 11200
+        if "--stall" in sys.argv:
+            extra["STALL_EVERY"] = 64
+            extra["STALL_LEN"] = 3
         if "--control" in sys.argv:
             # a stage that shifts the picture but carries the wrong pixels must
             # fail the same comparison the real stage passes
@@ -309,10 +351,20 @@ def main():
         for gapped in [m == "gapped" for m in modes]:
             for video in videos:
                 vmode = VIDEO[video]
-                head = run(ghdl, work, "head", head_src, gapped, vmode)
-                stage = run(ghdl, work, "stage", stage_src, gapped, vmode)
+                gens = dict(extra)
+                if vmode >= 4:
+                    gens["POLY"] = "true"
+                head = run(ghdl, work, "head", head_src, gapped, vmode, gens)
+                stage = run(ghdl, work, "stage", stage_src, gapped, vmode,
+                            gens)
                 label = "%s, %s" % (video, "gapped o_ce" if gapped
                                      else "o_ce every clock")
+                if geometry != "up":
+                    label = "%s, %s" % (label, geometry)
+                if "TRACE_LEN" in extra:
+                    label = "%s, full frame" % label
+                if "STALL_EVERY" in extra:
+                    label = "%s, stalls" % label
                 fails = check(head, stage, gapped, video)
                 if fails:
                     problems.extend(fails)

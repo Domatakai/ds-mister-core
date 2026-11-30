@@ -15,6 +15,13 @@
 -- that, in both a 1:1 clock and a gapped o_ce, so the delay is proven to be
 -- one *enabled* clock rather than one clock.
 --
+-- Generics select the interpolator (VMODE), a flat polyphase coefficient
+-- load (POLY), the output geometry and trace window, and whether the
+-- frame-buffer stub holds read commands (STALL_EVERY/STALL_LEN). One bench
+-- therefore covers the upscale and the shrink, the muxes the core cannot
+-- select, a whole output frame, and a scaler whose reads are not answered
+-- on the clock they are asked.
+--
 --   ghdl -a ascal.vhd tb_ascal_stage.vhd
 --   ghdl -e tb_ascal_stage
 --   ghdl -r tb_ascal_stage -gTRACE_FILE=trace.txt --stop-time=250us
@@ -31,11 +38,29 @@ entity tb_ascal_stage is
         TRACE_LEN   : natural := 2000;   -- enabled ticks to record
         OCE_GAPPED  : boolean := false;  -- hold o_ce low one cycle in four
         VMODE       : natural := 0;      -- 0 nearest, 1 bilinear,
-                                         -- 2 sharp bilinear, 3 bicubic
+                                         -- 2 sharp bilinear, 3 bicubic,
+                                         -- 4 polyphase
+        POLY        : boolean := false;  -- load the coefficient RAM
+        STALL_EVERY : natural := 0;      -- hold every Nth read this long
+        STALL_LEN   : natural := 3;
         IN_W        : natural := 48;
         IN_H        : natural := 24;
         N_FRAMES    : natural := 14;
-        PREROLL     : natural := 4
+        PREROLL     : natural := 4;
+        -- output geometry, so the same bench can upscale and downscale
+        H_TOTAL     : natural := 160;
+        H_SS        : natural := 140;
+        H_SE        : natural := 148;
+        H_DISP      : natural := 128;
+        H_MIN       : natural := 16;
+        H_MAX       : natural := 127;
+        V_TOTAL     : natural := 70;
+        V_SS        : natural := 66;
+        V_SE        : natural := 68;
+        V_DISP      : natural := 64;
+        V_MIN       : natural := 8;
+        V_MAX       : natural := 63;
+        V_RR        : natural := 71
     );
 end entity tb_ascal_stage;
 
@@ -47,6 +72,20 @@ architecture sim of tb_ascal_stage is
     -- actual does not match their subtype, so the bench uses the same one
     subtype nat12 is natural range 0 to 4095;
     constant MEM_WORDS  : natural := 2048;
+
+    -- the frame-buffer stub's stall window: STALL_LEN clocks out of every
+    -- STALL_EVERY. A function, not an inline "and", because VHDL evaluates
+    -- both sides of a conditional and `mod 0` would fault when stalls are off.
+    function wait_now (n : natural) return std_logic is
+    begin
+        if STALL_EVERY = 0 then
+            return '0';
+        elsif (n mod STALL_EVERY) < STALL_LEN then
+            return '1';
+        else
+            return '0';
+        end if;
+    end function wait_now;
 
     type mem_array is array (0 to MEM_WORDS - 1) of std_logic_vector(127 downto 0);
 
@@ -83,19 +122,19 @@ architecture sim of tb_ascal_stage is
 
     signal reset_na : std_logic := '0';
 
-    -- output geometry: a 64x32 window inside a 96x40 frame
-    signal htotal : nat12 := 160;
-    signal hsstart : nat12 := 140;
-    signal hsend : nat12 := 148;
-    signal hdisp : nat12 := 128;
-    signal hmin : nat12 := 16;
-    signal hmax : nat12 := 127;
-    signal vtotal : nat12 := 70;
-    signal vsstart : nat12 := 66;
-    signal vsend : nat12 := 68;
-    signal vdisp : nat12 := 64;
-    signal vmin : nat12 := 8;
-    signal vmax : nat12 := 63;
+    -- output geometry, from the generics: the default window is 112x56
+    signal htotal : nat12 := H_TOTAL;
+    signal hsstart : nat12 := H_SS;
+    signal hsend : nat12 := H_SE;
+    signal hdisp : nat12 := H_DISP;
+    signal hmin : nat12 := H_MIN;
+    signal hmax : nat12 := H_MAX;
+    signal vtotal : nat12 := V_TOTAL;
+    signal vsstart : nat12 := V_SS;
+    signal vsend : nat12 := V_SE;
+    signal vdisp : nat12 := V_DISP;
+    signal vmin : nat12 := V_MIN;
+    signal vmax : nat12 := V_MAX;
 
     signal run        : std_logic := '1';
     signal freeze     : std_logic := '0';
@@ -106,7 +145,7 @@ architecture sim of tb_ascal_stage is
                         "1" & "0" & to_unsigned(VMODE mod 8, 3);
     signal bob_deint  : std_logic := '0';
     signal vrr        : std_logic := '0';
-    signal vrrmax : nat12 := 71;
+    signal vrrmax : nat12 := V_RR;
     signal swblack    : std_logic := '0';
     signal format     : unsigned(1 downto 0) := "01";
     signal o_border   : unsigned(23 downto 0) := x"102030";
@@ -149,6 +188,11 @@ architecture sim of tb_ascal_stage is
 
     signal mem : mem_array := init_mem;
 
+    -- frame-buffer stub state: the stall window's free-running counter and how
+    -- many command clocks it actually refused
+    signal fb_cnt : unsigned(15 downto 0) := (others => '0');
+    signal held   : natural := 0;
+
 begin
 
     clk <= not clk after CLK_PERIOD / 2;
@@ -156,6 +200,38 @@ begin
     -- one input pixel every clock, at 1:1 with the output clock
     i_ce     <= '1';
     poly_clk <= clk;
+
+    ----------------------------------------------------------------------------
+    -- polyphase coefficients: a flat Q8 kernel, 64 per tap, so the four taps sum
+    -- to 256 and the interpolator reproduces its input. Without a load the RAM
+    -- is all zeros and the polyphase path can only ever output black -- which
+    -- is why this bench drove no coefficients until now.
+    ----------------------------------------------------------------------------
+    poly_load : process
+        variable a : unsigned(11 downto 0);
+    begin
+        poly_wr <= '0';
+        poly_a  <= (others => '0');
+        poly_dw <= (others => '0');
+        wait for 4 * CLK_PERIOD;
+        if POLY then
+            poly_dw <= to_unsigned(64, 10);
+            poly_wr <= '1';
+            for m in 0 to 1 loop
+                for ph in 0 to 255 loop
+                    for tap in 0 to 3 loop
+                        -- a(1:0) tap, a(9:2) phase, a(10) mode, a(11) adaptive
+                        a := to_unsigned(0, 1) & to_unsigned(m, 1) &
+                             to_unsigned(ph, 8) & to_unsigned(tap, 2);
+                        poly_a <= a;
+                        wait for CLK_PERIOD;
+                    end loop;
+                end loop;
+            end loop;
+            poly_wr <= '0';
+        end if;
+        wait;
+    end process poly_load;
 
     -- the core runs with iauto='1': ascal measures the input frame from the
     -- syncs it sees, so the bench does not preset a window
@@ -291,6 +367,14 @@ begin
     ----------------------------------------------------------------------------
     -- frame-buffer stub: a RAM that takes writes and answers reads in 2 clocks
     ----------------------------------------------------------------------------
+    -- waitrequest has to be valid in the same clock as the command it refuses
+    -- (Avalon: it is a combinational answer to the presented command). Driving
+    -- it from a register made the scaler accept the command on the cycle the
+    -- stall began and then never get its data -- a lost burst, which looks like
+    -- a broken scaler. So the stall is a free-running window, and both sides
+    -- see it on the same clock.
+    avl_waitrequest <= wait_now(to_integer(fb_cnt));
+
     fb : process(clk)
         -- Avalon: a read command carries avl_burstcount beats; ascal keeps the
         -- port busy until the whole burst has come back, so the stub has to
@@ -299,19 +383,30 @@ begin
         variable latency : natural := 0;   -- clocks before the first beat
         variable ra      : natural := 0;
         variable wa      : natural := 0;
+        variable cmds    : natural := 0;   -- read commands accepted
     begin
         if rising_edge(clk) then
+            fb_cnt <= fb_cnt + 1;
             avl_readdatavalid <= '0';
-            avl_waitrequest   <= '0';
 
-            if avl_write = '1' then
+            if avl_waitrequest = '1' and
+               (avl_read = '1' or avl_write = '1') then
+                held <= held + 1;
+                if held = 1 or (held mod 256) = 0 then
+                    report "STALL held=" & integer'image(held);
+                end if;
+            end if;
+
+            if avl_write = '1' and avl_waitrequest = '0' then
                 wa := to_integer(unsigned(avl_address(10 downto 0))) mod MEM_WORDS;
                 mem(wa) <= avl_writedata;
             end if;
 
-            if avl_read = '1' and beats = 0 and latency = 0 then
-                ra      := to_integer(unsigned(avl_address(10 downto 0))) mod MEM_WORDS;
-                beats   := to_integer(unsigned(avl_burstcount));
+            if avl_read = '1' and avl_waitrequest = '0' and
+               beats = 0 and latency = 0 then
+                cmds  := cmds + 1;
+                ra    := to_integer(unsigned(avl_address(10 downto 0))) mod MEM_WORDS;
+                beats := to_integer(unsigned(avl_burstcount));
                 if beats = 0 then
                     beats := 1;
                 end if;
