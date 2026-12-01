@@ -4408,10 +4408,10 @@ both sticky from the same write, so the two designs are functionally identical
 and the fit is the only question. It was answered at seed 4 on the shipped
 tree, `0882649dfe2a` against `dca8d3291a78`:
 
-| tree | LABs | ALMs | regs | `emu` setup | `pll_hdmi` | worst path |
-|---|---|---|---|---|---|---|
-| shipped (`nds-hdr-s4`) | 4,191 | 40,283 | 38,144 | -5.300 | **+0.038** | `sm_d1` RAM -> `vga_out` RAM |
-| enable split (`nds-ce2`) | 4,178 | 39,871 | 38,263 | -6.345 | **-0.068** | `sm_d1` RAM -> `vga_out` RAM |
+| tree | retiming | LABs | ALMs | regs | `emu` setup | `pll_hdmi` | worst path |
+|---|---|---|---|---|---|---|---|
+| shipped (`nds-hdr-s4`) | on | 4,191 | 40,283 | 38,144 | -5.300 | **+0.038** | `sm_d1` RAM -> `vga_out` RAM |
+| enable split (`nds-ce2`) | on | 4,178 | 39,871 | 38,263 | -6.345 | **-0.068** | `sm_d1` RAM -> `vga_out` RAM |
 
 The split is 0.106 ns worse and fails the rule, and it did not even move the
 path it was aimed at: `sm_d1` into `vga_scaler_out`'s shift register is still
@@ -4449,10 +4449,10 @@ so it was the cheapest placement knob to test: one line, no logic. Set to
 `OFF` on the shipped RTL, seed 4, fitted as `nds-psx` (tree `ff93d05cb807`,
 which differs from the shipped `dca8d3291a78` in that line alone):
 
-| tree | LABs | ALMs | regs | `emu` setup | `pll_hdmi` | worst path |
-|---|---|---|---|---|---|---|
-| shipped (`nds-hdr-s4`) | 4,191 | 40,283 | 38,144 | -5.300 | **+0.038** | `sm_d1` RAM -> `vga_out` RAM |
-| retiming off (`nds-psx`) | 4,115 | 37,391 | 35,930 | -5.511 | **-0.009** | `ascal` `o_vcpt_pre2[11]` -> `o_state.sREAD` |
+| tree | retiming | LABs | ALMs | regs | `emu` setup | `pll_hdmi` | worst path |
+|---|---|---|---|---|---|---|---|
+| shipped (`nds-hdr-s4`) | on | 4,191 | 40,283 | 38,144 | -5.300 | **+0.038** | `sm_d1` RAM -> `vga_out` RAM |
+| retiming off (`nds-psx`) | off | 4,115 | 37,391 | 35,930 | -5.511 | **-0.009** | `ascal` `o_vcpt_pre2[11]` -> `o_state.sREAD` |
 
 Turning it off costs 0.047 ns and the green, so the knob stays `ON` and there
 is nothing to take from it. What the fit is worth is the path list: its six
@@ -4493,16 +4493,21 @@ no ghdl on the machine then -- so the Quartus map was the only check it
 got; `tb/tb_ascal_stage.vhd` is that check now (README, *ascal's output
 stage*), and the map still gives 0 errors.
 
-| tree | seed | LABs | ALMs | regs | `emu` setup | `pll_hdmi` | worst path |
-|---|---|---|---|---|---|---|---|
-| shipped (`nds-ship-s2`) | 2 | 4,191 | 40,325 | 38,185 | -4.969 | **-0.526** | `ascal` poly phase |
-| shipped (`nds-hdr-s4`) | 4 | 4,191 | 40,283 | 38,144 | -5.300 | **+0.038** | `sm_d1` RAM -> `vga_out` RAM |
-| shipped (`nds-ship-s5`) | 5 | 4,190 | 40,200 | 38,258 | -4.764 | **-0.066** | `osd` mux |
-| output stage (`nds-cepipe-s1`) | 1 | 4,149 | 37,981 | 37,138 | -5.832 | **+0.215** | `ascal` `o_b[4]` -> `sm_d1` RAM |
-| output stage (`nds-cepipe-s2`) | 2 | 4,108 | 37,999 | 37,032 | -5.728 | **-0.032** | `sm_de2` RAM -> `hdmi_osd` `multiscan[1]` |
-| output stage (`nds-cepipe`) | 4 | 4,128 | 37,905 | 36,994 | -5.869 | **+0.092** | `ascal` `o_hbcpt[2]` -> `o_fload[0]` |
-| output stage (`nds-cepipe-s5`) | 5 | 4,122 | 37,955 | 37,098 | -6.093 | **+0.046** | `ascal` `o_acpt4[3]` -> `o_hpixs.b[1]` |
-| output stage, retiming off (`nds-psx-stage`) | 4 | 4,142 | 37,516 | 35,975 | -6.564 | **-0.146** | `sm_d1` RAM -> `vga_out` RAM |
+| tree | retiming | seed | LABs | ALMs | regs | `emu` setup | `pll_hdmi` | worst path |
+|---|---|---|---|---|---|---|---|---|
+| shipped (`nds-ship-s2`) | on | 2 | 4,191 | 40,325 | 38,185 | -4.969 | **-0.526** | `ascal` poly phase |
+| shipped (`nds-hdr-s4`) | on | 4 | 4,191 | 40,283 | 38,144 | -5.300 | **+0.038** | `sm_d1` RAM -> `vga_out` RAM |
+| shipped (`nds-ship-s5`) | on | 5 | 4,190 | 40,200 | 38,258 | -4.764 | **-0.066** | `osd` mux |
+| output stage (`nds-cepipe-s1`) | on | 1 | 4,149 | 37,981 | 37,138 | -5.832 | **+0.215** | `ascal` `o_b[4]` -> `sm_d1` RAM |
+| output stage (`nds-cepipe-s2`) | on | 2 | 4,108 | 37,999 | 37,032 | -5.728 | **-0.032** | `sm_de2` RAM -> `hdmi_osd` `multiscan[1]` |
+| output stage (`nds-cepipe`) | on | 4 | 4,128 | 37,905 | 36,994 | -5.869 | **+0.092** | `ascal` `o_hbcpt[2]` -> `o_fload[0]` |
+| output stage (`nds-cepipe-s5`) | on | 5 | 4,122 | 37,955 | 37,098 | -6.093 | **+0.046** | `ascal` `o_acpt4[3]` -> `o_hpixs.b[1]` |
+| output stage, retiming off (`nds-psx-stage`) | off | 4 | 4,142 | 37,516 | 35,975 | -6.564 | **-0.146** | `sm_d1` RAM -> `vga_out` RAM |
+| output stage + OSD register (`nds-osdreg-s2`) | on | 2 | 4,183 | 39,862 | 38,027 | -6.335 | **-0.793** | `ascal` `o_hcpt[11]` -> `o_pev[0]` |
+
+Every row says which `PHYSICAL_SYNTHESIS_REGISTER_RETIMING` state it was
+fitted with: `on` is what `NDS.qsf` ships, and the `off` rows exist to
+price the knob, not to ship.
 
 Verdict: it does not ship, by the rule as written. Green at seeds 1, 4 and 5,
 red at seed 2 by 32 ps -- and seed 2 is the declared confirmation -- so the
@@ -4582,3 +4587,60 @@ is +45 registers (35,930 -> 35,975), the map's +31 plus fit-level packing.
 So the thousand-register delta is retiming, and the 1,150 is a loan retiming
 takes back -- with the margin that came with it, which is why the QSF line
 stays `ON`.
+
+### A register at the OSD input: the path leaves, the seed stays (2026-11-30)
+
+The stage's failing seed names one path, and it is the only `pll_hdmi` path
+in the top list that starts at a memory rather than a register: `sm_de2`,
+the inferred shift-taps block behind `MISTER_DISABLE_SHADOWMASK`, into
+`hdmi_osd`'s `multiscan[1]`. So the change worth a fit was not another stage
+but one register on the OSD's four inputs, all on `clk_hdmi`:
+
+```verilog
+reg [23:0] osd_din_r;
+reg        osd_hs_r, osd_vs_r, osd_de_r;
+always @(posedge clk_hdmi) begin
+	osd_din_r <= hdmi_data_mask;
+	osd_hs_r  <= hdmi_hs_mask;
+	osd_vs_r  <= hdmi_vs_mask;
+	osd_de_r  <= hdmi_de_mask;
+end
+```
+
+Transparent by construction: `din`, `hs`, `vs` and `de` move together, so the
+overlay stays on the same pixel and the video leaves one pixel clock later.
+`ascal` changes its outputs only on the enabled clock, so the register samples
+a value that is already stable between enables -- the delay is exactly one
+enabled clock and never a torn one. It is the fourth hunk of the patch's
+`sys_top.v` section and is staged there with the stage; the tree still has no
+version of it. No bench covers it: there is no top-level video bench, so the
+map and the fit are the only checks, and neither of them proves the picture is
+still aligned.
+
+The fit is `nds-osdreg-s2`, stage plus register, seed 2, retiming on, 47
+minutes. `quartus_map NDS` on the same two sources prices the register itself
+at +9 registers and -48 ALUTs -- 54,987 / 34,854 against the stage's
+55,035 / 34,845 -- so the change is in the netlist and its ALUT delta is
+inside the row-split noise. The fit reports 38,027 registers, 3,173 above the
+map's count, which is the fitter's duplication and packing again rather than
+structure.
+
+What the fit answers is the path, and the answer is yes: `sm_de2` into
+`multiscan[1]` is gone from the top eight, and the OSD's own worst path is now
+-0.044, `v_cnt[8]` into `osd_div[2]`. The other seven are inside `ascal`,
+from -0.554 to -0.028, and the worst of them is `o_hcpt[11]` into `o_pev[0]`
+at -0.793. So the register did what it was aimed at and the domain's floor
+moved somewhere else, 0.761 ns lower than the stage at the same seed.
+
+That is the result, and it is not a green. LABs are 4,183 of 4,191, so this
+design is at its logic ceiling and a 27-flop addition is a full re-placement
+whether or not the flops are free: the same seed that was 32 ps red on the
+stage is 793 ps red here. Read together with `nds-cepipe-s2`, the pair says
+the seed-2 failure was never the OSD path's fault alone -- removing that path
+does not remove the failure, it hands it to `ascal` with less room.
+
+Verdict: the register does not ship either, and it stays in
+`fpga/docs/line-collector.patch` with the stage. The next change worth a fit
+is one that reduces the `pll_hdmi` register-to-register depth inside `ascal`
+-- the same seeds' worst paths are all there now -- rather than one that
+moves where the domain's floor sits.

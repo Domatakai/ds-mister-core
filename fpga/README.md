@@ -1159,7 +1159,10 @@ exception, not as a passing pair, until a tree reads green at both. The nearest
 miss is ascal's output stage, now fitted at four seeds: green at 1, 4 and 5
 (+0.215, +0.092, +0.046), red at 2 by 0.032 (AREA.md, *An output stage in
 `ascal`*). It still fails the pair, so it waits in
-`fpga/docs/line-collector.patch` like the rest.
+`fpga/docs/line-collector.patch` like the rest. The register aimed at that
+seed-2 path -- one stage on the OSD's four inputs -- takes the path out of the
+list and lands at -0.793 at the same seed (AREA.md, *A register at the OSD
+input*), so it waits there too.
 
 The spread also sets what a measurement may claim. A change is resolved only
 when it is larger than 0.564 ns: -0.068 (the duplicated enable) and -0.228

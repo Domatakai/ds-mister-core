@@ -483,10 +483,9 @@ index 13a5171..0217c8a 100644
  		END IF;
  	END PROCESS VSCAL;
 diff --git a/fpga/sys/sys_top.v b/fpga/sys/sys_top.v
-index ea01f13..2ec6f18 100644
 --- a/fpga/sys/sys_top.v
 +++ b/fpga/sys/sys_top.v
-@@ -334,6 +334,7 @@ reg        vs_wait = 0;
+@@ -334,6 +334,7 @@
  reg [11:0] vs_line = 0;
  
  reg        scaler_out = 0;
@@ -494,7 +493,7 @@ index ea01f13..2ec6f18 100644
  reg        vrr_mode = 0;
  wire       hdmi_blackout;
  
-@@ -416,6 +417,7 @@ always@(posedge clk_sys) begin
+@@ -416,6 +417,7 @@
  				cfg <= io_din;
  				cfg_set <= 1;
  				scaler_out <= 1;
@@ -502,7 +501,7 @@ index ea01f13..2ec6f18 100644
  			end
  			if(cmd == 'h20) begin
  				cfg_set <= 0;
-@@ -764,6 +766,7 @@ wire         bob_deint;
+@@ -764,6 +766,7 @@
  
  		.o_clk    (clk_hdmi),
  		.o_ce     (scaler_out),
@@ -510,6 +509,42 @@ index ea01f13..2ec6f18 100644
  		.o_r      (hdmi_data[23:16]),
  		.o_g      (hdmi_data[15:8]),
  		.o_b      (hdmi_data[7:0]),
+@@ -1201,6 +1204,20 @@
+ 	wire [23:0] hdmi_data_osd;
+ 	wire        hdmi_de_osd, hdmi_vs_osd, hdmi_hs_osd;
+ 
++	// One register where the shadowmask bypass meets the OSD. Seed 2 fails
++	// on `sm_de2` -> `hdmi_osd` `multiscan[1]`: a shift-register RAM output
++	// feeding the OSD's position logic. The four signals move together, so
++	// the overlay stays on the same pixel and only the video leaves one
++	// pixel clock later.
++	reg [23:0] osd_din_r;
++	reg        osd_hs_r, osd_vs_r, osd_de_r;
++	always @(posedge clk_hdmi) begin
++		osd_din_r <= hdmi_data_mask;
++		osd_hs_r  <= hdmi_hs_mask;
++		osd_vs_r  <= hdmi_vs_mask;
++		osd_de_r  <= hdmi_de_mask;
++	end
++
+ 	osd hdmi_osd
+ 	(
+ 		.clk_sys(clk_sys),
+@@ -1210,10 +1227,10 @@
+ 		.io_din(io_din),
+ 
+ 		.clk_video(clk_hdmi),
+-		.din(hdmi_data_mask),
+-		.hs_in(hdmi_hs_mask),
+-		.vs_in(hdmi_vs_mask),
+-		.de_in(hdmi_de_mask),
++		.din(osd_din_r),
++		.hs_in(osd_hs_r),
++		.vs_in(osd_vs_r),
++		.de_in(osd_de_r),
+ 
+ 		.dout(hdmi_data_osd),
+ 		.hs_out(hdmi_hs_osd),
 diff --git a/fpga/tb/tb_3d_path.sv b/fpga/tb/tb_3d_path.sv
 index 2c79bed..986582b 100644
 --- a/fpga/tb/tb_3d_path.sv
