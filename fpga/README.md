@@ -1162,7 +1162,13 @@ miss is ascal's output stage, now fitted at four seeds: green at 1, 4 and 5
 `fpga/docs/line-collector.patch` like the rest. The register aimed at that
 seed-2 path -- one stage on the OSD's four inputs -- takes the path out of the
 list and lands at -0.793 at the same seed (AREA.md, *A register at the OSD
-input*), so it waits there too.
+input*), so it waits there too. A 27-flop control on the same stage tree,
+placed behind the status bus instead of in the video path, is green at that
+seed (+0.285): what fails is where the register sits, not its count (AREA.md,
+*27 flops that are not on the path*). Splitting the border enable's four
+comparators across the shift that already carries them takes the targeted
+path out of the list and moves that seed 0.611 ns, to -0.182 -- still red, so
+it waits too (AREA.md, *Pipelining the border enable*).
 
 The spread also sets what a measurement may claim. A change is resolved only
 when it is larger than 0.564 ns: -0.068 (the duplicated enable) and -0.228
@@ -1410,8 +1416,9 @@ is the difference between a figure that was checked and one that was merely
 not contradicted.
 
 `--record <build>` writes one ledger line per finished fit -- counts, slacks,
-bitstream size and the seed, timing-driven synthesis and placement effort
-that produced them -- and `build.bat` calls it after a successful flow. That
+bitstream size and the seed, timing-driven synthesis, placement effort and
+`PHYSICAL_SYNTHESIS_REGISTER_RETIMING` state that produced them -- and
+`build.bat` calls it after a successful flow. That
 is what keeps a figure checkable after the `output_files` folder is reused:
 `python fpga/tools/area_audit.py --record %TEMP%\nds-my-build` is the same
 thing by hand. `test_area_audit.py` runs its cases in the preflight gate.
@@ -2319,7 +2326,8 @@ verilator --lint-only -sv --top-module emu \
 # 23. ascal's output stage (VHDL, GHDL) — the tree's ascal against the
 #     unshipped output stage from docs/line-collector.patch: every output
 #     port one *enabled* pixel clock later, in a 1:1 clock and a gapped one,
-#     plus a control that must be rejected
+#     plus two controls that must be rejected: a shifted picture and a
+#     border one pixel out
 python tools/check_ascal_stage.py --modes plain --video nearest,bilinear
 python tools/check_ascal_stage.py --modes gapped --control
 
@@ -2446,7 +2454,8 @@ The bench's geometry is generics now, so this is the same bench, not a fork.
 
     ok   nearest, o_ce every clock: 2000 ticks, 59 distinct samples
     ok   bilinear, o_ce every clock: 2000 ticks, 403 distinct samples
-    ok   control: a wrong stage is rejected
+    ok   control (shifted picture), o_ce every clock: a wrong stage is rejected
+    ok   control (border one pixel out), gapped o_ce: a wrong stage is rejected
     ok   nearest, gapped o_ce: 2000 ticks, 58 distinct samples
     check_ascal_stage: PASS
 
@@ -2454,12 +2463,28 @@ The two long steps print the same shape with `poly ... full frame, stalls` or
 `down ... full frame, stalls` in the label, at 303 and 261 distinct samples;
 they are trimmed here only to keep the column.
 
+The same hunks carry a second register, outside VSCAL and aimed at another
+path. `o_pev` is the border enable: four 12-bit comparators — `o_hcpt`
+against `o_hmin`/`o_hmax`, `o_vcpt` against `o_vmin`/`o_vmax` — ANDed into
+the first position of an eleven-stage shift. The fit that added the OSD
+input register put three of its eight worst `pll_hdmi` paths on that compare,
+the worst at -0.793 (`o_hcpt[11]` -> `o_pev[0]`), so the compare is split in
+two: each axis registers its own half one clock earlier and the first shift
+position ANDs them. `o_pev(11)` comes out unchanged — it is still the decode
+of the pixel that entered eleven clocks ago — and the bench is what says so.
+`brd` moves on every traced line, 48 border pixels inside a 112-pixel line,
+so a border one pixel out of place fails the same comparison the stage
+passes; the tool refuses a run whose `brd` never moves, for the reason it
+refuses a frozen picture.
+
 The control is part of the claim: it rebuilds the stage with `o_hsv(10)`
 where the patch has `o_hsv(11)` and requires the comparison to reject it, so
-a comparison that passed on anything could not report PASS. The run also
-refuses a frozen picture — fewer than 50 distinct samples, `de` never
-asserting, or a constant rgb — so a stage that stopped the block would not
-pass either.
+a comparison that passed on anything could not report PASS. A second control
+narrows the border by one pixel at the right edge, so the border enable's
+register is covered by a rejection of its own. The run also refuses a frozen
+picture — fewer than 50 distinct samples, `de` never asserting, a constant
+rgb, or a `brd` that never moves — so a stage that stopped the block would
+not pass either.
 
 The last step is the two muxes the core cannot select, sharp bilinear and
 bicubic, and the stage carries them the same way nearest and bilinear:

@@ -36,6 +36,15 @@ that produced them -- so the evidence survives the report directory:
 
 `build.bat` calls --record after a successful flow, so a build banked
 through it is in the ledger without anyone remembering.
+
+Every line also carries `PHYSICAL_SYNTHESIS_REGISTER_RETIMING`, because a
+fit of a design at one retiming setting is not evidence for the same design
+at the other: the knob moves thousands of registers in the fitter's own
+count and 47 ps of `pll_hdmi` on a tree it does not change. The rows
+recorded before the column existed were filled with the setting `NDS.qsf`
+has carried since the first commit, `on`, except the rows that exist to
+price the knob turned `off`; `--bind-tree` overwrites the fill with a build
+directory's own answer wherever that directory is still there.
 """
 
 import argparse
@@ -50,7 +59,7 @@ TOLERANCE = {"setup": 0.0006, "tns": 0.0006, "hold": 0.0006,
 
 COUNTS = ("labs", "alms", "regs", "rbf")
 SLACKS = ("setup", "tns", "hold", "glhold", "hdmi")
-LEDGER_HEADER = (["label", "tree", "seed", "tds", "effort"]
+LEDGER_HEADER = (["label", "tree", "seed", "tds", "effort", "retiming"]
                  + list(COUNTS) + list(SLACKS))
 
 
@@ -260,6 +269,12 @@ def qsf_value(qsf, name):
     return ""
 
 
+def qsf_retiming(qsf):
+    """`on`, `off`, or empty when the .qsf says neither."""
+    value = qsf_value(qsf, "PHYSICAL_SYNTHESIS_REGISTER_RETIMING").lower()
+    return value if value in ("on", "off") else ""
+
+
 METRIC_KEYS = COUNTS + SLACKS
 
 
@@ -290,7 +305,8 @@ def record(directory, ledger, label, allow_duplicate=False):
     entry = {"label": label or os.path.basename(os.path.abspath(directory)),
              "seed": qsf_value(qsf, "SEED"),
              "tds": "on" if qsf_value(qsf, "SYNTH_TIMING_DRIVEN_SYNTHESIS").lower() == "on" else "off",
-             "effort": qsf_value(qsf, "PLACEMENT_EFFORT_MULTIPLIER")}
+             "effort": qsf_value(qsf, "PLACEMENT_EFFORT_MULTIPLIER"),
+             "retiming": qsf_retiming(qsf)}
     entry["tree"] = tree_id(directory)
     for key in COUNTS:
         value = metrics.get(key)
@@ -314,10 +330,10 @@ def record(directory, ledger, label, allow_duplicate=False):
     rows.append(entry)
     write_ledger(ledger, rows)
     print("recorded %s: %s LABs, %s setup, %s pll_hdmi, %s bytes "
-          "(seed %s, tds %s, effort %s, tree %s)"
+          "(seed %s, tds %s, effort %s, retiming %s, tree %s)"
           % (entry["label"], entry["labs"], entry["setup"], entry["hdmi"],
              entry["rbf"], entry["seed"] or "?", entry["tds"],
-             entry["effort"] or "?", entry["tree"]))
+             entry["effort"] or "?", entry["retiming"] or "?", entry["tree"]))
     return 0
 
 
@@ -346,13 +362,19 @@ def bind_tree(root, ledger):
     honest state, not a gap to paper over.
     """
     rows = ledger_rows(ledger)
-    bound, unbound, moved = [], [], []
+    bound, unbound, moved, reports = [], [], [], []
     for row in rows:
         directory = os.path.join(root, row["label"])
         metrics = build_metrics(directory) if os.path.isdir(directory) else None
         if metrics is None:
             if not row["tree"]:
                 unbound.append(row["label"])
+            continue
+        # a directory that holds the reports and no design is the build but
+        # not the tree it came from; binding it would give every such row one
+        # id, the empty one, and look like evidence
+        if not design_files(directory):
+            reports.append(row["label"])
             continue
         if not agrees(row, metrics):
             moved.append(row["label"])
@@ -362,12 +384,21 @@ def bind_tree(root, ledger):
         if row["tree"] != tree:
             row["tree"] = tree
             bound.append((row["label"], tree))
+        # the setting comes from the build that is still here, which is the
+        # only place it can come from: a filled-in column is not evidence
+        setting = qsf_retiming(os.path.join(directory, "NDS.qsf"))
+        if row["retiming"] != setting:
+            row["retiming"] = setting
+            bound.append((row["label"], tree))
     if bound or moved:
         write_ledger(ledger, rows)
     for label, tree in bound:
         print("bound %s to tree %s" % (label, tree))
     if moved:
         print("directory now holds another fit: %s" % ", ".join(sorted(moved)))
+    if reports:
+        print("no design left in: %s -- those rows keep their ids"
+              % ", ".join(sorted(reports)))
     if unbound:
         print("still unbound: %s" % ", ".join(sorted(unbound)))
     print("bound %d row(s), %d left unbound, in %s"
@@ -381,7 +412,8 @@ def shipped_settings(folder):
     synthesis = qsf_value(qsf, "SYNTH_TIMING_DRIVEN_SYNTHESIS").lower()
     return {"seed": qsf_value(qsf, "SEED"),
             "tds": "on" if synthesis == "on" else "off",
-            "effort": qsf_value(qsf, "PLACEMENT_EFFORT_MULTIPLIER")}
+            "effort": qsf_value(qsf, "PLACEMENT_EFFORT_MULTIPLIER"),
+            "retiming": qsf_retiming(qsf)}
 
 
 def seed_confirmation(ledger, tree):
@@ -435,12 +467,14 @@ def check_shipped(document, ledger, folder):
     matching = [row for row in ledger_rows(ledger)
                 if row["seed"] == settings["seed"]
                 and row["tds"] == settings["tds"]
-                and row["effort"] == settings["effort"]]
+                and row["effort"] == settings["effort"]
+                and row["retiming"] == settings["retiming"]]
     if not matching:
         sys.stderr.write("no archived fit with seed %s, timing-driven synthesis "
-                         "%s, effort %s: record one, or fix %s\n"
+                         "%s, effort %s, retiming %s: record one, or fix %s\n"
                          % (settings["seed"], settings["tds"],
-                            settings["effort"], qsf))
+                            settings["effort"],
+                            settings["retiming"] or "?", qsf))
         return 1
     # A row is evidence for one tree. The settings identify the build; the
     # fingerprint says what it was a build of, and a fit of another tree can

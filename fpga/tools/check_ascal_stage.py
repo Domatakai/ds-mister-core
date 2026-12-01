@@ -19,6 +19,15 @@ The stage's port list also gains a second clock enable, `o_ce2`, which
 different clock. The bench drives the stage through `o_ce` and leaves that
 port out, so what it tests is the delay rather than the duplicate net.
 
+The same section carries a second change, the `o_pev` decode: the border
+enable's four comparators ran in one clock, so they are split into an h half
+and a v half that register one clock earlier and are ANDed into the first
+position of the same eleven-stage shift. The taps keep their alignment by
+construction -- `o_pev(11)` is still the decode of the pixel that entered
+`o_clk` eleven clocks ago -- and the trace is what proves it: `brd` moves on
+every line of this bench, a 48-pixel border inside a 112-pixel line, so a
+border one pixel out of place fails the same comparison the stage passes.
+
 The bench drives a small input
 frame, traces one line per enabled output clock, and the traces are compared:
 
@@ -186,16 +195,23 @@ def stage_hunks():
     picked = []
     for hunk in hunks:
         added = "".join(l for l in hunk if l.startswith("+"))
-        if "p_hs" in added or "o_hs<=p_hs" in added or "p_r" in added:
+        if ("p_hs" in added or "o_hs<=p_hs" in added or "p_r" in added
+                or "o_pevh" in added):
             picked.append(hunk)
     if not picked:
         sys.exit("check_ascal_stage: no stage hunks found in the patch")
     return header + [l for hunk in picked for l in hunk]
 
 
-# a stage that compiles and looks right but no longer carries the same picture:
-# the control run has to reject it, or the check proves nothing
+# stages that compile and look right but no longer carry the same picture: the
+# control runs have to reject them, or the check proves nothing. The second one
+# is aimed at the o_pev pipeline -- it narrows the border by one pixel at the
+# right edge, so the only trace field that can catch it is `brd`. It is a
+# horizontal edge on purpose: the traced window sits inside the vertical
+# window, so a border one *row* out would land outside everything compared.
 CONTROL = [("p_hs<=o_hsv(11);", "p_hs<=o_hsv(10);")]
+CONTROL_BORDER = [("o_pevh<=to_std_logic(o_hcpt>=o_hmin AND o_hcpt<=o_hmax);",
+                   "o_pevh<=to_std_logic(o_hcpt>=o_hmin AND o_hcpt<o_hmax);")]
 
 
 def build(work, name, hunks=None, mutate=None):
@@ -338,6 +354,10 @@ def check(head, stage, expect, gapped, video="nearest"):
         return ["%s: o_de never asserts" % mode]
     if len(set(r[5] + r[6] + r[7] for r in head)) < 20:
         return ["%s: rgb is a constant" % mode]
+    # the o_pev pipeline only reaches the outputs through o_brd, so a trace
+    # whose border never moves says nothing about it
+    if len(set(r[4] for r in head)) < 2:
+        return ["%s: brd never moves, so the border enable is untraced" % mode]
     bad = 0
     first = None
     # every tick the stage did emit is compared, so a stage that ran longer
@@ -402,20 +422,27 @@ def main():
             # a stage that shifts the picture but carries the wrong pixels must
             # fail the same comparison the real stage passes, and in the same
             # clock -- a control that is only ever plain would not test a
-            # gapped run
-            bad_src = build(work, "control", hunks, CONTROL)
-            for gapped in [m == "gapped" for m in modes]:
-                gens = {"OCE_LOW": gaps[0]} if gapped else {}
-                head, _ = run(ghdl, work, "head", head_src, gapped, gens=gens)
-                bad, _ = run(ghdl, work, "control", bad_src, gapped, gens=gens)
-                label = "control, %s" % ("gapped o_ce" if gapped
-                                         else "o_ce every clock")
-                if check(head, bad, 2000, gapped):
-                    say("ok   %s: a wrong stage is rejected" % label)
-                else:
-                    problems.append("%s: a broken stage passed the check"
-                                    % label)
-                    say("FAIL %s" % label)
+            # gapped run. Both controls are run in both clocks: the second is
+            # the border one, and a plain-only run would leave the gapped
+            # clock's border untested.
+            for index, (what, mutation) in enumerate(
+                    (("shifted picture", CONTROL),
+                     ("border one pixel out", CONTROL_BORDER))):
+                bad_src = build(work, "control%d" % index, hunks, mutation)
+                for gapped in [m == "gapped" for m in modes]:
+                    gens = {"OCE_LOW": gaps[0]} if gapped else {}
+                    head, _ = run(ghdl, work, "head", head_src, gapped,
+                                  gens=gens)
+                    bad, _ = run(ghdl, work, "control%d" % index, bad_src,
+                                 gapped, gens=gens)
+                    label = "control (%s), %s" % (
+                        what, "gapped o_ce" if gapped else "o_ce every clock")
+                    if check(head, bad, 2000, gapped):
+                        say("ok   %s: a wrong stage is rejected" % label)
+                    else:
+                        problems.append("%s: a broken stage passed the check"
+                                        % label)
+                        say("FAIL %s" % label)
         for gapped in [m == "gapped" for m in modes]:
             # the gap length is a claim about a run of disabled clocks, so it is
             # run as a list: a guard that only ever sees three would be a guard

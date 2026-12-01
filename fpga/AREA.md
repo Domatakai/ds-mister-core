@@ -826,10 +826,16 @@ hold, worst hold, `pll_hdmi` slack and bitstream size from the directories
 under `--builds` and from the ledger in `reports/fits.csv`, and matches every
 table row in this file to one. `--record` appends a finished fit to that
 ledger, and `build.bat` calls it after a successful flow, so a figure
-survives the report directory being reused by the next fit. Against this
-host it checks 54 rows, matches 38 and contradicts none. Ten rows carry a
-dagger: those ran before the ledger existed, in directories a later fit
-reused, so their figures survive only in this document and the pre-stamp
+survives the report directory being reused by the next fit. Each line also
+carries `PHYSICAL_SYNTHESIS_REGISTER_RETIMING`, because a fit of a design at
+one setting is not evidence for it at the other, and `--check-shipped`
+requires the shipped row's tree to match it along with the seed, the
+timing-driven synthesis and the effort. The rows recorded before the column
+existed were filled with the setting `NDS.qsf` has carried since the first
+commit, `on`, except the two that exist to price the knob turned off. Against
+this host it checks 143 rows, matches 126 and contradicts none. Ten rows
+carry a dagger: those ran before the ledger existed, in directories a later
+fit reused, so their figures survive only in this document and the pre-stamp
 ones would not rebuild to them anyway. The dagger is the document saying a
 row cannot be checked, as against one nobody has checked -- an unmarked
 row with no report is still counted as a gap.
@@ -4504,6 +4510,7 @@ stage*), and the map still gives 0 errors.
 | output stage (`nds-cepipe-s5`) | on | 5 | 4,122 | 37,955 | 37,098 | -6.093 | **+0.046** | `ascal` `o_acpt4[3]` -> `o_hpixs.b[1]` |
 | output stage, retiming off (`nds-psx-stage`) | off | 4 | 4,142 | 37,516 | 35,975 | -6.564 | **-0.146** | `sm_d1` RAM -> `vga_out` RAM |
 | output stage + OSD register (`nds-osdreg-s2`) | on | 2 | 4,183 | 39,862 | 38,027 | -6.335 | **-0.793** | `ascal` `o_hcpt[11]` -> `o_pev[0]` |
+| output stage + OSD register + `o_pev` pipeline (`nds-pev-s2`) | on | 2 | 4,135 | 38,476 | 37,436 | -5.713 | **-0.182** | `ascal` `o_vcpt_pre3[9]` -> `o_vcpt_pre3[11]` |
 
 Every row says which `PHYSICAL_SYNTHESIS_REGISTER_RETIMING` state it was
 fitted with: `on` is what `NDS.qsf` ships, and the `off` rows exist to
@@ -4633,14 +4640,104 @@ at -0.793. So the register did what it was aimed at and the domain's floor
 moved somewhere else, 0.761 ns lower than the stage at the same seed.
 
 That is the result, and it is not a green. LABs are 4,183 of 4,191, so this
-design is at its logic ceiling and a 27-flop addition is a full re-placement
-whether or not the flops are free: the same seed that was 32 ps red on the
-stage is 793 ps red here. Read together with `nds-cepipe-s2`, the pair says
-the seed-2 failure was never the OSD path's fault alone -- removing that path
-does not remove the failure, it hands it to `ascal` with less room.
+design is at its logic ceiling. The flop count is not what fails it, though:
+27 registers added off the video path on the same stage tree are green at
+seed 2, +0.285 (*27 flops that are not on the path* below), so the failure
+follows where this register sits -- in the OSD mux's own logic on `clk_hdmi`
+-- rather than how many flops it adds. Read together with `nds-cepipe-s2`,
+the pair says the seed-2 failure was never the OSD path's fault alone:
+removing that path does not remove the failure, it hands it to `ascal` with
+less room.
 
 Verdict: the register does not ship either, and it stays in
 `fpga/docs/line-collector.patch` with the stage. The next change worth a fit
 is one that reduces the `pll_hdmi` register-to-register depth inside `ascal`
 -- the same seeds' worst paths are all there now -- rather than one that
 moves where the domain's floor sits.
+
+### 27 flops that are not on the path: green at the seed (2026-12-01)
+
+The OSD register's fit left one reading untested: 4,183 of 4,191 LABs and a
+27-flop addition either side of a 32 ps failure, which reads like a logic
+ceiling that charges for any flop. The control is the same stage tree
+(`7059c744e534`, seed 2) with 27 registers added where the OSD register is
+not: on `clk_sys`, behind the status bus, one clock of latency on 27 bits of
+`gp_out` that no reader can see.
+
+Getting the flops to exist took two corrections, and both are the kind that
+produce a fit and measure nothing. A free-running LFSR on `clk_sys` with
+`(* preserve *)` was optimised away -- the map came back at the stage tree's
+own 34,818 registers, not one more -- because a register nothing reads is
+dead logic. A two-deep delay of the same bus was then folded into a
+shift-register RAM (34,758, sixty fewer than the tree it was added to),
+which is the fitter using `altshift_taps` for what it is for. With
+shift-register recognition off on that one register the flops stick: the map
+counts 34,838, +20 where the block declares 27, because seven of the delayed
+bits are tied off or duplicate another and Quartus builds one flop each.
+
+| tree | retiming | seed | LABs | ALMs | regs | `emu` setup | `pll_hdmi` | worst path |
+|---|---|---|---|---|---|---|---|---|
+| output stage (`nds-cepipe-s2`) | on | 2 | 4,108 | 37,999 | 37,032 | -5.728 | **-0.032** | `sm_de2` RAM -> `hdmi_osd` `multiscan[1]` |
+| output stage + 27 flops off the path (`nds-flop27-s2`) | on | 2 | 4,149 | 37,810 | 36,488 | -6.056 | **+0.285** | `ascal` `o_v_poly_t.b0[10]` -> `o_v_poly_pix.b[0]` |
+| output stage + OSD register (`nds-osdreg-s2`) | on | 2 | 4,183 | 39,862 | 38,027 | -6.335 | **-0.793** | `ascal` `o_hcpt[11]` -> `o_pev[0]` |
+
+The control is green, 0.317 ns better than the tree it was added to, and it
+uses 41 more LABs to get there -- so 99 % utilisation is not by itself what
+fails a seed. Three of its eight worst paths are the polyphase pixel mux at
++0.289 to +0.292 and no OSD path and no shadowmask path is in the list at
+all: the registers did not buy a re-placement, they bought a different one.
+Registers fall 544 and ALMs 189 at the same seed, which is the fitter's
+bookkeeping again and larger than anything 20 flops can own.
+
+What that settles is the OSD register's reading. Its -0.793 is not the price
+of 20 flops at 99 % LAB utilisation -- the same count, placed off the path,
+closes the domain 0.317 ns better than the tree it was added to. The failure
+follows the register's position, in the OSD mux's own logic on `clk_hdmi`,
+rather than its count, which is the distinction the seed policy exists to
+force. The row stays a measurement and the register stays in
+`fpga/docs/line-collector.patch`.
+
+### Pipelining the border enable: the path leaves, 0.611 ns better (2026-12-01)
+
+The OSD register's fit left one path at the top of its list that is a
+register-to-register compare inside `ascal`: `o_hcpt[11]` into `o_pev[0]`, at
+-0.793. `o_pev` is the border enable -- `o_hcpt` against `o_hmin`/`o_hmax`
+AND `o_vcpt` against `o_vmin`/`o_vmax`, four 12-bit comparators -- and it
+lands in the first position of an eleven-stage shift that carries it to
+`o_pev(11)`, where it chooses the border colour. The chain is eleven deep,
+so the compare is evaluated for the pixel that entered eleven clocks ago; it
+does not have to be evaluated in one clock.
+
+The change splits it: each axis registers its half one clock earlier
+(`o_pevh`, `o_pevv`) and the first shift position ANDs them. `o_pev(11)` is
+unchanged by construction -- it is still slot 11 of the same shift -- so the
+picture, the syncs and the border move by nothing. `tb/tb_ascal_stage.vhd`
+is what checks that, and the stage variant now carries this hunk: `brd`
+moves on every traced line (48 border pixels inside a 112-pixel line), the
+tool refuses a run whose `brd` never moves, and a second control that
+narrows the border by one pixel is rejected in both clocks. None of that
+asks the fitter anything.
+
+The map, though, does not like it. The base tree's `o_pev` chain is inferred
+as `altshift_taps` (8 registers, 14 ALUTs, 36 memory bits); with the decode
+in front of it the chain is logic, and Analysis & Synthesis moves from
+54,987 ALUTs and 34,854 registers to 55,146 and 34,851 -- +159 ALUTs for the
+same function, on a design using 99 % of its LABs.
+
+| tree | retiming | seed | LABs | ALMs | regs | `emu` setup | `pll_hdmi` | worst path |
+|---|---|---|---|---|---|---|---|---|
+| output stage + OSD register (`nds-osdreg-s2`) | on | 2 | 4,183 | 39,862 | 38,027 | -6.335 | **-0.793** | `ascal` `o_hcpt[11]` -> `o_pev[0]` |
+| + `o_pev` pipeline (`nds-pev-s2`) | on | 2 | 4,135 | 38,476 | 37,436 | -5.713 | **-0.182** | `ascal` `o_vcpt_pre3[9]` -> `o_vcpt_pre3[11]` |
+
+The path is gone from the top eight and the domain moves 0.611 ns: four
+paths at -0.177 to -0.182, all of them `o_vcpt_pre3`'s own carry, then
+`o_vacpt[2]` into `o_vpixq_pre[3].b[3]` at -0.064 and green from +0.032.
+LABs fall 48 and registers 591 on a change that adds two flops, which is the
+fitter's bookkeeping again and not a decision inside `ascal`.
+
+Verdict: it does not ship, and this time the policy is the reason rather
+than the change. -0.182 at seed 2 is still red, so the pair is not met. What
+the fit buys is a price and a name: 0.611 of the 0.793 that seed was failing
+by came from one combinational compare, and what is left is the vertical
+counter's carry. The next change worth a fit is a register on
+`o_vcpt_pre3`, which is where the floor sits now.
