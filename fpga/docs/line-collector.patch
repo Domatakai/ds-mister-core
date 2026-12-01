@@ -365,7 +365,6 @@ index 8f8ffc1..a7791a1 100644
  end
  
 diff --git a/fpga/sys/ascal.vhd b/fpga/sys/ascal.vhd
-index 13a5171..b040f31 100644
 --- a/fpga/sys/ascal.vhd
 +++ b/fpga/sys/ascal.vhd
 @@ -155,6 +155,7 @@
@@ -376,7 +375,15 @@ index 13a5171..b040f31 100644
  		o_clk : IN  std_logic; -- Output clock
  
  		-- Border colour R G B
-@@ -519,7 +520,11 @@
+@@ -511,6 +512,7 @@
+ 	SIGNAL o_lex0,o_lex1,o_lex2,o_lex3       : std_logic;
+ 	SIGNAL o_wr : unsigned(3 DOWNTO 0);
+ 	SIGNAL o_hcpt,o_vcpt,o_vcpt_pre,o_vcpt_pre2,o_vcpt_pre3,o_vcpt2 : uint12;
++	SIGNAL o_vcpt_nx : uint12 := 1; -- pre3+1, one line ahead
+ 	SIGNAL o_ihsize,o_ihsizem,o_ivsize : uint12;
+ 	SIGNAL o_ihsize_temp, o_ihsize_temp2 : natural RANGE 0 TO 32767;
+ 
+@@ -519,7 +521,11 @@
  	ATTRIBUTE ramstyle OF o_hfrac : SIGNAL IS "logic"; -- avoid blockram shift register
  
  	SIGNAL o_hacc,o_hacc_ini,o_hacc_next,o_vacc,o_vacc_next,o_vacc_ini : natural RANGE 0 TO 4*OHRESH-1;
@@ -389,7 +396,26 @@ index 13a5171..b040f31 100644
  	SIGNAL o_hsp,o_vss : std_logic;
  	SIGNAL o_vcarrym,o_prim : boolean;
  	SIGNAL o_read,o_read_pre : std_logic;
-@@ -2801,8 +2806,8 @@
+@@ -2785,13 +2791,16 @@
+ 						o_vcpt_sync <= o_vcpt_sync+1;
+ 					END IF;
+ 
+-					IF o_vcpt_pre3+1>=o_vtotal THEN
++					IF o_vcpt_nx>=o_vtotal THEN
+ 						o_vcpt_pre3<=0;
++						o_vcpt_nx<=1;
+ 					ELSIF o_vrr_sync2 THEN
+ 						o_vcpt_pre3<=o_vsstart;
++						o_vcpt_nx<=o_vsstart+1;
+ 						o_sync<=false;
+ 					ELSE
+-						o_vcpt_pre3<=(o_vcpt_pre3+1) MOD 4096;
++						o_vcpt_pre3<=o_vcpt_nx;
++						o_vcpt_nx<=o_vcpt_nx+1;
+ 					END IF;
+ 
+ 					o_vcpt_pre2<=o_vcpt_pre3;
+@@ -2801,8 +2810,8 @@
  
  				o_end(0)<=to_std_logic(o_vcpt>=o_vdisp);
  				o_dev(0)<=to_std_logic(o_hcpt<o_hdisp AND o_vcpt<o_vdisp);
@@ -400,7 +426,7 @@ index 13a5171..b040f31 100644
  				o_hsv(0)<=to_std_logic(o_hcpt>=o_hsstart AND o_hcpt<o_hsend);
  				o_vsv(0)<=to_std_logic((o_vcpt=o_vsstart AND o_hcpt>=o_hsstart) OR
  											  (o_vcpt>o_vsstart AND o_vcpt<o_vsend) OR
-@@ -2812,7 +2817,8 @@
+@@ -2812,7 +2821,8 @@
  				o_hsv(1 TO 11)<=o_hsv(0 TO 10);
  				o_vsv(1 TO 11)<=o_vsv(0 TO 10);
  				o_dev(1 TO 11)<=o_dev(0 TO 10);
@@ -410,7 +436,7 @@ index 13a5171..b040f31 100644
  				o_end(1 TO 11)<=o_end(0 TO 10);
  
  				IF o_run='0' THEN
-@@ -2855,7 +2861,7 @@
+@@ -2855,7 +2865,7 @@
  		VARIABLE o_l0_v, o_l1_v, o_l2_v, o_l3_v : type_pix;
  	BEGIN
  		IF rising_edge(o_clk) THEN
@@ -419,7 +445,7 @@ index 13a5171..b040f31 100644
  				o_v_hmin_adj<=o_hmin + 5;
  
  				fracnn_v := o_vfrac(o_vfrac'left);
-@@ -2984,51 +2990,64 @@
+@@ -2984,51 +2994,64 @@
  				o_v_poly_pix<=poly_final(o_v_poly_t);
  
  				-- CYCLE 12 -----------------------------------------

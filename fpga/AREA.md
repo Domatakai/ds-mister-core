@@ -4741,3 +4741,92 @@ the fit buys is a price and a name: 0.611 of the 0.793 that seed was failing
 by came from one combinational compare, and what is left is the vertical
 counter's carry. The next change worth a fit is a register on
 `o_vcpt_pre3`, which is where the floor sits now.
+
+### The release seed reads the same tree 0.127 ns short (2026-12-01)
+
+The seed policy exists because a seed is a placement and not a property of
+the design. Seed 2 priced the border pipeline at -0.182; the same tree at
+seed 4, the release seed, is -0.127. The conclusion is the same -- it does
+not ship -- but the path is not, and that is what the second fit buys.
+
+| tree | retiming | seed | LABs | ALMs | regs | `emu` setup | `pll_hdmi` | worst path |
+|---|---|---|---|---|---|---|---|---|
+| output stage + OSD register + `o_pev` (`nds-pev-s2`) | on | 2 | 4,135 | 38,476 | 37,436 | -5.713 | **-0.182** | `ascal` `o_vcpt_pre3[9]` -> `o_vcpt_pre3[11]` |
+| the same tree (`nds-pev-s4`) | on | 4 | 4,143 | 38,487 | 37,272 | -5.126 | **-0.127** | `ascal` `o_hcpt[5]` -> `o_vcpt_pre2[5]` |
+| shipped tree, for scale (`nds-hdr-s4`) | on | 4 | 4,191 | 40,283 | 38,144 | -5.300 | +0.038 | -- |
+
+Four paths share the top of the seed-4 list, -0.127 to -0.123, and they
+leave `o_hcpt[5]` for `o_vcpt_pre2[5]`, `o_vcpt_pre2[4]`, `o_vcpt[4]` and
+`o_vcpt_pre2[2]`. The chain is `Add177` (the 12-bit `o_hcpt+1`),
+`LessThan38` (`o_hcpt+1<o_htotal`) and then the line-advance enable that
+updates the vertical shift: eight interconnect hops worth 3.253 ns and nine
+cells worth 3.282 ns, 6.535 ns of data between two flops of one clock.
+
+Neither the border decode nor the vertical counter's carry is in that list.
+The pipeline's target path is gone at this seed as well, so what -0.182 at
+seed 2 and -0.127 at seed 4 have in common is that both are red. A tree read
+at two seeds is one placement watched twice, not two placements agreed.
+
+Verdict: another measurement, not a release. -0.127 at the release seed is
+the number that decides, and it is 0.165 ns below the shipped tree's +0.038.
+The floor there is the horizontal counter's increment-and-compare -- `Add177`
+into `LessThan38`, one level below the vertical counter's carry in the same
+chain -- and that is where the next retime belongs.
+
+### A successor register for the vertical counter (2026-12-01)
+
+The fit before this one ended with four paths at -0.177 to -0.182, every one
+of them `o_vcpt_pre3`'s own carry: `o_vcpt_pre3[9]` into bits 8, 9, 10 and
+11 of the same register, through `Add179`, the twelve-bit `+1`. The counter
+does three things on one clock -- increment, wrap at `o_vtotal`, reload at
+`o_vsstart` -- and the wrap compare reads the end of that adder, which sat
+across five cell hops and 3.57 ns of pure interconnect in that placement.
+
+The change keeps the successor in a register of its own. `o_vcpt_nx` is
+`o_vcpt_pre3+1` by induction: declared `:= 1`, set to 1 when the counter
+wraps to 0 and to `o_vsstart+1` when it reloads, otherwise
+`o_vcpt_pre3<=o_vcpt_nx` and `o_vcpt_nx<=o_vcpt_nx+1`. Every branch keeps
+`nx = pre3+1`, so the counter still advances one line per line and the wrap
+test reads a flop instead of the adder's last sum bit. The `MOD 4096` on the
+increment goes with it: a twelve-bit `+1` wraps by type, and `o_vtotal` is a
+`uint12`, so the wrap branch catches 4095+1 before the else branch could.
+
+`tb/tb_ascal_stage.vhd` carries the hunk in the same variant as the rest of
+the patch, so the five-step suite compares a tree that has this counter
+against the tree that does not: five interpolators, plain and gapped clocks
+with gap lengths 2 and 3, both control mutations in both clocks, a full
+frame, and the down geometry with stalls. All of it passes, which is the
+claim that the picture still advances exactly as before. What a bench cannot
+say is what the fitter makes of it.
+
+| tree | retiming | seed | LABs | ALMs | regs | `emu` setup | `pll_hdmi` | worst path |
+|---|---|---|---|---|---|---|---|---|
+| output stage + OSD register + `o_pev` (`nds-pev-s2`) | on | 2 | 4,135 | 38,476 | 37,436 | -5.713 | **-0.182** | `ascal` `o_vcpt_pre3[9]` -> `o_vcpt_pre3[11]` |
+| + successor register (`nds-pev3-s2`) | on | 2 | 4,188 | 41,019 | 38,405 | -5.841 | **-0.214** | `ascal` `o_vcpt_pre2[10]` -> `o_state.sREAD` |
+
+The path it was written to remove is gone: `o_vcpt_pre3` and `Add179` are
+not in the top eight at all. What the top eight are, to seven places out of
+eight, is `o_vcpt_pre2` into the vsync state machine -- [10] to
+`o_state.sREAD` at -0.214, [7] to the same state at -0.176, [8] at -0.152,
+[10] to `o_state.sDISP` at -0.161, [7] at -0.123, [8] at -0.099, [0] at
+-0.066 -- with `Equal36`, an equality compare on `o_vcpt_pre2`, into
+`vcarry_v` into `o_state~18` on the way, on hops of 1.171 and 1.487 ns. The
+eighth place is `o_hcpt[8]` into `o_radl0[9]` at -0.033.
+
+So the counter's own carry was removable, and removing it did not buy the
+seed: the domain is 0.032 worse at the same seed, and the floor moved one
+tier along the same chain rather than down. The area is why that is neither
+a surprise nor a measurement of the change: 53 more LABs, 2,543 more ALMs
+and 969 more registers on twelve more flops, the same order as the
+544-register swing the twenty-flop control produced in the other direction,
+which is placement bookkeeping and not size. A tree that is re-placed is a
+different tree, and at 99 % LAB utilisation the difference is worth more
+than the change.
+
+Verdict: another price, not a release. The register is exact -- the bench
+says so over five steps -- and the fit says the twelve-bit adder was not
+what would have made this seed green. What is left is a compare whose input
+is the vertical counter and whose output is the vsync state machine, and a
+change that would shorten *that* -- deciding the line's state a clock
+earlier, from `pre3`, the way the border decode is now decided -- is a
+different kind of change and a fit of its own.

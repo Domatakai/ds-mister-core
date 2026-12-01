@@ -2477,6 +2477,24 @@ so a border one pixel out of place fails the same comparison the stage
 passes; the tool refuses a run whose `brd` never moves, for the reason it
 refuses a frozen picture.
 
+The seed policy asks the same tree at seed 4, and that is a different fit:
+4,143 LABs, `emu` -5.126, `pll_hdmi` -0.127. The four worst paths, -0.127 to
+-0.123, run from `o_hcpt[5]` into `o_vcpt_pre2`, and the chain they take is
+`Add177` (`o_hcpt+1`) into `LessThan38` (`o_hcpt+1<o_htotal`) into the
+line-advance enable -- the horizontal counter, not the border decode. So the
+seed-4 fit names the next target instead of confirming the last one, which is
+the whole reason the policy asks for two.
+
+The same section carries a successor register for the line counter. Four
+paths at -0.177 to -0.182 in the fit before that one were `o_vcpt_pre3`'s own
+carry -- `+1`, the wrap compare against `o_vtotal` and the reload all on one
+clock -- so the counter keeps its successor in `o_vcpt_nx` and the wrap test
+reads that flop instead of the end of the adder. The bench builds it into
+the same variant and all five steps still pass. The fit does not get the seed
+back: 4,188 LABs, `emu` -5.841, `pll_hdmi` -0.214, 0.032 worse than the tree
+it was added to, with `o_vcpt_pre2` into `o_state.sREAD` now owning seven of
+the eight worst paths.
+
 The control is part of the claim: it rebuilds the stage with `o_hsv(10)`
 where the patch has `o_hsv(11)` and requires the comparison to reject it, so
 a comparison that passed on anything could not report PASS. A second control

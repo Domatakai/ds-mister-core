@@ -19,6 +19,12 @@ The stage's port list also gains a second clock enable, `o_ce2`, which
 different clock. The bench drives the stage through `o_ce` and leaves that
 port out, so what it tests is the delay rather than the duplicate net.
 
+The same section carries a third change, the line counter: `o_vcpt_pre3` keeps
+its successor in a register of its own (`o_vcpt_nx`) so the wrap compare reads
+a flop instead of the end of a twelve-bit adder, and the same variant is built
+with it. It touches no port, so the traces have to match the head exactly --
+the delay the stage adds is the only difference allowed.
+
 The same section carries a second change, the `o_pev` decode: the border
 enable's four comparators ran in one clock, so they are split into an h half
 and a v half that register one clock earlier and are ANDed into the first
@@ -196,7 +202,7 @@ def stage_hunks():
     for hunk in hunks:
         added = "".join(l for l in hunk if l.startswith("+"))
         if ("p_hs" in added or "o_hs<=p_hs" in added or "p_r" in added
-                or "o_pevh" in added):
+                or "o_pevh" in added or "o_vcpt_nx" in added):
             picked.append(hunk)
     if not picked:
         sys.exit("check_ascal_stage: no stage hunks found in the patch")
