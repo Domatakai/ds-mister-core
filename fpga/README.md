@@ -2511,10 +2511,16 @@ change that clears the domain: 4,161 LABs, `emu` -5.378, `pll_hdmi`
 +0.170, 0.352 better than the tree it was added to. All eight worst paths
 are now the divider, `o_div[0][20]` into `o_div[1][20]`, 5.886 ns of data
 under a 6.732 ns relationship with 0.200 of uncertainty and 0.476 of skew
-against it. Seed 2 is the confirmation and seed 4 is the release, so the
-pair stays in `fpga/docs/line-collector.patch` until seed 4 reads green as
-well.
+against it. Seed 2 is the confirmation and seed 4 is the release.
 
+The vertical counter's successor register is out. It cost 0.032 at seed 2
+and 0.166 at seed 4, so `fpga/docs/line-collector.patch` carries the pixel
+counter's retime alone, and the +0.170 above belongs to a tree the patch
+no longer builds -- it has not been refitted without the counter. AREA.md
+examines the ladder that produced these rungs: two of its steps sit
+inside the seed spread, one removed the path it was aimed at and still
+lost slack, and the floor it has arrived at is 0.476 of divider skew
+rather than anything a register can shorten.
 
 The last step is the two muxes the core cannot select, sharp bilinear and
 bicubic, and the stage carries them the same way nearest and bilinear:

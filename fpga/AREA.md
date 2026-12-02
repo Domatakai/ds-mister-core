@@ -4890,3 +4890,68 @@ Verdict: green at the confirmation seed, not a release. Seed 4 is the
 release seed and is fitted next; the pair stays in the patch until both
 seeds read green.
 
+### The counter retime comes out (2026-12-01)
+
+Measured at both seeds, the vertical counter's successor register lost slack
+both times: -0.214 at seed 2 and -0.293 at seed 4, against -0.182 and -0.127
+for the tree it was added to. A change that is worse at both seeds has no
+release in front of it, so it comes out of `docs/line-collector.patch`. The
+ascal section now carries the output stage, the OSD register, the `o_pev`
+pipeline and `o_hcpt_nx`; `o_vcpt_pre3` is back to the shipped compare, and
+the section still applies to the shipped source byte for byte.
+
+What the cut costs is a number. The +0.170 at seed 2 was measured on the tree
+that carried both registers; nothing here claims it for the cut tree, which
+has not been fitted. That fit is next, because the patch now holds a change
+whose price at either seed is unknown.
+
+The withdrawal also says something about the method, which is the section
+after this one.
+
+### Challenging the ladder (2026-12-01)
+
+The work so far has been a ladder: find the worst path, put a register in
+front of it, fit, find the next. Four rungs, all in `pll_hdmi`:
+
+| rung | seed 2 | seed 4 | worst path after it |
+|---|---|---|---|
+| shipped (`nds-hdr-s4`) | -- | +0.038 | divider |
+| OSD register (`nds-osdreg-s2`) | -0.793 | -- | `o_hcpt[11]` -> `o_pev[0]` |
+| + `o_pev` pipeline (`nds-pev`) | -0.182 | -0.127 | `o_vcpt_pre3` carry |
+| + vertical successor (`nds-pev3`) | -0.214 | -0.293 | `o_vcpt_pre2` -> state, OSD |
+| + pixel successor (`nds-hcpt`) | **+0.170** | running | divider |
+
+Three things in that table the ladder assumes are not there.
+
+First, a rung can remove its path and still lose slack. The vertical
+successor deleted the `o_vcpt_pre3` carry from the top eight at seed 2, and
+the domain went from -0.182 to -0.214: the freed slack went somewhere else,
+onto `o_vcpt_pre2` into the vsync state machine, which the change does not
+touch. "The path is gone" and "the design is faster" are different claims,
+and only the second is a reason to keep a change.
+
+Second, at this resolution the rungs are not separable from the seeds. The
+counter moves the domain 0.032 the wrong way at seed 2 and 0.166 the wrong
+way at seed 4: 0.134 of spread between two fits of the same tree. A rung
+worth less than about 0.15 cannot be ranked against another rung, and two of
+the four are in that band. The early rungs clear it; the late ones do not.
+
+Third, the ladder ends somewhere it cannot reach. With both registers in,
+all eight worst paths at seed 2 are `o_div[0][20]` into `o_div[1][20]`:
+5.886 ns of data under 0.476 of adverse clock skew. That is the divider's
+own chain at the skew the fitter gave it, and no register shortens it. Three
+of the four rungs moved the floor from one logic path to another; the fourth
+moved it off logic altogether.
+
+So the challenge to the method is this: the ladder is a good way to learn
+what the domain is made of and a bad way to decide what ships. It has
+answered its question -- the floor is placement, not logic -- and the next
+rung would be measuring the placement again. What replaces it is a different
+kind of claim: either the divider's bits can be placed closer, or 0.17 is
+the domain's budget and features have to fit inside it.
+
+What would falsify this is cheap to run: the cut tree green at seed 2 and
+green again at seed 4. Then the last rung is worth its 0.170 and the
+objection is bookkeeping. Until that runs, the honest count is one seed, and
+one seed is what the policy says is not a release.
+
