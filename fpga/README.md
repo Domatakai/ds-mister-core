@@ -2506,6 +2506,16 @@ picture — fewer than 50 distinct samples, `de` never asserting, a constant
 rgb, or a `brd` that never moves — so a stage that stopped the block would
 not pass either.
 
+The line-advance enable has the same retime, and at seed 2 it is the
+change that clears the domain: 4,161 LABs, `emu` -5.378, `pll_hdmi`
++0.170, 0.352 better than the tree it was added to. All eight worst paths
+are now the divider, `o_div[0][20]` into `o_div[1][20]`, 5.886 ns of data
+under a 6.732 ns relationship with 0.200 of uncertainty and 0.476 of skew
+against it. Seed 2 is the confirmation and seed 4 is the release, so the
+pair stays in `fpga/docs/line-collector.patch` until seed 4 reads green as
+well.
+
+
 The last step is the two muxes the core cannot select, sharp bilinear and
 bicubic, and the stage carries them the same way nearest and bilinear:
 294 and 380 distinct samples over the same 2,000 ticks, 74 s for the

@@ -4857,3 +4857,36 @@ change.
 Verdict: still not a release, and now for a second reason -- one of the two
 seeds fails on a path this change does not touch, at a skew larger than the
 violation itself.
+
+### The line-advance enable: the floor is the divider now (2026-12-01)
+
+The third unshipped change retimes the line-advance enable the way the
+vertical counter was retimed: `o_hcpt_nx` holds the successor, `o_hcpt+1`,
+so the wrap compare against `o_htotal` reads a flop instead of the end of
+the adder, and the `MOD 4096` on a twelve-bit `+1` drops out.
+
+| tree | retiming | seed | LABs | ALMs | regs | `emu` setup | `pll_hdmi` | worst path |
+|---|---|---|---|---|---|---|---|---|
+| output stage + OSD register + `o_pev` (`nds-pev-s2`) | on | 2 | 4,135 | 38,476 | 37,436 | -5.713 | -0.182 | `ascal` `o_vcpt_pre3[9]` -> `o_vcpt_pre3[11]` |
+| + both successor registers (`nds-hcpt-s2`) | on | 2 | 4,161 | 38,978 | 38,065 | -5.378 | **+0.170** | `ascal` `o_div[0][20]` -> `o_div[1][20]` |
+
+At seed 2 the domain clears by 0.170, and every one of the eight worst
+paths is the same pair of flops: `o_div[0][20]` into `o_div[1][20]`, 5.886
+ns of data under a 6.732 ns relationship with 0.200 of clock uncertainty
+and 0.476 of skew against it, the eight differing only in the last few
+hundredths of data delay. That is the divider's own chain, which this
+change does not touch. The three paths the earlier fits were failing on --
+the `o_hcpt+1` compare, the vertical carry, the vsync state machine -- are
+all gone from the list.
+
+0.352 is a large move for two registers, and part of it is placement: the
+same tree reads 2,041 fewer ALMs than the one it was added to, which is
+bookkeeping the ledger has already seen swing that far between seeds. What
+the numbers support is narrower and still worth having: at this seed the
+retimes remove the paths that were failing, and what is left underneath
+them is the divider.
+
+Verdict: green at the confirmation seed, not a release. Seed 4 is the
+release seed and is fitted next; the pair stays in the patch until both
+seeds read green.
+
