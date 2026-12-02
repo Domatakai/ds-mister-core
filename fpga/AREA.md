@@ -4919,7 +4919,7 @@ front of it, fit, find the next. Four rungs, all in `pll_hdmi`:
 | OSD register (`nds-osdreg-s2`) | -0.793 | -- | `o_hcpt[11]` -> `o_pev[0]` |
 | + `o_pev` pipeline (`nds-pev`) | -0.182 | -0.127 | `o_vcpt_pre3` carry |
 | + vertical successor (`nds-pev3`) | -0.214 | -0.293 | `o_vcpt_pre2` -> state, OSD |
-| + pixel successor (`nds-hcpt`) | **+0.170** | running | divider |
+| + pixel successor (`nds-hcpt`) | **+0.170** | -0.118 | divider, polyphase |
 
 Three things in that table the ladder assumes are not there.
 
@@ -4954,4 +4954,33 @@ What would falsify this is cheap to run: the cut tree green at seed 2 and
 green again at seed 4. Then the last rung is worth its 0.170 and the
 objection is bookkeeping. Until that runs, the honest count is one seed, and
 one seed is what the policy says is not a release.
+
+### The union at the release seed: green at two, red at four (2026-12-01)
+
+| tree | seed | LABs | ALMs | regs | `emu` | `pll_hdmi` | worst path |
+|---|---|---|---|---|---|---|---|
+| both successors (`nds-hcpt-s2`) | 2 | 4,161 | 38,978 | 38,065 | -5.378 | **+0.170** | `o_div[0][20]` -> `o_div[1][20]` |
+| the same tree (`nds-hcpt-s4`) | 4 | 4,181 | 39,457 | 38,219 | -5.951 | **-0.118** | `o_h_poly_use_adaptive` -> `o_h_poly_phase.t1[10]` |
+
+Two fits of one tree, 0.288 apart, and not the same floor underneath: at
+seed 2 all eight worst paths are the divider at -0.476 of skew, and at seed 4
+the divider is not in the list at all. The worst path there is a polyphase
+phase register, 6.476 ns of data at -0.174 of skew, then five polyphase data
+paths at -0.030 carrying -0.457.
+
+That is the falsification test the section above asked for, and the ladder
+fails it. The last rung is worth +0.170 on one seed and -0.118 on another,
+so its value is not a property of the change. By the policy the tree is
+simply red: green at one seed and red at the other is not a candidate.
+
+It also retires the phrase "the floor". There were three different answers
+for what sits under this domain in four fits -- the vertical carry, the
+vsync state machine, the divider, the polyphase phase register -- and which
+one appears depends on where the fitter put the clocks. A floor that moves
+with the seed is not a floor to climb toward; it is the noise, seen from
+underneath.
+
+The cut tree is being fitted at seed 4 now. It is the tree the patch builds,
+it has a real chance of being red at 4 for the same reason this one was, and
+that answer is worth more than another rung.
 

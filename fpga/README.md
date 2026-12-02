@@ -2520,7 +2520,11 @@ no longer builds -- it has not been refitted without the counter. AREA.md
 examines the ladder that produced these rungs: two of its steps sit
 inside the seed spread, one removed the path it was aimed at and still
 lost slack, and the floor it has arrived at is 0.476 of divider skew
-rather than anything a register can shorten.
+rather than anything a register can shorten. That challenge has now
+been tested by its own test: the tree with both registers reads +0.170
+at seed 2 and -0.118 at seed 4, with a different worst path at each, so
+the last rung's value is not a property of the change and the tree is
+red by the policy rather than green at one seed.
 
 The last step is the two muxes the core cannot select, sharp bilinear and
 bicubic, and the stage carries them the same way nearest and bilinear:
