@@ -37,6 +37,17 @@ that produced them -- so the evidence survives the report directory:
 `build.bat` calls --record after a successful flow, so a build banked
 through it is in the ledger without anyone remembering.
 
+`--paths` adds the fit's own worst path to that line -- the from and to
+nodes, the clock skew and the data delay of the first setup path on
+`pll_hdmi` -- read from `output_files/NDS.paths.rpt`, or written there by
+running `quartus_sta` when the file is missing. Quartus's own
+`NDS.sta.rpt` carries the per-clock slack table and not the paths, so a
+row can only say what its worst path was from a report that asked for it:
+
+  python tools/area_audit.py --paths %TEMP%\\nds-hcpt-s4 --label nds-hcpt-s4
+
+`--paths` needs the line `--record` writes; it never invents a label.
+
 Every line also carries `PHYSICAL_SYNTHESIS_REGISTER_RETIMING`, because a
 fit of a design at one retiming setting is not evidence for the same design
 at the other: the knob moves thousands of registers in the fitter's own
@@ -52,6 +63,8 @@ import csv
 import hashlib
 import os
 import re
+import shutil
+import subprocess
 import sys
 
 TOLERANCE = {"setup": 0.0006, "tns": 0.0006, "hold": 0.0006,
@@ -59,8 +72,13 @@ TOLERANCE = {"setup": 0.0006, "tns": 0.0006, "hold": 0.0006,
 
 COUNTS = ("labs", "alms", "regs", "rbf")
 SLACKS = ("setup", "tns", "hold", "glhold", "hdmi")
+# The worst `pll_hdmi` path each fit's timing report named. A document row
+# quotes a path by name rather than by a number, so these are not columns
+# the audit can check a table against; they are here so that a ledger row
+# says what it was up against without a second document beside it.
+PATHS = ("path_from", "path_to", "path_skew", "path_data")
 LEDGER_HEADER = (["label", "tree", "seed", "tds", "effort", "retiming"]
-                 + list(COUNTS) + list(SLACKS))
+                 + list(COUNTS) + list(SLACKS) + list(PATHS))
 
 
 def number(text):
@@ -124,6 +142,42 @@ def build_metrics(directory):
         "hdmi": slack(sta, "Setup", "pll_hdmi"),
         "rbf": os.path.getsize(rbf) if os.path.isfile(rbf) else None,
     }
+
+
+PATHS_REPORT = ("output_files", "NDS.paths.rpt")
+
+
+def paths_report(directory):
+    return os.path.join(directory, *PATHS_REPORT)
+
+
+def worst_path(directory):
+    """The first row of a `report_timing` summary: from, to, skew, data.
+
+    Quartus's own `NDS.sta.rpt` carries the per-clock slack table and not
+    the paths, so this reads the report `--paths` asks TimeQuest for. The
+    summary's rows read `; slack ; from ; to ; launch ; latch ;
+    relationship ; skew ; data ;`, and the first one is the worst path the
+    fit has on the clock the report was filtered to.
+    """
+    path = paths_report(directory)
+    if not os.path.isfile(path):
+        return None
+    header = False
+    for line in read(path).splitlines():
+        text = line.strip()
+        if not text.startswith(";"):
+            continue
+        cells = [cell.strip() for cell in text.strip(";").split(";")]
+        if not header:
+            header = bool(cells) and cells[0].lower() == "slack" and any(
+                cell.lower() == "from node" for cell in cells)
+            continue
+        if len(cells) >= 8 and number(cells[0]) is not None:
+            return {"path_from": cells[1], "path_to": cells[2],
+                    "path_skew": "%.3f" % number(cells[6]),
+                    "path_data": "%.3f" % number(cells[7])}
+    return None
 
 
 def builds(root):
@@ -314,6 +368,9 @@ def record(directory, ledger, label, allow_duplicate=False):
     for key in SLACKS:
         value = metrics.get(key)
         entry[key] = "" if value is None else "%.3f" % value
+    found = worst_path(directory) or {}
+    for key in PATHS:
+        entry[key] = found.get(key, "")
 
     rows = [row for row in ledger_rows(ledger) if row["label"] != entry["label"]]
     if not allow_duplicate:
@@ -513,6 +570,89 @@ def check_shipped(document, ledger, folder):
     return 1
 
 
+PATHS_SCRIPT = """project_open NDS -revision NDS
+create_timing_netlist
+read_sdc
+update_timing_netlist
+report_timing -setup -npaths 1 -to_clock [get_clocks *pll_hdmi*] -detail summary -file %s
+delete_timing_netlist
+project_close
+"""
+
+
+def quartus_sta(given=None):
+    """Where `quartus_sta` is: --quartus, then PATH, then QUARTUS_ROOTDIR."""
+    if given:
+        return given
+    for name in ("quartus_sta", "quartus_sta.exe"):
+        found = shutil.which(name)
+        if found:
+            return found
+    root = os.environ.get("QUARTUS_ROOTDIR", "")
+    for name in ("quartus_sta.exe", "quartus_sta"):
+        candidate = os.path.join(root, "bin64", name) if root else ""
+        if candidate and os.path.isfile(candidate):
+            return candidate
+    return None
+
+
+def make_paths_report(directory, quartus=None):
+    """Write the report `--paths` reads, by running TimeQuest on the fit.
+
+    The fit database has to still be in the directory: this opens the
+    project and asks for the timing netlist, it does not re-fit anything.
+    """
+    tool = quartus_sta(quartus)
+    if tool is None:
+        sys.stderr.write("no timing report in %s and no quartus_sta on PATH: "
+                         "pass --quartus\n" % directory)
+        return None
+    report = os.path.abspath(paths_report(directory)).replace(os.sep, "/")
+    script = os.path.join(directory, "paths.tcl")
+    with open(script, "w") as handle:
+        handle.write(PATHS_SCRIPT % report)
+    try:
+        done = subprocess.run([tool, "-t", script], cwd=directory,
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    except OSError as error:
+        sys.stderr.write("could not run %s: %s\n" % (tool, error))
+        return None
+    if done.returncode != 0 or not os.path.isfile(paths_report(directory)):
+        sys.stderr.write("quartus_sta did not write %s:\n%s\n"
+                         % (paths_report(directory),
+                            done.stdout.decode("utf-8", "replace")[-2000:]))
+        return None
+    return paths_report(directory)
+
+
+def paths(directory, ledger, label, quartus=None):
+    """Fill one ledger row's worst-path columns from its timing report."""
+    if build_metrics(directory) is None:
+        sys.stderr.write("no finished fit in %s: needs output_files/NDS.fit.rpt\n"
+                         "and output_files/NDS.sta.summary\n" % directory)
+        return 2
+    if worst_path(directory) is None and make_paths_report(directory, quartus) is None:
+        return 2
+    found = worst_path(directory)
+    if found is None:
+        sys.stderr.write("%s has no 'Summary of Paths' table\n"
+                         % paths_report(directory))
+        return 2
+    name = label or os.path.basename(os.path.abspath(directory))
+    rows = ledger_rows(ledger)
+    row = next((entry for entry in rows if entry["label"] == name), None)
+    if row is None:
+        sys.stderr.write("%s is not in %s: --record it first, then --paths\n"
+                         % (name, ledger))
+        return 2
+    row.update(found)
+    write_ledger(ledger, rows)
+    print("paths %s: %s -> %s, skew %s, data %s"
+          % (name, row["path_from"], row["path_to"], row["path_skew"],
+             row["path_data"]))
+    return 0
+
+
 def rows(document):
     """Yield (line number, header cells, row cells) for every table row."""
     header = None
@@ -667,6 +807,10 @@ def main(argv=None):
                              "line already holds")
     parser.add_argument("--check-shipped", action="store_true",
                         help="check the shipped row against the ledger")
+    parser.add_argument("--paths", metavar="BUILD_DIR",
+                        help="fill this fit's worst-path columns in the ledger")
+    parser.add_argument("--quartus",
+                        help="quartus_sta to run when --paths finds no report")
     parser.add_argument("--bind-tree", metavar="BUILD_ROOT",
                         help="give rows recorded before the tree column an id")
     parser.add_argument("--folder", default=".",
@@ -677,6 +821,8 @@ def main(argv=None):
     if args.record:
         return record(args.record, args.ledger, args.label,
                       args.allow_duplicate)
+    if args.paths:
+        return paths(args.paths, args.ledger, args.label, args.quartus)
     if args.bind_tree:
         return bind_tree(args.bind_tree, args.ledger)
     if not os.path.isfile(args.doc):

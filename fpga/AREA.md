@@ -4953,7 +4953,7 @@ all eight worst paths at seed 2 are `o_div[0][20]` into `o_div[1][20]`:
 moved the target from one logic path to another; the fourth moved it onto
 the divider, which no rung touched. The divider section at the end of this
 file takes that path apart: the 5.886 is two 21-bit carry chains in series,
-because `HSCAL` does two of the divider's six steps per clock, so this is a
+because `HSCAL` does the divider's eight steps two per clock, so this is a
 construction and not a wall.
 
 So the challenge to the method is this: the ladder is a good way to learn
@@ -4982,6 +4982,14 @@ seed 2 all eight worst paths are the divider at -0.476 of skew, and at seed 4
 the divider is not in the list at all. The worst path there is a polyphase
 phase register, 6.476 ns of data at -0.174 of skew, then five polyphase data
 paths at -0.030 carrying -0.457.
+
+One correction, from the round that fitted the cut tree: the directories
+these two rows were recorded from now hold the tree the patch builds, not a
+tree with both successor registers, and the tree that does carry both has
+never been fitted. The rows keep their figures and the verdict keeps its
+direction -- red at the release seed -- but what they establish is the patch
+tree's two seeds, not the union's. The section on the seed-4 fit below takes
+that apart.
 
 That is the falsification test the section above asked for, and the ladder
 fails it. The last rung is worth +0.170 on one seed and -0.118 on another,
@@ -5035,10 +5043,11 @@ levels and 33 cells, and they are two 21-bit carry chains in series: the
 first, `Add112`, ends 2.279 ns after the launch edge, 0.911 of route later
 `Add114` starts, that ends at 13.514, another 2.531, and 0.517 of route and
 the flop's 0.559 of setup finish it. The arithmetic is not hidden in the
-netlist: `ascal`'s `HSCAL` process runs a 21-bit non-restoring divider six
-steps deep in three clocks, two conditional add/subtracts per clock, and
-`o_div[0]` -> `o_div[1]` is the second of those clocks. The two chains are
-the second and third divider steps, not a long route.
+netlist: `ascal`'s `HSCAL` process runs a 21-bit non-restoring divider over
+`FRAC(8)` as four stages of two conditional add/subtracts, two per clock,
+and `o_div[0]` -> `o_div[1]` is the second of those stages. The direction
+word reaches `o_hfrac(1)` three clocks after the sample enters, and the two
+chains are the second and third stages, not a long route.
 
 That makes this floor a construction. Under the same 0.476 of skew, a stage
 between the chains leaves one 2.531 ns chain, 0.517 of route and 0.559 of
@@ -5047,8 +5056,122 @@ setup in the cycle: 3.607 ns of the 6.056 the requirement allows, or about
 it is the divider alone: both seeds put their other paths under 0.5 of skew,
 so nothing else in the domain is two adders deep.
 
-What it would take is a divider that runs six clocks instead of three, with
-the start and consume logic to match -- a change to `ascal` and to the
-bench, not a register and a fit. It is not in the patch. The probe's cheaper
-result is the other half: the rungs were right that the skew is placement's
-and wrong that the path it carried was out of reach.
+What it would take is a divider with one add per clock instead of two, and
+the alignment to match -- a change to `ascal` and to the bench, not a
+register and a fit. The sections after this one scope it and find that it
+buys nothing that binds. It is not in the patch. The probe's cheaper result
+is the other half: the rungs were right that the skew is placement's and
+wrong that the path it carried was out of reach.
+
+### The worst path in the ledger (2026-12-02)
+
+`area_audit.py --paths` fills four columns the ledger did not have:
+`path_from`, `path_to`, `path_skew` and `path_data`, read from the first
+row of a `report_timing -detail summary` page. Quartus's own `NDS.sta.rpt`
+carries the per-clock slack table and not the paths, so the tool asks
+TimeQuest for the page when the directory does not already hold it -- 51 s
+for two trees in the probe above -- and the row keeps it after the report
+directory is gone, which is the point of the ledger.
+
+The two fits the probe read now carry theirs:
+
+| ledger row | worst path | skew | data |
+|---|---|---|---|
+| `nds-hcpt-s2` | `o_div[0][20]` -> `o_div[1][20]` | -0.476 | 5.886 |
+| `nds-hcpt-s4` | `o_h_poly_use_adaptive` -> `o_h_poly_phase.t1[10]` | -0.174 | 6.476 |
+
+Nothing in the audit compares those columns against a document table,
+because no table carries a path as a number; what they change is that "the
+worst path at seed 2" is now a row a reader can check rather than a claim
+in prose. The other fitted trees in the ladder have no report left, so
+their columns are empty, and that is the honest state: `--paths` fills
+them for any directory that still holds its fit.
+
+### The divider change, scoped (2026-12-02)
+
+The probe above priced a stage between the divider's two adders at about
+2.4 ns of slack. This is what building it would mean, and what it would be
+worth.
+
+**What the divider is.** `HSCAL` starts from `o_hacc * 256`, subtracts
+`o_hsize * 256`, then adds or subtracts `o_hsize * {128, 64, 32, 16, 8, 4,
+2}` back into the remainder, one quotient bit per step: eight steps for
+`FRAC(8)`, collected in `dir_v(11 DOWNTO 4)`. Four stages do two of them
+per clock and the intermediate remainders are registered in `o_div(0 TO
+2)`, so a sample's direction word reaches `o_hfrac(1)` three clocks after
+the sample enters.
+
+**The change.** One step per clock: eight stages, one 21-bit conditional
+add or subtract each, `o_div` grows from three registers to seven, and the
+word reaches `o_hfrac(1)` seven clocks after the sample enters -- four
+clocks later than today. The arithmetic on the path is the probe's: one
+2.531 ns chain, 0.517 of route and 0.559 of setup is 3.607 of the 6.056
+the relationship allows, so about 2.4 ns of slack under the same 0.476 of
+skew. Whether a fit agrees is a separate question; this is arithmetic.
+
+**What has to move with it.** The divider's latency is fixed against the
+pixel path, not against itself. `o_hfrac` is a nine-stage delay line read
+at (2) by the polyphase luminance mux, at (3) by `PolyFetch`'s coefficient
+address, at (6) by the sharp-bilinear coefficient and at (7), (8) and (9)
+by bilinear and bicubic. The pixel queues those pair with --
+`o_hpixq(2 TO 8)`, `o_copyv`, `o_dcptv` -- are fed from the input
+registers and keep their own latency, so four more clocks on the divider
+means four more stages on the pixel side, or the earliest consumers have
+no fraction to read. That is about 420 flops of arithmetic rather than a
+fit: four stages of four 24-bit pixels (384) plus `o_copyv`'s and
+`o_dcptv`'s shifts and the line-advance counter's own delay for the rest.
+
+**What it buys.** Nothing that binds. At seed 2 the divider path already
+clears at +0.170, and at seed 4 it is not in the worst eight at all: the
+binding path there is the polyphase phase register at -0.118 with 6.476 ns
+of data, which no divider stage touches. So the one change the probe
+called "clears by a wide margin" clears a path no fitted tree fails on.
+Against the policy it is a rung that removes its own path and leaves the
+release where it was, which is the failure mode the ladder demonstrated
+twice.
+
+**What would revive it.** A fitted tree where `o_div` is red, or a seed
+that loads 0.7 ns or more onto the divider path. Neither exists yet, so
+the change stays in this paragraph rather than in the tree, and the next
+fit is the one below.
+
+**If it is ever built,** the bench is `check_ascal_stage`, which drives a
+frame through the block: its runs today are 1:1 and gapped, where the
+divider's quotient never has to be anything but zero. A run at a scaling
+factor that moves the fraction every sample is part of the change, not an
+extra.
+
+### The seed-4 fit the patch tree already had (2026-12-02)
+
+The cut tree's seed-4 fit finished: 4,181 LABs, 39,457 ALMs, 38,219
+registers, `emu` -5.951 / TNS -39,583.643, hold +0.245, `pll_hdmi` -0.118 /
+TNS -0.336, rbf 4,033,596 bytes, 1:04:45 of wall clock. Every column is
+`nds-hcpt-s4`'s, and the two bitstreams are byte-identical
+(`deeff463eb8af2dd3b4d5f06d8c04b98`). `--record` refuses the line for that
+reason -- "nds-hcpt-s4 already holds these figures for tree 2467d6e5f1fe
+... that is one capture, not two" -- which is the tool doing its job, and
+the fit stays out of the ledger.
+
+The tree ids say why. `nds-hcpt-s2`, `nds-hcpt-s4` and `nds-cut-s4` all
+fingerprint as `2467d6e5f1fe`, and all three now hold the same `ascal.vhd`:
+`o_hcpt_nx` present, `o_vcpt_nx` absent. That is the tree
+`docs/line-collector.patch` builds -- the pixel successor with the
+vertical one cut -- so the two rows recorded as `nds-hcpt` are the patch
+tree's two seeds, +0.170 and -0.118, and the seed-4 number has now been
+reproduced from a fresh map of it rather than taken from one fit.
+
+What that corrects is the label, not the figures. The tree carrying both
+successor registers exists in `/tmp/patch-all` and has never been fitted:
+it has no `output_files` at all. So "the union at seed 4 reads -0.118" is
+not what the directory holds, and a tree with both registers was not
+measured at either seed. The patch tree is red at the release seed either
+way, which is the verdict that decides the release; what changes is that
+the ladder's last rung and the cut are one design rather than two, and
+the union's price is unknown rather than negative.
+
+The identical bitstream asks a second question: whether cutting a
+registered successor changes anything at this seed at all. With
+`PHYSICAL_SYNTHESIS_REGISTER_RETIMING` on -- as it is in both fits -- the
+fitter may be putting the register back. A fit of `patch-all` at both
+seeds is the only way to separate the two, and it is the next fit rather
+than another rung.

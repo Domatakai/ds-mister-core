@@ -1423,6 +1423,14 @@ is what keeps a figure checkable after the `output_files` folder is reused:
 `python fpga/tools/area_audit.py --record %TEMP%\nds-my-build` is the same
 thing by hand. `test_area_audit.py` runs its cases in the preflight gate.
 
+`--paths <build>` fills four more columns from the fit's own timing report
+-- `path_from`, `path_to`, `path_skew`, `path_data`, the first setup path
+on `pll_hdmi` -- reading `output_files/NDS.paths.rpt` when it is there and
+writing it with `quartus_sta` when it is not. Quartus's own `NDS.sta.rpt`
+carries the per-clock slack table and not the paths, so a row can only say
+what it was up against from a report that asked, and the ledger keeps that
+after the fit directory is gone.
+
 Each line also carries a `tree` fingerprint of the design inputs the fit was
 built from -- `rtl`, `sys`, `NDS.sdc`, `NDS.sv`, `files.qip` and the pin
 assignments in `NDS.qsf`, with the seed, the timing-driven switch and the
@@ -2521,20 +2529,24 @@ examines the ladder that produced these rungs: two of its steps sit
 inside the seed spread, one removed the path it was aimed at and still
 lost slack, and the spread between two fits of one tree reads 0.055 and
 0.079 over the middle rungs and 0.288 over the last. That challenge has
-now been tested by its own test: the tree with both registers reads
-+0.170 at seed 2 and -0.118 at seed 4, with a different worst path at
-each, so the last rung's value is not a property of the change and the
-tree is red by the policy rather than green at one seed.
+now been tested by its own test: the tree the patch builds reads +0.170
+at seed 2 and -0.118 at seed 4, with a different worst path at each, so
+the last rung's value is not a property of the change and the tree is red
+by the policy rather than green at one seed. AREA.md's later round
+corrects the label on that pair: both rows are the regenerated patch
+tree, and the tree carrying both successor registers has never been
+fitted.
 
 The divider under that domain is not a wall either. Reading the seed-2
 database back with `report_timing -detail full_path` puts the 0.476 of
 skew on two flops one row and one column apart whose clocks reach them
 0.476 apart -- the branches, not the path -- and splits the 5.886 ns of
 data into two 21-bit carry chains of 2.279 and 2.531 ns, because `HSCAL`
-runs two of the divider's six non-restoring steps in one clock. A stage
-between the chains is about 2.4 ns of slack by arithmetic from that
-path, and a six-clock divider rather than a register; it is not in the
-patch.
+runs the divider's eight non-restoring steps two per clock over four
+stages. A stage between the chains is about 2.4 ns of slack by arithmetic
+from that path, and a one-add-per-clock divider rather than a register; it
+is not in the patch, and scoping it in AREA.md finds that it would clear a
+path no fitted tree fails on.
 
 The last step is the two muxes the core cannot select, sharp bilinear and
 bicubic, and the stage carries them the same way nearest and bilinear:

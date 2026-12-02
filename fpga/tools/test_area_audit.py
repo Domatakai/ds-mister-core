@@ -166,6 +166,15 @@ def add_seed(root, seed, hdmi, path="reports/fits.csv"):
 SHIPPED_ROW = ("both bank writes captured",) + ROW
 SHIPPED_HEAD = ["fit"] + ROWH
 
+# One `report_timing -detail summary` page: the worst path on the clock.
+PATHS_REPORT = (
+    "Report Timing: Found 1 setup paths (0 violated).\n\n"
+    "+-------+\n; Summary of Paths ;\n+-------+\n"
+    "; Slack ; From Node ; To Node ; Launch Clock ; Latch Clock ; \n"
+    "; Relationship ; Clock Skew ; Data Delay ;\n+-------+\n"
+    "; 0.170 ; ascal:ascal|o_div[0][20] ; ascal:ascal|o_div[1][20] ; "
+    "clk_a ; clk_b ; 6.732 ; -0.476 ; 5.886 ;\n+-------+\n")
+
 
 def main():
     root = new()
@@ -448,6 +457,40 @@ def main():
     rows = ledger_of(root)
     check("any other sys file is part of the tree",
           rows[0]["tree"] != rows[1]["tree"], rows)
+
+    root = new()
+    build = fit(os.path.join(root, "fits", "nds-path"))
+    run(root, "--record", build, "--ledger", "reports/fits.csv")
+    write(root, "fits/nds-path/output_files/NDS.paths.rpt", PATHS_REPORT)
+    rc, out = run(root, "--paths", build, "--ledger", "reports/fits.csv")
+    check("--paths writes the summary's first row",
+          rc == 0 and "skew -0.476" in out, out)
+    row = ledger_of(root)[0]
+    check("the ledger row carries from, to, skew and data",
+          row["path_from"] == "ascal:ascal|o_div[0][20]"
+          and row["path_to"] == "ascal:ascal|o_div[1][20]"
+          and row["path_skew"] == "-0.476"
+          and row["path_data"] == "5.886", row)
+    rc, out = run(root, "--paths", build, "--label", "no-such-row",
+                  "--ledger", "reports/fits.csv")
+    check("--paths invents no label: the row has to exist",
+          rc == 2 and "is not in reports/fits.csv" in out, out)
+
+    root = new()
+    build = fit(os.path.join(root, "fits", "nds-nopath"))
+    run(root, "--record", build, "--ledger", "reports/fits.csv")
+    rc, out = run(root, "--paths", build, "--quartus", "no-such-quartus_sta",
+                  "--ledger", "reports/fits.csv")
+    check("--paths with no report and no runnable quartus_sta fails",
+          rc == 2 and "could not run" in out, out)
+
+    root = new()
+    build = fit(os.path.join(root, "fits", "nds-nopath2"))
+    run(root, "--record", build, "--ledger", "reports/fits.csv")
+    rc, out = run(root, "--paths", os.path.join(root, "fits", "other"),
+                  "--ledger", "reports/fits.csv")
+    check("--paths on a directory with no fit is an error",
+          rc == 2 and "no finished fit" in out, out)
 
     if failures:
         print("%d of %d cases failed" % (len(failures), count))
