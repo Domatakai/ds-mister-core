@@ -4887,8 +4887,10 @@ retimes remove the paths that were failing, and what is left underneath
 them is the divider.
 
 Verdict: green at the confirmation seed, not a release. Seed 4 is the
-release seed and is fitted next; the pair stays in the patch until both
-seeds read green.
+release seed, and the tree with both successors reads -0.118 there (see the
+union section below), so this rung is not green at the seed that counts.
+The patch now carries this change alone, at a price no fit has measured
+yet.
 
 ### The counter retime comes out (2026-12-01)
 
@@ -4913,13 +4915,13 @@ after this one.
 The work so far has been a ladder: find the worst path, put a register in
 front of it, fit, find the next. Four rungs, all in `pll_hdmi`:
 
-| rung | seed 2 | seed 4 | worst path after it |
-|---|---|---|---|
-| shipped (`nds-hdr-s4`) | -- | +0.038 | divider |
-| OSD register (`nds-osdreg-s2`) | -0.793 | -- | `o_hcpt[11]` -> `o_pev[0]` |
-| + `o_pev` pipeline (`nds-pev`) | -0.182 | -0.127 | `o_vcpt_pre3` carry |
-| + vertical successor (`nds-pev3`) | -0.214 | -0.293 | `o_vcpt_pre2` -> state, OSD |
-| + pixel successor (`nds-hcpt`) | **+0.170** | -0.118 | divider, polyphase |
+| rung | seed 2 | seed 4 | spread | worst path after it |
+|---|---|---|---|---|
+| shipped (`nds-hdr-s4`) | -- | +0.038 | -- | divider |
+| OSD register (`nds-osdreg-s2`) | -0.793 | -- | -- | `o_hcpt[11]` -> `o_pev[0]` |
+| + `o_pev` pipeline (`nds-pev`) | -0.182 | -0.127 | 0.055 | `o_vcpt_pre3` carry |
+| + vertical successor (`nds-pev3`) | -0.214 | -0.293 | 0.079 | `o_vcpt_pre2` -> state, OSD |
+| + pixel successor (`nds-hcpt`) | **+0.170** | -0.118 | 0.288 | divider, polyphase |
 
 Three things in that table the ladder assumes are not there.
 
@@ -4932,28 +4934,41 @@ and only the second is a reason to keep a change.
 
 Second, at this resolution the rungs are not separable from the seeds. The
 counter moves the domain 0.032 the wrong way at seed 2 and 0.166 the wrong
-way at seed 4: 0.134 of spread between two fits of the same tree. A rung
-worth less than about 0.15 cannot be ranked against another rung, and two of
-the four are in that band. The early rungs clear it; the late ones do not.
+way at seed 4, so the same change is worth 0.134 more at one seed than at
+the other. A rung worth less than about 0.15 cannot be ranked against
+another rung, and two of the four are in that band. The early rungs clear
+it; the late ones do not.
 
-Third, the ladder ends somewhere it cannot reach. With both registers in,
+The spread column is the other half of that: two fits of one tree. It reads
+0.055 and 0.079 over the two middle rungs and 0.288 over the last, so the
+seed is not a constant tax on every tree at this fill -- it was under 0.08
+until the last rung. What the last row says is narrower than "the floor
+moves with the seed": at this fill the design's slack depends on where two
+clock branches land, and one reading per tree cannot tell that apart from a
+rung worth 0.17.
+
+Third, the ladder ends somewhere it cannot climb. With both registers in,
 all eight worst paths at seed 2 are `o_div[0][20]` into `o_div[1][20]`:
-5.886 ns of data under 0.476 of adverse clock skew. That is the divider's
-own chain at the skew the fitter gave it, and no register shortens it. Three
-of the four rungs moved the floor from one logic path to another; the fourth
-moved it off logic altogether.
+5.886 ns of data under 0.476 of adverse clock skew. Three of the four rungs
+moved the target from one logic path to another; the fourth moved it onto
+the divider, which no rung touched. The divider section at the end of this
+file takes that path apart: the 5.886 is two 21-bit carry chains in series,
+because `HSCAL` does two of the divider's six steps per clock, so this is a
+construction and not a wall.
 
 So the challenge to the method is this: the ladder is a good way to learn
-what the domain is made of and a bad way to decide what ships. It has
-answered its question -- the floor is placement, not logic -- and the next
-rung would be measuring the placement again. What replaces it is a different
-kind of claim: either the divider's bits can be placed closer, or 0.17 is
-the domain's budget and features have to fit inside it.
+what the domain is made of and a bad way to decide what ships. It got the
+first half right -- each rung removed the path it was aimed at -- and the
+second half wrong twice: the last rung's gain did not survive a second
+seed, and the floor it reached is two adders deep by construction. A rung
+that shortens the divider is a change to `ascal` and to the bench, which is
+a different kind of claim from a register and a fit.
 
-What would falsify this is cheap to run: the cut tree green at seed 2 and
-green again at seed 4. Then the last rung is worth its 0.170 and the
-objection is bookkeeping. Until that runs, the honest count is one seed, and
-one seed is what the policy says is not a release.
+What would falsify this was cheap to run: the tree with both registers
+green at seed 2 and green again at seed 4. It was run, and that tree reads
+-0.118 at seed 4 (see the next section): the last rung's 0.170 does not
+survive it, and what is left is one seed, which the policy says is not a
+release.
 
 ### The union at the release seed: green at two, red at four (2026-12-01)
 
@@ -4980,7 +4995,60 @@ one appears depends on where the fitter put the clocks. A floor that moves
 with the seed is not a floor to climb toward; it is the noise, seen from
 underneath.
 
-The cut tree is being fitted at seed 4 now. It is the tree the patch builds,
-it has a real chance of being red at 4 for the same reason this one was, and
-that answer is worth more than another rung.
+The cut tree was then fitted at seed 4, and the flow stopped after mapping:
+no fitter was left running, the guard's log was empty, and the database held
+only `NDS.map.rpt` from 20:51. Nothing is claimed for it. It was restarted
+from that map, because it is the tree the patch builds, it has a real chance
+of being red at 4 for the same reason this one was, and that answer is worth
+more than another rung.
 
+### Probing the divider's 0.476 (2026-12-02)
+
+The ladder left the divider as the worst path, so the next question is what
+is actually wrong with it. The two databases above answer that: `quartus_sta
+-t` with `report_timing -setup -npaths 2 -detail full_path` against
+`pll_hdmi`, 51 seconds for both fits.
+
+The split is not the one the ladder assumed:
+
+| part | seed 2 (`nds-hcpt-s2`) | seed 4 (`nds-hcpt-s4`) |
+|---|---|---|
+| worst path | `o_div[0][20]` -> `o_div[1][20]` | `o_h_poly_use_adaptive` -> `o_h_poly_phase.t1[10]` |
+| relationship | 6.732 | 6.732 |
+| clock uncertainty | -0.200 | -0.200 |
+| clock skew | -0.476 | -0.174 |
+| data delay | 5.886 | 6.476 |
+
+The seed-2 skew first. The launch flop is `FF_X25_Y77_N44` and the capture
+is `FF_X24_Y78_N56`, one row and one column apart, and the clock reaches
+them 8.704 and 8.228 ns after the edge: 2.343 of route and 0.565 of cell for
+the launch, 1.929 and 0.503 for the capture. The two branches separate above
+the global clock buffer, not on the way to the flops, so no placement region
+puts them on one branch. Seed 4 is the same story on other flops: the
+polyphase paths at -0.030 carry -0.457 between `FF_X16_Y74_N20` and
+`FF_X30_Y75_N26`, fourteen columns apart. So 0.46 to 0.48 is what this
+clock build produces between two branches at this fill, whichever paths sit
+on them; the skew is the clock tree's and the path inherits it.
+
+The data delay is the part the ladder got wrong. The path has two logic
+levels and 33 cells, and they are two 21-bit carry chains in series: the
+first, `Add112`, ends 2.279 ns after the launch edge, 0.911 of route later
+`Add114` starts, that ends at 13.514, another 2.531, and 0.517 of route and
+the flop's 0.559 of setup finish it. The arithmetic is not hidden in the
+netlist: `ascal`'s `HSCAL` process runs a 21-bit non-restoring divider six
+steps deep in three clocks, two conditional add/subtracts per clock, and
+`o_div[0]` -> `o_div[1]` is the second of those clocks. The two chains are
+the second and third divider steps, not a long route.
+
+That makes this floor a construction. Under the same 0.476 of skew, a stage
+between the chains leaves one 2.531 ns chain, 0.517 of route and 0.559 of
+setup in the cycle: 3.607 ns of the 6.056 the requirement allows, or about
+2.4 ns of slack. That is arithmetic from the path above and not a fit, and
+it is the divider alone: both seeds put their other paths under 0.5 of skew,
+so nothing else in the domain is two adders deep.
+
+What it would take is a divider that runs six clocks instead of three, with
+the start and consume logic to match -- a change to `ascal` and to the
+bench, not a register and a fit. It is not in the patch. The probe's cheaper
+result is the other half: the rungs were right that the skew is placement's
+and wrong that the path it carried was out of reach.

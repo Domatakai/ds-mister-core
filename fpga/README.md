@@ -2519,12 +2519,22 @@ counter's retime alone, and the +0.170 above belongs to a tree the patch
 no longer builds -- it has not been refitted without the counter. AREA.md
 examines the ladder that produced these rungs: two of its steps sit
 inside the seed spread, one removed the path it was aimed at and still
-lost slack, and the floor it has arrived at is 0.476 of divider skew
-rather than anything a register can shorten. That challenge has now
-been tested by its own test: the tree with both registers reads +0.170
-at seed 2 and -0.118 at seed 4, with a different worst path at each, so
-the last rung's value is not a property of the change and the tree is
-red by the policy rather than green at one seed.
+lost slack, and the spread between two fits of one tree reads 0.055 and
+0.079 over the middle rungs and 0.288 over the last. That challenge has
+now been tested by its own test: the tree with both registers reads
++0.170 at seed 2 and -0.118 at seed 4, with a different worst path at
+each, so the last rung's value is not a property of the change and the
+tree is red by the policy rather than green at one seed.
+
+The divider under that domain is not a wall either. Reading the seed-2
+database back with `report_timing -detail full_path` puts the 0.476 of
+skew on two flops one row and one column apart whose clocks reach them
+0.476 apart -- the branches, not the path -- and splits the 5.886 ns of
+data into two 21-bit carry chains of 2.279 and 2.531 ns, because `HSCAL`
+runs two of the divider's six non-restoring steps in one clock. A stage
+between the chains is about 2.4 ns of slack by arithmetic from that
+path, and a six-clock divider rather than a register; it is not in the
+patch.
 
 The last step is the two muxes the core cannot select, sharp bilinear and
 bicubic, and the stage carries them the same way nearest and bilinear:
