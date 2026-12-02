@@ -2493,7 +2493,9 @@ reads that flop instead of the end of the adder. The bench builds it into
 the same variant and all five steps still pass. The fit does not get the seed
 back: 4,188 LABs, `emu` -5.841, `pll_hdmi` -0.214, 0.032 worse than the tree
 it was added to, with `o_vcpt_pre2` into `o_state.sREAD` now owning seven of
-the eight worst paths.
+the eight worst paths. At seed 4 the same tree reads -0.293, and that seed
+misses on one OSD path (`v_cnt_2` into `multiscan[0]`) carrying 0.457 ns of
+clock skew, with the rest of the domain at -0.047.
 
 The control is part of the claim: it rebuilds the stage with `o_hsv(10)`
 where the patch has `o_hsv(11)` and requires the comparison to reject it, so

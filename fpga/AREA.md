@@ -4830,3 +4830,30 @@ is the vertical counter and whose output is the vsync state machine, and a
 change that would shorten *that* -- deciding the line's state a clock
 earlier, from `pre3`, the way the border decode is now decided -- is a
 different kind of change and a fit of its own.
+
+### The counter at the release seed: one path, 0.457 of skew (2026-12-01)
+
+The counter tree was fitted at seed 4 as well, because -0.214 at seed 2 is
+one seed and not a verdict on a change.
+
+| tree | retiming | seed | LABs | ALMs | regs | `emu` setup | `pll_hdmi` | worst path |
+|---|---|---|---|---|---|---|---|---|
+| `nds-pev3-s2` | on | 2 | 4,188 | 41,019 | 38,405 | -5.841 | **-0.214** | `ascal` `o_vcpt_pre2[10]` -> `o_state.sREAD` |
+| `nds-pev3-s4` | on | 4 | 4,191 | 41,021 | 38,298 | -6.708 | **-0.293** | `hdmi_osd` `v_cnt_2` -> `multiscan[0]` |
+
+At seed 4 the domain misses on exactly one path: `hdmi_osd|v_cnt_2` into
+`hdmi_osd|multiscan[0]`, 6.368 ns of data and -0.457 of clock skew, then
+nothing until five polyphase paths at -0.047. The skew is most of that
+path's story -- with the -0.10 the others carry, the same data delay would
+clear the requirement by about 0.35 -- so what seed 4 fails on here is where
+the OSD's clock landed, not anything the counter change added.
+
+That does not make the counter green anywhere: -0.214 at seed 2 and -0.293
+at seed 4, against -0.182 and -0.127 for the tree it was added to. Both
+seeds agree the change costs; they disagree by 0.134 about how much, which
+is the size of the placement noise the ledger cannot yet separate from a
+change.
+
+Verdict: still not a release, and now for a second reason -- one of the two
+seeds fails on a path this change does not touch, at a skew larger than the
+violation itself.
