@@ -5258,9 +5258,11 @@ where the same tree's worst path is `o_h_poly_t.g0[9]` into
 `o_h_poly_pix.g[4]` with 0.801 of skew. A block name taken from one fit
 is a property of that seed.
 
-Two things survive the reseeding. Skew does not go away: all 26 paths
-carry it, and the three largest (-0.813, -0.801, -0.745) belong to three
-seeds of three different trees. And no path near the release threshold is
-skew-bound -- the seed-4 binding path has 0.119 -- so the next cut has to
-remove logic on the path rather than balance a clock, and the two
-registers tried here moved that path by 0.058 at most.
+Skew does not go away: all 26 paths carry it, and the three rows whose
+path carries 0.74 ns or more -- `nds-ena` 0.813, `nds-union-s2` 0.801,
+`nds-cepipe-s2` 0.745 -- are also the three closest to failing among the
+filled rows, at -0.097, -0.014 and -0.032. `nds-ena`'s path is 5.816 ns
+of data, so by arithmetic it clears by about 0.7 ns if that skew came
+off, which is more than any register tried here moved a path. At the
+release seed the binding path is data-bound instead -- 6.473 ns under
+0.119 of skew -- so a cut that works at one seed is not the other's.
