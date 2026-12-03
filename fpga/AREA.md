@@ -5380,3 +5380,57 @@ it undercounts: on `nds-union-s2` it reads two (-0.064 over a worst
 tree whose margin is one path is a candidate for a register, and a tree
 whose margin is 27 paths at 5 to 15 ps each is not -- and until this
 column the ledger could not tell them apart.
+
+### The OSD compare, registered (2026-12-03)
+
+The cut the probe above proposed is built and fitted at the release seed.
+`fpga/sys/osd.v` grows `h_osd_start_m1`, loaded beside `h_osd_start`,
+registers `osd_start <= (h_cnt == h_osd_start_m1)`, and gates the
+line-start branch on that flop instead of on the compare itself.
+Comparing against one less keeps the pixel alignment: at cycle N the flop
+holds `h_cnt(N-1) == start-1`, which is `h_cnt(N) == start` because
+`h_cnt` advances by one per `ce_pix`, so `osd_de[0]` still rises on the
+same pixel.
+
+Tree `a800a794a79f`, seed 4: 4,185 LABs, 39,841 ALMs, 38,484 registers,
+`emu` -5.826, `pll_hdmi` **+0.186** with TNS 0.000, rbf 4,014,616 bytes,
+48:47 of wall clock. The same tree without the hunk (`43a128f5f074`) read
+-0.060 with one failing endpoint; this one has none: `--paths --depth 100`
+counts zero, and the worst path is ascal again -- `o_acpt4[3]` into
+`o_shift[107]`, 6.233 ns of data under 0.113 of skew.
+
+**What it costs.** 1,300 ALMs (38,541 to 39,841) and 684 registers
+(37,800 to 38,484) for one registered compare and a 22-bit subtract that
+runs once a line. That is the fit rearranging a cone it can no longer
+share across the two halves, not the two flops.
+
+**Why it is not yet a pair.** This fit ran with `NUM_PARALLEL_PROCESSORS
+4`, because the machine could not hold it at `ALL`: two runs were killed
+by the guard at 283 and 268 MB free. The union it is compared against ran
+at `ALL`, and processor count is a fit setting that can move `pll_hdmi`.
+0.246 is larger than any spread seen here between builds of one tree
+(0.055 to 0.288), which is encouraging and not the same as a control. A
+paired run at 4 processors is the next fit.
+
+**What is unverified.** Nothing has simulated this hunk. There is no bench
+for `hdmi_osd`, so the alignment argument above is arithmetic on the
+counter rather than a trace, and a bench that drives a frame and checks
+the OSD's left edge belongs with the change, not after it.
+
+### The ellipse suite, both geometries (2026-12-03)
+
+`check_ascal_stage` reads `docs/line-collector.patch` and builds the stage
+from it, so its runs are the patch tree's. The cross product had been
+partly run -- the two hard muxes read 294 and 380 distinct samples -- and
+the rest has now run: `--video nearest,bilinear,sharp,bicubic` at
+`--modes plain,gapped`, with `--control`, once per geometry because
+`--geometry` takes one value.
+
+Both pass, twelve checks each: eight interpolator-and-clock combinations
+and four controls, the shifted picture and the border one pixel out, at
+both clocks. The up/plain figures reproduce the earlier pair exactly
+(sharp 294, bicubic 380, nearest 59), which is what says this is the same
+stage the earlier claim was about, and the rest of the table is new:
+bilinear 403 up and 212 down, sharp 216 and bicubic 211 on the shrink
+geometry, and every gapped variant above its plain one by a handful of
+samples.
