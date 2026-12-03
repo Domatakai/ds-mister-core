@@ -176,6 +176,17 @@ PATHS_REPORT = (
     "clk_a ; clk_b ; 6.732 ; -0.476 ; 5.886 ;\n+-------+\n")
 
 
+# Three negative paths over two endpoints, and one that meets.
+BREADTH_REPORT = (
+    "+-------+\n; Summary of Paths ;\n+-------+\n"
+    "; Slack ; From Node ; To Node ; Launch Clock ; Latch Clock ; \n"
+    "; Relationship ; Clock Skew ; Data Delay ;\n+-------+\n"
+    "; -0.060 ; a|from ; osd|to_x ; clk_a ; clk_b ; 6.732 ; -0.119 ; 6.473 ;\n"
+    "; -0.020 ; b|from ; osd|to_x ; clk_a ; clk_b ; 6.732 ; -0.119 ; 6.473 ;\n"
+    "; -0.010 ; c|from ; osd|to_y ; clk_a ; clk_b ; 6.732 ; -0.119 ; 6.473 ;\n"
+    "; 0.015 ; d|from ; osd|to_z ; clk_a ; clk_b ; 6.732 ; -0.119 ; 6.473 ;\n"
+    "+-------+\n")
+
 def main():
     root = new()
     fit(os.path.join(root, "fits", "nds-tree-s2"))
@@ -475,6 +486,15 @@ def main():
                   "--ledger", "reports/fits.csv")
     check("--paths invents no label: the row has to exist",
           rc == 2 and "is not in reports/fits.csv" in out, out)
+
+    root = new()
+    build = fit(os.path.join(root, "fits", "nds-breadth"))
+    run(root, "--record", build, "--ledger", "reports/fits.csv")
+    write(root, "fits/nds-breadth/output_files/NDS.paths.rpt", BREADTH_REPORT)
+    rc, out = run(root, "--paths", build, "--ledger", "reports/fits.csv")
+    row = ledger_of(root)[0]
+    check("--paths counts failing endpoints, not failing paths",
+          rc == 0 and row["path_count"] == "2", row)
 
     root = new()
     build = fit(os.path.join(root, "fits", "nds-nopath"))

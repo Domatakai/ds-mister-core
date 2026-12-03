@@ -76,7 +76,7 @@ SLACKS = ("setup", "tns", "hold", "glhold", "hdmi")
 # quotes a path by name rather than by a number, so these are not columns
 # the audit can check a table against; they are here so that a ledger row
 # says what it was up against without a second document beside it.
-PATHS = ("path_from", "path_to", "path_skew", "path_data")
+PATHS = ("path_from", "path_to", "path_skew", "path_data", "path_count")
 LEDGER_HEADER = (["label", "tree", "seed", "tds", "effort", "retiming"]
                  + list(COUNTS) + list(SLACKS) + list(PATHS))
 
@@ -151,19 +151,21 @@ def paths_report(directory):
     return os.path.join(directory, *PATHS_REPORT)
 
 
-def worst_path(directory):
-    """The first row of a `report_timing` summary: from, to, skew, data.
+def path_rows(directory):
+    """Every row of the report's path table, worst first.
 
     Quartus's own `NDS.sta.rpt` carries the per-clock slack table and not
     the paths, so this reads the report `--paths` asks TimeQuest for. The
     summary's rows read `; slack ; from ; to ; launch ; latch ;
     relationship ; skew ; data ;`, and the first one is the worst path the
-    fit has on the clock the report was filtered to.
+    fit has on the clock the report was filtered to. How many rows there
+    are is how deep `--paths` asked.
     """
     path = paths_report(directory)
     if not os.path.isfile(path):
-        return None
+        return []
     header = False
+    found = []
     for line in read(path).splitlines():
         text = line.strip()
         if not text.startswith(";"):
@@ -174,10 +176,33 @@ def worst_path(directory):
                 cell.lower() == "from node" for cell in cells)
             continue
         if len(cells) >= 8 and number(cells[0]) is not None:
-            return {"path_from": cells[1], "path_to": cells[2],
-                    "path_skew": "%.3f" % number(cells[6]),
-                    "path_data": "%.3f" % number(cells[7])}
-    return None
+            found.append({"slack": number(cells[0]),
+                          "path_from": cells[1], "path_to": cells[2],
+                          "path_skew": "%.3f" % number(cells[6]),
+                          "path_data": "%.3f" % number(cells[7])})
+    return found
+
+
+def worst_path(directory):
+    """The first row: from, to, skew and data of the worst path."""
+    found = path_rows(directory)
+    if not found:
+        return None
+    first = dict(found[0])
+    first.pop("slack")
+    return first
+
+
+def path_breadth(directory):
+    """How many endpoints the domain misses by, over the reported paths.
+
+    TimeQuest's table counts paths and TNS counts endpoints, and a wide
+    cone puts several paths on one endpoint, so the row records distinct
+    destination nodes with negative slack rather than rows. A report one
+    path deep can only answer 0 or 1; `--depth` is what asks for more.
+    """
+    return len({row["path_to"] for row in path_rows(directory)
+                if row["slack"] < 0})
 
 
 def builds(root):
@@ -574,7 +599,7 @@ PATHS_SCRIPT = """project_open NDS -revision NDS
 create_timing_netlist
 read_sdc
 update_timing_netlist
-report_timing -setup -npaths 1 -to_clock [get_clocks *pll_hdmi*] -detail summary -file %s
+report_timing -setup -npaths %d -to_clock [get_clocks *pll_hdmi*] -detail summary -file %s
 delete_timing_netlist
 project_close
 """
@@ -596,7 +621,7 @@ def quartus_sta(given=None):
     return None
 
 
-def make_paths_report(directory, quartus=None):
+def make_paths_report(directory, quartus=None, depth=1):
     """Write the report `--paths` reads, by running TimeQuest on the fit.
 
     The fit database has to still be in the directory: this opens the
@@ -610,7 +635,7 @@ def make_paths_report(directory, quartus=None):
     report = os.path.abspath(paths_report(directory)).replace(os.sep, "/")
     script = os.path.join(directory, "paths.tcl")
     with open(script, "w") as handle:
-        handle.write(PATHS_SCRIPT % report)
+        handle.write(PATHS_SCRIPT % (depth, report))
     try:
         done = subprocess.run([tool, "-t", script], cwd=directory,
                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
@@ -625,14 +650,16 @@ def make_paths_report(directory, quartus=None):
     return paths_report(directory)
 
 
-def paths(directory, ledger, label, quartus=None):
+def paths(directory, ledger, label, quartus=None, depth=1):
     """Fill one ledger row's worst-path columns from its timing report."""
     if build_metrics(directory) is None:
         sys.stderr.write("no finished fit in %s: needs output_files/NDS.fit.rpt\n"
                          "and output_files/NDS.sta.summary\n" % directory)
         return 2
-    if worst_path(directory) is None and make_paths_report(directory, quartus) is None:
-        return 2
+    if (worst_path(directory) is None
+            or (depth > 1 and len(path_rows(directory)) < depth)):
+        if make_paths_report(directory, quartus, depth) is None:
+            return 2
     found = worst_path(directory)
     if found is None:
         sys.stderr.write("%s has no 'Summary of Paths' table\n"
@@ -646,10 +673,11 @@ def paths(directory, ledger, label, quartus=None):
                          % (name, ledger))
         return 2
     row.update(found)
+    row["path_count"] = str(path_breadth(directory))
     write_ledger(ledger, rows)
-    print("paths %s: %s -> %s, skew %s, data %s"
+    print("paths %s: %s -> %s, skew %s, data %s, %s failing endpoint(s)"
           % (name, row["path_from"], row["path_to"], row["path_skew"],
-             row["path_data"]))
+             row["path_data"], row["path_count"]))
     return 0
 
 
@@ -811,6 +839,9 @@ def main(argv=None):
                         help="fill this fit's worst-path columns in the ledger")
     parser.add_argument("--quartus",
                         help="quartus_sta to run when --paths finds no report")
+    parser.add_argument("--depth", type=int, default=1, metavar="N",
+                        help="paths to ask for, so --paths can count the "
+                             "failing endpoints (default: 1)")
     parser.add_argument("--bind-tree", metavar="BUILD_ROOT",
                         help="give rows recorded before the tree column an id")
     parser.add_argument("--folder", default=".",
@@ -822,7 +853,8 @@ def main(argv=None):
         return record(args.record, args.ledger, args.label,
                       args.allow_duplicate)
     if args.paths:
-        return paths(args.paths, args.ledger, args.label, args.quartus)
+        return paths(args.paths, args.ledger, args.label, args.quartus,
+                     args.depth)
     if args.bind_tree:
         return bind_tree(args.bind_tree, args.ledger)
     if not os.path.isfile(args.doc):

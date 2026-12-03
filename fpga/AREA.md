@@ -5204,11 +5204,14 @@ also leaves synthesis less to duplicate. And it moves the domain in
 opposite directions: +0.058 at the release seed, -0.118 to -0.060, and
 -0.184 at the confirmation seed, +0.170 to -0.014. Neither clears.
 
-Breadth agrees with the slack and says something the worst path does not.
-At seed 4 the domain's TNS equals its worst slack, -0.060 and -0.060, so
-one endpoint fails. At seed 2 the worst endpoint reads -0.014 and the TNS
-reads -0.064, so two fail, the second at about -0.050. The cell that got
-worse is the one with more than one path under it.
+Breadth says more than the slack does, and less comfortably. At seed 4
+the domain's TNS equals its worst slack, -0.060 and -0.060, so one
+endpoint fails. At seed 2 the worst endpoint reads -0.014 and TNS reads
+-0.064, and the count is six: five more between -0.007 and -0.012, all
+launched from the same flop, `o_h_poly_t.g0[9]`, into six bits of
+`o_h_poly_pix.g`. The seed-2 cell is not one path 0.05 short; it is one
+register's fanout into six destinations 0.007 short, which is a different
+shape of failure -- and the reason the path columns grew a count.
 
 The bitstreams settle what the earlier identical pair could not. Two fits
 of the cut tree hash the same (`deeff463eb8af2dd3b4d5f06d8c04b98` at seed
@@ -5258,11 +5261,120 @@ where the same tree's worst path is `o_h_poly_t.g0[9]` into
 `o_h_poly_pix.g[4]` with 0.801 of skew. A block name taken from one fit
 is a property of that seed.
 
-Skew does not go away: all 26 paths carry it, and the three rows whose
-path carries 0.74 ns or more -- `nds-ena` 0.813, `nds-union-s2` 0.801,
-`nds-cepipe-s2` 0.745 -- are also the three closest to failing among the
-filled rows, at -0.097, -0.014 and -0.032. `nds-ena`'s path is 5.816 ns
-of data, so by arithmetic it clears by about 0.7 ns if that skew came
-off, which is more than any register tried here moved a path. At the
-release seed the binding path is data-bound instead -- 6.473 ns under
-0.119 of skew -- so a cut that works at one seed is not the other's.
+Skew does not go away: all 26 paths carry it, and the three largest sit
+on rows that are nearly failing -- `nds-ena` 0.813 at -0.097,
+`nds-union-s2` 0.801 at -0.014 and `nds-cepipe-s2` 0.745 at -0.032, three
+of the five tightest failing rows though not the tightest, which is
+`nds-psx` at -0.009 with 0.124. `nds-ena`'s path is 5.816 ns of data, so
+by arithmetic it clears by about 0.7 ns if that skew came off, which is
+more than any register tried here moved a path. At the release seed the
+binding path is data-bound instead -- 6.473 ns under 0.119 of skew -- so
+a cut that works at one seed is not the other's.
+
+### Where the 0.8 ns of skew comes from (2026-12-03)
+
+`nds-ena`'s worst path carries -0.813 of clock skew against 5.816 of data,
+more skew than any other filled row, so it was worth asking where it comes
+from. A full-path `report_timing` on the fit says it in one table: the
+skew is the global clock's delivery to the two endpoints, and nothing else.
+
+Both endpoints are on one clock. The path is
+`ascal:ascal|o_v_poly_t.b1[15]` into `ascal:ascal|o_v_poly_pix.b[2]`, one
+logic level, from a flop in `DSP_X32_Y79_N0` to one in `FF_X24_Y75_N26`.
+Their clocks leave the same PLL, the same output counter and the same
+`CLKCTRL_G7` buffer (fanout 3450), and then diverge for the last hop: the
+launch side pays 2.327 ns of interconnect and 0.892 of cell delay to reach
+the DSP's clock pin, the latch side 1.914 and 0.492 to reach the flop's.
+3.219 against 2.406 is the whole -0.813.
+
+The shared half is not what is left over. Launch and latch paths differ by
+1.779 ns upstream of the split -- the same reference clock, PLL and buffer
+modelled twice with the two edges' derating -- and 0.966 of that comes
+back as clock pessimism removal, which leaves exactly the 0.813 of the two
+branches.
+
+**What it means for the next cut.** This is not two clock networks, not a
+CDC and not the divider; it is where the fitter put the endpoint. Remove
+the skew and the path clears by 0.716 (6.732 relationship, 5.816 data,
+0.200 uncertainty); no register tried so far moved any path by more than
+0.058. So a fit that places `o_v_poly_pix.b[2]` nearer the DSP column, or
+a cut that keeps the flop out of a far column, is worth more than another
+stage -- and neither is a code change that can be promised without a fit.
+
+**What the data side is.** The same table shows why the path is long
+anyway: `o_v_poly_t.b1[15]` leaves the DSP, crosses 1.541 ns of routing
+to `LABCELL_X31_Y75_N21`, runs `Add235`'s carry through eight labs
+(0.971 then seven hops of 0.045 to 0.057), crosses another 1.045 ns to the
+destination, and lands on that flop's `sclr` -- an asynchronous clear, not
+`d`. Two long interconnects and a carry chain on one clock: the skew sets
+the total, and the structure sets the data.
+
+### What the OSD path is made of (2026-12-03)
+
+The release seed's binding path is `osd:hdmi_osd|h_cnt[15]~DUPLICATE` into
+`osd:hdmi_osd|osd_hcnt2[5]`, and it is one of four OSD paths inside the
+worst hundred: the other three read +0.168 (`h_cnt[15]~DUPLICATE` into
+`osd_hcnt2[8]`), +0.161 (`h_cnt[14]`) and +0.218 (`h_cnt[10]`). No other
+block appears above +0.015: the four worst `ascal` paths, `o_vacpt[3]`
+into `o_vpixq_pre[2]`'s pixel bits, sit at +0.015 to +0.023.
+
+Its full path is six logic levels and no routing surprise: 6.473 ns of
+data, 3.592 of it interconnect and 2.881 cell, with 0.119 of skew. The
+chain is `h_cnt[15]` into `Equal10~1` (a resynthesised comparator), then
+`Equal10~11` with a fanout of 46 -- 0.562 of cell delay and 0.208 of route
+on that one LUT -- then three stages of `osd_hcnt2`'s incrementer,
+`osd_hcnt2[7]~5`, `~6` and `~7`, into the flop's `d`.
+
+`fpga/sys/osd.v` says why they are in one cycle:
+
+    if(~&osd_hcnt2) osd_hcnt2 <= osd_hcnt2 + 1'd1;
+    if (h_cnt == h_osd_start) begin
+        ...
+        osd_hcnt2 <= 0;
+        ...
+
+The compare selects the incrementer's input, so the comparator's whole
+cone and the carry chain share the clock. The cut is the one ascal
+already uses twice: register the compare and let the incrementer read the
+flop, `osd_start_now <= (h_cnt == h_osd_start)`. Two things go with it and
+neither is free. The compare has to be against `h_osd_start - 1`, because
+`h_cnt` advances with the register, and `osd_de[0]` is a pixel enable with
+a fixed downstream latency, so the one-clock delay has to be taken out
+there or the OSD starts a pixel late.
+
+By arithmetic the split clears the domain: 6.413 allowed against 6.473
+with six levels to divide, so each side lands near 3 ns. That is
+arithmetic; the file is framework code (`fpga/sys/osd.v`), not a tree the
+patch builds, so it is a change for `docs/line-collector.patch` and a
+bench run, not a claim.
+
+
+### How many endpoints a domain misses by (2026-12-03)
+
+`--paths` now writes a fifth column, `path_count`: the distinct
+destination nodes with negative slack among the paths its report asked
+for. It is filled at `--depth 100` on 26 rows, and it reconciles with the
+fit's own timing summary on all 27 staged directories it ran on -- summing
+each counted endpoint's worst slack reproduces `pll_hdmi` TNS to within
+3 ps. Six of the 26 rows miss on no endpoint, six on exactly one, and
+fourteen on more:
+
+| endpoints | rows |
+|---|---|
+| 0 | 6 |
+| 1 | 6 |
+| 4 to 9 | 7 |
+| 10 to 16 | 4 |
+| 24 to 27 | 3 |
+
+The widest are `nds-smwb` (27 endpoints under `pll_hdmi` -0.389) and
+`nds-pev-s4` (26 under -0.127). The release seed is the narrowest kind of
+failure -- one endpoint, -0.060 -- while trees whose TNS reads similar are
+spread over tens of endpoints at a few picoseconds each.
+
+That is what the column is for. `TNS / worst slack` is the cheap proxy and
+it undercounts: on `nds-union-s2` it reads two (-0.064 over a worst
+-0.014) against the six that are there. The two are different jobs -- a
+tree whose margin is one path is a candidate for a register, and a tree
+whose margin is 27 paths at 5 to 15 ps each is not -- and until this
+column the ledger could not tell them apart.
