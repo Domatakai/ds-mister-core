@@ -2534,8 +2534,13 @@ at seed 2 and -0.118 at seed 4, with a different worst path at each, so
 the last rung's value is not a property of the change and the tree is red
 by the policy rather than green at one seed. AREA.md's later round
 corrects the label on that pair: both rows are the regenerated patch
-tree, and the tree carrying both successor registers has never been
-fitted.
+tree. The tree carrying both successor registers has since been fitted
+at both seeds, and it is red at both: -0.060 at seed 4, 0.058 better
+than the cut, and -0.014 at seed 2, 0.184 worse than the cut's +0.170.
+The two seeds name different blocks in the worst path -- `hdmi_osd` at
+seed 4, `ascal` at seed 2 -- which is what AREA.md's path columns now
+record for 26 fits: in five of the six trees fitted at more than one
+seed, the block owning the worst path changes with the seed.
 
 The divider under that domain is not a wall either. Reading the seed-2
 database back with `report_timing -detail full_path` puts the 0.476 of

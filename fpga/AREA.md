@@ -5175,3 +5175,92 @@ registered successor changes anything at this seed at all. With
 fitter may be putting the register back. A fit of `patch-all` at both
 seeds is the only way to separate the two, and it is the next fit rather
 than another rung.
+
+### The union at both seeds (2026-12-03)
+
+The tree `docs/line-collector.patch` builds carries the pixel counter's
+retime and not the vertical one. The round before this one left the union
+-- both successors in one tree -- fitted at neither seed, because
+`/tmp/patch-all` had no `output_files` at all. Both fits exist now, from
+one source tree (`43a128f5f074`):
+
+| | seed 2 | seed 4 |
+|---|---|---|
+| LABs | 4,150 | 4,165 |
+| ALMs | 38,498 | 38,541 |
+| registers | 37,840 | 37,800 |
+| `emu` setup | -5.414 | -5.811 |
+| `pll_hdmi` | -0.014 | -0.060 |
+| `pll_hdmi` TNS | -0.064 | -0.060 |
+| hold | +0.254 | +0.249 |
+| rbf bytes | 4,040,328 | 4,033,368 |
+
+The comparison is single-difference: the cut tree and this one differ by
+`o_vcpt_nx` and nothing else, so the deltas belong to that register.
+Against `nds-hcpt-s2` and `nds-hcpt-s4` the union is smaller at both
+seeds -- 480 ALMs and 225 registers fewer at seed 2, 916 and 419 fewer at
+seed 4, 11 and 16 LABs fewer -- so a register that shortens a carry path
+also leaves synthesis less to duplicate. And it moves the domain in
+opposite directions: +0.058 at the release seed, -0.118 to -0.060, and
+-0.184 at the confirmation seed, +0.170 to -0.014. Neither clears.
+
+Breadth agrees with the slack and says something the worst path does not.
+At seed 4 the domain's TNS equals its worst slack, -0.060 and -0.060, so
+one endpoint fails. At seed 2 the worst endpoint reads -0.014 and the TNS
+reads -0.064, so two fail, the second at about -0.050. The cell that got
+worse is the one with more than one path under it.
+
+The bitstreams settle what the earlier identical pair could not. Two fits
+of the cut tree hash the same (`deeff463eb8af2dd3b4d5f06d8c04b98` at seed
+4), which says nothing about retiming. The union reads
+`e9535e45a68357015f250073a75e6dd6` at seed 4, and
+`0a87b84aad024741fed7a852fea3d83d` at seed 2 against the cut's
+`7f4fc4f65182954897cf25e38236081a`. With
+`PHYSICAL_SYNTHESIS_REGISTER_RETIMING` on in every one of these fits, the
+fitter has not been rebuilding the register that was cut. The sizes are
+weak evidence either way -- the cut tree's own two seeds differ by 49,872
+bytes -- so the hashes are the evidence: `o_vcpt_nx` changes the netlist,
+and the cut is a real cut rather than a comment.
+
+Neither tree clears the release seed, so the ladder still has no ship in
+it: `fpga/` stays on the tree it has and the collector work stays in
+`docs/line-collector.patch`. What the fit adds is the price of the
+vertical successor, +0.058 at seed 4 and -0.184 at seed 2, which is
+inside the 0.288 one tree's two seeds already spread. The register is not
+the lever the earlier rungs were looking for.
+
+### Which path binds, seed by seed (2026-12-03)
+
+`--paths` has now been run on 26 ledger rows, each writing the worst
+`pll_hdmi` path's endpoints, skew and data into `fits.csv`. Twenty of
+them start in `ascal`, three in a line-buffer memory read
+(`altshift_taps`), three in `osd:hdmi_osd`. Skew runs -0.813 to -0.103,
+mean -0.395; data runs 5.745 to 6.821, mean 6.240. The release seed's
+binding path is not the median: 6.473 ns of data under 0.119 of skew.
+
+Six trees have a filled row at more than one seed, and in five of them
+the block that owns the worst path changes with the seed:
+
+- `7059c744e534`, four seeds, four blocks: `o_b[4]` (-0.495) at seed 1,
+  a frame-buffer read (-0.745) at 2, `o_hbcpt[2]` (-0.167) at 4 and
+  `o_acpt4[3]` (-0.115) at 5.
+- `dca8d3291a78`, seeds 2, 4 and 5: ascal, a frame-buffer read and
+  `osd_de[2]`, with `pll_hdmi` spanning 0.564 across the three.
+- `5a829423667b` and `43a128f5f074` both swap an ascal path at seed 2
+  for an OSD one at seed 4.
+- `2467d6e5f1fe` swaps the divider (`o_div[0][20]`) at seed 2 for the
+  polyphase phase register at seed 4.
+
+The exception is `3a2a3598c125`, ascal at both seeds but never the same
+endpoint. So the previous round's reading -- that the binding path had
+left `ascal` for the framework OSD -- holds at seed 4 and not at seed 2,
+where the same tree's worst path is `o_h_poly_t.g0[9]` into
+`o_h_poly_pix.g[4]` with 0.801 of skew. A block name taken from one fit
+is a property of that seed.
+
+Two things survive the reseeding. Skew does not go away: all 26 paths
+carry it, and the three largest (-0.813, -0.801, -0.745) belong to three
+seeds of three different trees. And no path near the release threshold is
+skew-bound -- the seed-4 binding path has 0.119 -- so the next cut has to
+remove logic on the path rather than balance a clock, and the two
+registers tried here moved that path by 0.058 at most.
