@@ -695,8 +695,6 @@ So the one change that reduced mapped area helped neither tree: it cost
 tree unfittable. Area is not what this cone needs, and on this design the
 fit does not follow the map.
 
-
-
 The TNS this row reports measures something the worst slack cannot.
 All of it sits in the emu domain: -58,562.464, against -1.239 for
 pll_hdmi and 0 for every other clock. TNS sums the failing endpoints;
@@ -2489,9 +2487,6 @@ own. That is the opposite of what the lever did before the captures (+1.082
 on setup, +735.247 on TNS), so the effort multiplier is one more knob whose
 sign belongs to the tree rather than to the setting. Six LABs come back and
 the flow is 8:54 shorter; the shipped setting stays at 8.0.
-
-
-
 
 ### Placement effort on the split-multiply tree (2026-11-20)
 
@@ -5262,14 +5257,16 @@ where the same tree's worst path is `o_h_poly_t.g0[9]` into
 is a property of that seed.
 
 Skew does not go away: all 26 paths carry it, and the three largest sit
-on rows that are nearly failing -- `nds-ena` 0.813 at -0.097,
-`nds-union-s2` 0.801 at -0.014 and `nds-cepipe-s2` 0.745 at -0.032, three
-of the five tightest failing rows though not the tightest, which is
+on rows that are nearly failing -- `nds-union-s2` 0.801 at -0.014 and
+`nds-cepipe-s2` 0.745 at -0.032, second and third of the twenty failing
+rows, and `nds-ena` 0.813 at -0.097, eighth. The tightest of all is
 `nds-psx` at -0.009 with 0.124. `nds-ena`'s path is 5.816 ns of data, so
 by arithmetic it clears by about 0.7 ns if that skew came off, which is
-more than any register tried here moved a path. At the release seed the
-binding path is data-bound instead -- 6.473 ns under 0.119 of skew -- so
-a cut that works at one seed is not the other's.
+more than any register moved the release seed's worst path -- 0.058 at
+most, though the union's vertical successor moved its seed-2 cell by
+0.184. At the release seed the binding path is data-bound instead (6.473
+ns under 0.119 of skew), so a cut that works at one seed is not the
+other's.
 
 ### Where the 0.8 ns of skew comes from (2026-12-03)
 
@@ -5356,7 +5353,12 @@ destination nodes with negative slack among the paths its report asked
 for. It is filled at `--depth 100` on 26 rows, and it reconciles with the
 fit's own timing summary on all 27 staged directories it ran on -- summing
 each counted endpoint's worst slack reproduces `pll_hdmi` TNS to within
-3 ps. Six of the 26 rows miss on no endpoint, six on exactly one, and
+3 ps. One of those directories, `nds-sh`, reproduces no distinct ledger
+row, which is why 27 directories carry the check and 26 rows carry the
+column. Each row records the depth beside the count, so a 1 from a
+one-path report can be told from a one-endpoint measurement.
+
+Six of the 26 rows miss on no endpoint, six on exactly one and
 fourteen on more:
 
 | endpoints | rows |

@@ -1423,13 +1423,16 @@ is what keeps a figure checkable after the `output_files` folder is reused:
 `python fpga/tools/area_audit.py --record %TEMP%\nds-my-build` is the same
 thing by hand. `test_area_audit.py` runs its cases in the preflight gate.
 
-`--paths <build>` fills five more columns from the fit's own timing report
--- `path_from`, `path_to`, `path_skew`, `path_data` and `path_count`: the
-first setup path on `pll_hdmi`, and how many distinct destination nodes
-the domain misses by -- reading `output_files/NDS.paths.rpt` when it is
-there and writing it with `quartus_sta` when it is not. `--depth N` asks
-for N paths, which is what a count above one needs; a one-path report
-answers 0 or 1, and the count reconciles with the summary's own TNS.
+`--paths <build>` fills six more columns from the fit's own timing report
+-- `path_from`, `path_to`, `path_skew`, `path_data`, `path_count` and
+`path_depth`: the first setup path on `pll_hdmi`, how many distinct
+destination nodes the domain misses by, and how many paths the report
+asked for -- reading `output_files/NDS.paths.rpt` when it is there and
+writing it with `quartus_sta` when it is not. `--depth N` asks for N
+paths and defaults to 100; a one-path report answers 0 or 1, so a count
+taken below the failing-path count is a floor, and the row records the
+depth beside it. At a depth that covers every failing path the count
+reconciles with the summary's own TNS.
 Quartus's own `NDS.sta.rpt` carries the per-clock slack table and not the
 paths, so a row can only say what it was up against from a report that
 asked, and the ledger keeps that after the fit directory is gone.

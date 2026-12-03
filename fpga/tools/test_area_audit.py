@@ -473,7 +473,8 @@ def main():
     build = fit(os.path.join(root, "fits", "nds-path"))
     run(root, "--record", build, "--ledger", "reports/fits.csv")
     write(root, "fits/nds-path/output_files/NDS.paths.rpt", PATHS_REPORT)
-    rc, out = run(root, "--paths", build, "--ledger", "reports/fits.csv")
+    rc, out = run(root, "--paths", build, "--depth", "1",
+                  "--ledger", "reports/fits.csv")
     check("--paths writes the summary's first row",
           rc == 0 and "skew -0.476" in out, out)
     row = ledger_of(root)[0]
@@ -482,8 +483,8 @@ def main():
           and row["path_to"] == "ascal:ascal|o_div[1][20]"
           and row["path_skew"] == "-0.476"
           and row["path_data"] == "5.886", row)
-    rc, out = run(root, "--paths", build, "--label", "no-such-row",
-                  "--ledger", "reports/fits.csv")
+    rc, out = run(root, "--paths", build, "--depth", "1", "--label",
+                  "no-such-row", "--ledger", "reports/fits.csv")
     check("--paths invents no label: the row has to exist",
           rc == 2 and "is not in reports/fits.csv" in out, out)
 
@@ -491,10 +492,20 @@ def main():
     build = fit(os.path.join(root, "fits", "nds-breadth"))
     run(root, "--record", build, "--ledger", "reports/fits.csv")
     write(root, "fits/nds-breadth/output_files/NDS.paths.rpt", BREADTH_REPORT)
-    rc, out = run(root, "--paths", build, "--ledger", "reports/fits.csv")
+    rc, out = run(root, "--paths", build, "--depth", "4",
+                  "--ledger", "reports/fits.csv")
     row = ledger_of(root)[0]
     check("--paths counts failing endpoints, not failing paths",
           rc == 0 and row["path_count"] == "2", row)
+
+    root = new()
+    build = fit(os.path.join(root, "fits", "nds-thin"))
+    run(root, "--record", build, "--ledger", "reports/fits.csv")
+    write(root, "fits/nds-thin/output_files/NDS.paths.rpt", BREADTH_REPORT)
+    rc, out = run(root, "--paths", build, "--quartus", "no-such-quartus_sta",
+                  "--ledger", "reports/fits.csv")
+    check("a thin report is a floor, so --paths asks for more",
+          rc == 2 and "could not run" in out, out)
 
     root = new()
     build = fit(os.path.join(root, "fits", "nds-nopath"))

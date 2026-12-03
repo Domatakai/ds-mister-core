@@ -39,14 +39,20 @@ through it is in the ledger without anyone remembering.
 
 `--paths` adds the fit's own worst path to that line -- the from and to
 nodes, the clock skew and the data delay of the first setup path on
-`pll_hdmi` -- read from `output_files/NDS.paths.rpt`, or written there by
-running `quartus_sta` when the file is missing. Quartus's own
-`NDS.sta.rpt` carries the per-clock slack table and not the paths, so a
-row can only say what its worst path was from a report that asked for it:
+`pll_hdmi` -- and how many destination nodes the domain misses by, read
+from `output_files/NDS.paths.rpt`, or written there by running
+`quartus_sta` when the file is missing or thinner than `--depth`.
+Quartus's own `NDS.sta.rpt` carries the per-clock slack table and not the
+paths, so a row can only say what its worst path was from a report that
+asked for it:
 
   python tools/area_audit.py --paths %TEMP%\\nds-hcpt-s4 --label nds-hcpt-s4
 
-`--paths` needs the line `--record` writes; it never invents a label.
+`--depth` is how many paths to ask for, 100 by default, because one
+path can only answer 0 or 1: a count from a report thinner than the
+depth is a floor, and the row records the depth beside it so the two
+can be told apart. `--paths` needs the line `--record` writes; it
+never invents a label.
 
 Every line also carries `PHYSICAL_SYNTHESIS_REGISTER_RETIMING`, because a
 fit of a design at one retiming setting is not evidence for the same design
@@ -72,11 +78,16 @@ TOLERANCE = {"setup": 0.0006, "tns": 0.0006, "hold": 0.0006,
 
 COUNTS = ("labs", "alms", "regs", "rbf")
 SLACKS = ("setup", "tns", "hold", "glhold", "hdmi")
-# The worst `pll_hdmi` path each fit's timing report named. A document row
-# quotes a path by name rather than by a number, so these are not columns
-# the audit can check a table against; they are here so that a ledger row
-# says what it was up against without a second document beside it.
-PATHS = ("path_from", "path_to", "path_skew", "path_data", "path_count")
+# The worst `pll_hdmi` path each fit's timing report named, and how many
+# endpoints that report found failing. A document row quotes a path by
+# name rather than by a number, so these are not columns the audit can
+# check a table against; they are here so that a ledger row says what it
+# was up against without a second document beside it. `path_count` is a
+# count and not a name, and it is only exact when `path_depth` -- how many
+# paths the report asked for -- covers every failing one, so both are
+# recorded: a 1 from a one-path report is a floor, not a measurement.
+PATHS = ("path_from", "path_to", "path_skew", "path_data",
+         "path_count", "path_depth")
 LEDGER_HEADER = (["label", "tree", "seed", "tds", "effort", "retiming"]
                  + list(COUNTS) + list(SLACKS) + list(PATHS))
 
@@ -193,16 +204,15 @@ def worst_path(directory):
     return first
 
 
-def path_breadth(directory):
-    """How many endpoints the domain misses by, over the reported paths.
+def path_breadth(found):
+    """How many endpoints the domain misses by, over the parsed paths.
 
     TimeQuest's table counts paths and TNS counts endpoints, and a wide
     cone puts several paths on one endpoint, so the row records distinct
     destination nodes with negative slack rather than rows. A report one
     path deep can only answer 0 or 1; `--depth` is what asks for more.
     """
-    return len({row["path_to"] for row in path_rows(directory)
-                if row["slack"] < 0})
+    return len({row["path_to"] for row in found if row["slack"] < 0})
 
 
 def builds(root):
@@ -650,18 +660,18 @@ def make_paths_report(directory, quartus=None, depth=1):
     return paths_report(directory)
 
 
-def paths(directory, ledger, label, quartus=None, depth=1):
-    """Fill one ledger row's worst-path columns from its timing report."""
+def paths(directory, ledger, label, quartus=None, depth=100):
+    """Fill one ledger row's path columns from its timing report."""
     if build_metrics(directory) is None:
         sys.stderr.write("no finished fit in %s: needs output_files/NDS.fit.rpt\n"
                          "and output_files/NDS.sta.summary\n" % directory)
         return 2
-    if (worst_path(directory) is None
-            or (depth > 1 and len(path_rows(directory)) < depth)):
+    found = path_rows(directory)
+    if len(found) < depth:
         if make_paths_report(directory, quartus, depth) is None:
             return 2
-    found = worst_path(directory)
-    if found is None:
+        found = path_rows(directory)
+    if not found:
         sys.stderr.write("%s has no 'Summary of Paths' table\n"
                          % paths_report(directory))
         return 2
@@ -672,12 +682,15 @@ def paths(directory, ledger, label, quartus=None, depth=1):
         sys.stderr.write("%s is not in %s: --record it first, then --paths\n"
                          % (name, ledger))
         return 2
-    row.update(found)
-    row["path_count"] = str(path_breadth(directory))
+    row.update({key: found[0][key] for key in
+                ("path_from", "path_to", "path_skew", "path_data")})
+    row["path_count"] = str(path_breadth(found))
+    row["path_depth"] = str(len(found))
     write_ledger(ledger, rows)
-    print("paths %s: %s -> %s, skew %s, data %s, %s failing endpoint(s)"
+    print("paths %s: %s -> %s, skew %s, data %s, %s failing endpoint(s) "
+          "in %s paths"
           % (name, row["path_from"], row["path_to"], row["path_skew"],
-             row["path_data"], row["path_count"]))
+             row["path_data"], row["path_count"], row["path_depth"]))
     return 0
 
 
@@ -839,9 +852,9 @@ def main(argv=None):
                         help="fill this fit's worst-path columns in the ledger")
     parser.add_argument("--quartus",
                         help="quartus_sta to run when --paths finds no report")
-    parser.add_argument("--depth", type=int, default=1, metavar="N",
+    parser.add_argument("--depth", type=int, default=100, metavar="N",
                         help="paths to ask for, so --paths can count the "
-                             "failing endpoints (default: 1)")
+                             "failing endpoints (default: 100)")
     parser.add_argument("--bind-tree", metavar="BUILD_ROOT",
                         help="give rows recorded before the tree column an id")
     parser.add_argument("--folder", default=".",
