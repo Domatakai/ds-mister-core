@@ -1170,6 +1170,20 @@ comparators across the shift that already carries them takes the targeted
 path out of the list and moves that seed 0.611 ns, to -0.182 -- still red, so
 it waits too (AREA.md, *Pipelining the border enable*).
 
+Differently placed, the same idea works: the OSD's line-start compare,
+
+registered against `h_osd_start - 1` so the pixel alignment is kept by
+
+construction, is green at seed 4 -- `pll_hdmi` +0.186, TNS 0.000, no
+
+failing endpoint in the hundred paths asked for -- for 1,300 more ALMs
+
+(AREA.md, *The OSD compare, registered*). That is one green fit, so it
+
+stands as a candidate, not as a release: it ran at four processors while
+
+its control ran at `ALL`, and seed 2 has not been fitted.
+
 The spread also sets what a measurement may claim. A change is resolved only
 when it is larger than 0.564 ns: -0.068 (the duplicated enable) and -0.228
 (the halved 3D fetch burst) are recorded as inside the noise whatever their
@@ -2476,6 +2490,24 @@ The bench's geometry is generics now, so this is the same bench, not a fork.
 The two long steps print the same shape with `poly ... full frame, stalls` or
 `down ... full frame, stalls` in the label, at 303 and 261 distinct samples;
 they are trimmed here only to keep the column.
+
+The whole cross product has now been run, and it passes: `--video
+
+nearest,bilinear,sharp,bicubic` at `--modes plain,gapped`, with
+
+`--control`, once per geometry because `--geometry` takes one value --
+
+twelve checks each way, eight interpolator-and-clock combinations and
+
+four controls. The up/plain row reproduces the nearest 59 and bilinear
+
+403 above, and the sharp 294 and bicubic 380 the earlier pair recorded;
+
+the shrink geometry adds bilinear 212, sharp 216 and bicubic 211, and
+
+every gapped variant sits a handful of samples above its plain one
+
+(AREA.md, *The ellipse suite, both geometries*).
 
 The same hunks carry a second register, outside VSCAL and aimed at another
 path. `o_pev` is the border enable: four 12-bit comparators — `o_hcpt`
