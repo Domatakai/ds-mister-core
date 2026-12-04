@@ -5454,14 +5454,15 @@ inside one entity, and `Warning (292013)` says regions are a subscription
 feature on this install.
 
 **Placement effort 10 has no result.** The ena row is recorded at effort
-8.0; raising the multiplier to 10 took three attempts and none reached a
-timing report. The first was killed by an agent restart partway through
-the fitter, the second by `bench_guard` at 265 MB free against its 300 MB
-floor while running four workers, and the third, at two workers, at
-291 MB after twelve seconds. The host is what fails these: free memory
-on this 8 GB machine swings from 1.2 GB to under 300 MB and back within
+8.0; raising the multiplier to 10 took four attempts and none reached a
+timing report. One was killed by an agent restart partway through the
+fitter; the other three by `bench_guard`, at 265 MB free with four
+workers, then at 291 MB twelve seconds in and 297 MB forty-four seconds
+in at two workers, every one of them against the same 300 MB floor. The
+host is what fails these: free memory on this 8 GB machine swings from
+1.2 GB to under 300 MB and back within
 minutes, so a fit started at the wrong moment is killed before the
-fitter reports anything. Three kills and no report leave the effort
+fitter reports anything. Four kills and no report leave the effort
 question open, and the section records that instead of a partial figure.
 The next attempt belongs in a window the machine is quiet in, with the
 same guard and its floor left where it is.
