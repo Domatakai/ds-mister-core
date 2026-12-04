@@ -65,7 +65,8 @@ HDMI = ("pll_hdmi|pll_hdmi_inst|altera_pll_i|cyclonev_pll|"
 
 def fit(dirpath, labs="4,125", alms="37,668", regs="33,043", setup="-8.907",
         tns="-44808.642", hold="0.250", other_hold="0.160", hdmi="-0.064",
-        rbf=3695232, seed="2", tds="OFF", effort="8.0", retiming="ON"):
+        rbf=3695232, seed="2", tds="OFF", effort="8.0", procs="ALL",
+        retiming="ON"):
     """A build directory with the four files the audit reads."""
     out = os.path.join(dirpath, "output_files")
     os.makedirs(out)
@@ -85,8 +86,9 @@ def fit(dirpath, labs="4,125", alms="37,668", regs="33,043", setup="-8.907",
         ("set_global_assignment -name SEED %s\n"
          "set_global_assignment -name SYNTH_TIMING_DRIVEN_SYNTHESIS %s\n"
          "set_global_assignment -name PLACEMENT_EFFORT_MULTIPLIER %s\n"
+         "set_global_assignment -name NUM_PARALLEL_PROCESSORS %s\n"
          "set_global_assignment -name PHYSICAL_SYNTHESIS_REGISTER_RETIMING %s\n"
-         % (seed, tds, effort, retiming)).replace(chr(10), EOL).encode("utf-8"))
+         % (seed, tds, effort, procs, retiming)).replace(chr(10), EOL).encode("utf-8"))
     return dirpath
 
 
@@ -117,13 +119,15 @@ def audit(root, doc="AREA.md", builds="fits", ledger="reports/fits.csv"):
     return run(root, "--doc", doc, "--builds", builds, "--ledger", ledger)
 
 
-def write_qsf(root, name, seed="2", tds="OFF", effort="8.0", retiming="ON"):
+def write_qsf(root, name, seed="2", tds="OFF", effort="8.0", procs="ALL",
+              retiming="ON"):
     return write(root, name,
                  "set_global_assignment -name SEED %s\n"
                  "set_global_assignment -name SYNTH_TIMING_DRIVEN_SYNTHESIS %s\n"
                  "set_global_assignment -name PLACEMENT_EFFORT_MULTIPLIER %s\n"
+                 "set_global_assignment -name NUM_PARALLEL_PROCESSORS %s\n"
                  "set_global_assignment -name PHYSICAL_SYNTHESIS_REGISTER_RETIMING %s\n"
-                 % (seed, tds, effort, retiming))
+                 % (seed, tds, effort, procs, retiming))
 
 
 def shipped(root, folder="fits/shipped", doc="AREA.md"):
@@ -372,6 +376,17 @@ def main():
           rc == 1 and "retiming on" in out, out)
 
     root = new()
+    build = fit(os.path.join(root, "fits", "four"), procs="4")
+    write_qsf(root, "qsf/NDS.qsf", procs="ALL")
+    write(root, "AREA.md", document(SHIPPED_ROW, header=SHIPPED_HEAD))
+    rc, out = run(root, "--record", build, "--ledger", "reports/fits.csv")
+    check("a fit records the processor count it was fitted at",
+          rc == 0 and "procs 4" in out, out)
+    rc, out = shipped(root, folder="qsf")
+    check("a fit at four processors is not the shipped setting",
+          rc == 1 and "processors ALL" in out, out)
+
+    root = new()
     fit(os.path.join(root, "fits", "shipped"))
     write(root, "AREA.md", document(ROW, header=SHIPPED_HEAD))
     rc, out = shipped(root)
@@ -443,6 +458,7 @@ def main():
           "set_global_assignment -name SEED 2\n"
           "set_global_assignment -name SYNTH_TIMING_DRIVEN_SYNTHESIS OFF\n"
           "set_global_assignment -name PLACEMENT_EFFORT_MULTIPLIER 8.0\n"
+          "set_global_assignment -name NUM_PARALLEL_PROCESSORS ALL\n"
           "set_global_assignment -name PHYSICAL_SYNTHESIS_REGISTER_RETIMING ON\n")
     run(root, "--record", one, "--ledger", "reports/fits.csv")
     run(root, "--record", two, "--ledger", "reports/fits.csv")

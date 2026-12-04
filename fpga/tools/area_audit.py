@@ -62,6 +62,14 @@ recorded before the column existed were filled with the setting `NDS.qsf`
 has carried since the first commit, `on`, except the rows that exist to
 price the knob turned `off`; `--bind-tree` overwrites the fill with a build
 directory's own answer wherever that directory is still there.
+
+`NUM_PARALLEL_PROCESSORS` is a column for the same reason and one more:
+the fitter's processor count is a choice about the fit, but it stays in the
+tree fingerprint, because there is no way to tell a fit made with a
+processor setting the row does not name from one made with any other. A
+pair fitted at four processors and the release fitted at `ALL` are then
+two trees, which is what they are: the shipped-row check accepts neither
+as evidence for the other.
 """
 
 import argparse
@@ -88,8 +96,8 @@ SLACKS = ("setup", "tns", "hold", "glhold", "hdmi")
 # recorded: a 1 from a one-path report is a floor, not a measurement.
 PATHS = ("path_from", "path_to", "path_skew", "path_data",
          "path_count", "path_depth")
-LEDGER_HEADER = (["label", "tree", "seed", "tds", "effort", "retiming"]
-                 + list(COUNTS) + list(SLACKS) + list(PATHS))
+LEDGER_HEADER = (["label", "tree", "seed", "tds", "effort", "procs",
+                  "retiming"] + list(COUNTS) + list(SLACKS) + list(PATHS))
 
 
 def number(text):
@@ -395,6 +403,7 @@ def record(directory, ledger, label, allow_duplicate=False):
              "seed": qsf_value(qsf, "SEED"),
              "tds": "on" if qsf_value(qsf, "SYNTH_TIMING_DRIVEN_SYNTHESIS").lower() == "on" else "off",
              "effort": qsf_value(qsf, "PLACEMENT_EFFORT_MULTIPLIER"),
+             "procs": qsf_value(qsf, "NUM_PARALLEL_PROCESSORS"),
              "retiming": qsf_retiming(qsf)}
     entry["tree"] = tree_id(directory)
     for key in COUNTS:
@@ -422,10 +431,11 @@ def record(directory, ledger, label, allow_duplicate=False):
     rows.append(entry)
     write_ledger(ledger, rows)
     print("recorded %s: %s LABs, %s setup, %s pll_hdmi, %s bytes "
-          "(seed %s, tds %s, effort %s, retiming %s, tree %s)"
+          "(seed %s, tds %s, effort %s, procs %s, retiming %s, tree %s)"
           % (entry["label"], entry["labs"], entry["setup"], entry["hdmi"],
              entry["rbf"], entry["seed"] or "?", entry["tds"],
-             entry["effort"] or "?", entry["retiming"] or "?", entry["tree"]))
+             entry["effort"] or "?", entry["procs"] or "?",
+             entry["retiming"] or "?", entry["tree"]))
     return 0
 
 
@@ -443,6 +453,14 @@ def agrees(row, metrics):
     return True
 
 
+def ledger_header(ledger):
+    """The ledger's own column names, as written, or empty if there is none."""
+    if not os.path.isfile(ledger):
+        return []
+    with open(ledger, newline="") as handle:
+        return next(csv.reader(handle), [])
+
+
 def bind_tree(root, ledger):
     """Give every row the fingerprint of the tree it was built from.
 
@@ -453,6 +471,7 @@ def bind_tree(root, ledger):
     unbound, and the shipped-row check goes on refusing it: that is the
     honest state, not a gap to paper over.
     """
+    header = ledger_header(ledger)
     rows = ledger_rows(ledger)
     bound, unbound, moved, reports = [], [], [], []
     for row in rows:
@@ -476,13 +495,16 @@ def bind_tree(root, ledger):
         if row["tree"] != tree:
             row["tree"] = tree
             bound.append((row["label"], tree))
-        # the setting comes from the build that is still here, which is the
-        # only place it can come from: a filled-in column is not evidence
-        setting = qsf_retiming(os.path.join(directory, "NDS.qsf"))
-        if row["retiming"] != setting:
-            row["retiming"] = setting
-            bound.append((row["label"], tree))
-    if bound or moved:
+        # the settings come from the build that is still here, which is the
+        # only place they can come from: a filled-in column is not evidence
+        qsf = os.path.join(directory, "NDS.qsf")
+        for key, setting in (("retiming", qsf_retiming(qsf)),
+                             ("procs", qsf_value(
+                                 qsf, "NUM_PARALLEL_PROCESSORS"))):
+            if row[key] != setting:
+                row[key] = setting
+                bound.append((row["label"], tree))
+    if bound or moved or header != LEDGER_HEADER:
         write_ledger(ledger, rows)
     for label, tree in bound:
         print("bound %s to tree %s" % (label, tree))
@@ -499,12 +521,13 @@ def bind_tree(root, ledger):
 
 
 def shipped_settings(folder):
-    """The three settings that identify the configuration the core ships."""
+    """The settings that identify the configuration the core ships."""
     qsf = os.path.join(folder, "NDS.qsf")
     synthesis = qsf_value(qsf, "SYNTH_TIMING_DRIVEN_SYNTHESIS").lower()
     return {"seed": qsf_value(qsf, "SEED"),
             "tds": "on" if synthesis == "on" else "off",
             "effort": qsf_value(qsf, "PLACEMENT_EFFORT_MULTIPLIER"),
+            "procs": qsf_value(qsf, "NUM_PARALLEL_PROCESSORS"),
             "retiming": qsf_retiming(qsf)}
 
 
@@ -560,12 +583,14 @@ def check_shipped(document, ledger, folder):
                 if row["seed"] == settings["seed"]
                 and row["tds"] == settings["tds"]
                 and row["effort"] == settings["effort"]
+                and row["procs"] == settings["procs"]
                 and row["retiming"] == settings["retiming"]]
     if not matching:
         sys.stderr.write("no archived fit with seed %s, timing-driven synthesis "
-                         "%s, effort %s, retiming %s: record one, or fix %s\n"
+                         "%s, effort %s, processors %s, retiming %s: record "
+                         "one, or fix %s\n"
                          % (settings["seed"], settings["tds"],
-                            settings["effort"],
+                            settings["effort"], settings["procs"] or "?",
                             settings["retiming"] or "?", qsf))
         return 1
     # A row is evidence for one tree. The settings identify the build; the
