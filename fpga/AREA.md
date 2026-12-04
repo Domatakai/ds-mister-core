@@ -5412,10 +5412,26 @@ at `ALL`, and processor count is a fit setting that can move `pll_hdmi`.
 (0.055 to 0.288), which is encouraging and not the same as a control. A
 paired run at 4 processors is the next fit.
 
-**What is unverified.** Nothing has simulated this hunk. There is no bench
-for `hdmi_osd`, so the alignment argument above is arithmetic on the
-counter rather than a trace, and a bench that drives a frame and checks
-the OSD's left edge belongs with the change, not after it.
+**What the bench says now.** The alignment argument above was arithmetic
+on a counter; it has a trace behind it now. `tb/tb_osd_align.sv`, run by
+`tools/check_osd_align.py`, loads a menu of ones, drives frames, and
+prints per output line how many pixels the OSD covered and the column it
+started on. The tree's file and the patched one draw the same 421 lines
+at 512 and at 640 active pixels, 256 pixels on every drawn line, and the
+edge follows the scaler's arithmetic: 128 more pixels move it from 129
+to 193, which is the 64 `((dsp_width - osd_w) >> 1) - 2` asks for. Two
+wrong cuts -- the compare a pixel late and a pixel early -- are built the
+same way and both differ from the tree's trace, so agreeing with it is
+not something every variant does.
+
+The drawn edge is 129 where the formula names 125: the output pipeline
+adds a constant of its own, and the bench asserts what it can justify --
+256 pixels, one column on every line, and the 64 a wider line moves it --
+rather than that constant. The bench also carries a finding the module
+hides: `osd_en` and `f1` have no reset, so both are X in simulation and
+no frame lights a pixel until a disable command has been sent, which is
+why the checker applies the same power-up rewrite to every variant it
+builds.
 
 ### The ellipse suite, both geometries (2026-12-03)
 

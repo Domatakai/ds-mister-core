@@ -2379,11 +2379,23 @@ python tools/check_ascal_stage.py --modes plain --video sharp,bicubic
 #     to one number
 python tools/check_ascal_stage.py --modes gapped --gap-len 2,3 \
            --video nearest
+
+# 28. the OSD's line start, where the unshipped cut registers the compare:
+#     every drawn line must carry 256 pixels at the column the scaler's own
+#     arithmetic names, and the cut's trace must be the tree's at two widths
+python tools/check_osd_align.py
 ```
 
 The benches are compile-clean with **Icarus Verilog 14**, which enforces
 declaration before use — the fabric and engines are written accordingly,
 so no bench depends on implicit-net tolerance.
+
+`tb/tb_osd_align.sv` is the one bench the snippet does not compile itself:
+`sys/osd.v` has no reset, so `osd_en` and `f1` are X in a simulator and a
+device powers up with them at zero. `tools/check_osd_align.py` compiles it
+twice over a power-up rewrite — the tree's file and the file plus
+`docs/osd-cut.patch` — and compares the two traces, so the bench is run by
+that step rather than by an `iverilog` line of its own.
 
 `sys_top`, `mcp23009` and `hdmi/` are excluded from the lint: Verilator
 5.006 cannot parse two constructs in them (unpacked-array initializer,

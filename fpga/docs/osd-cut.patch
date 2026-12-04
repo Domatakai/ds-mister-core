@@ -1,0 +1,30 @@
+diff --git a/fpga/sys/osd.v b/fpga/sys/osd.v
+--- a/fpga/sys/osd.v
++++ b/fpga/sys/osd.v
+@@ -168,6 +168,8 @@
+ 	reg  [1:0] osd_en;
+ 	reg        f1;
+ 	reg        half;
++	reg [21:0] h_osd_start_m1;
++	reg        osd_start;
+ 
+ 	if(ce_pix) begin
+ 
+@@ -177,7 +179,8 @@
+ 		if(~&osd_hcnt)  osd_hcnt  <= osd_hcnt + 1'd1;
+ 		if(~&osd_hcnt2) osd_hcnt2 <= osd_hcnt2 + 1'd1;
+ 
+-		if (h_cnt == h_osd_start) begin
++		osd_start <= (h_cnt == h_osd_start_m1);
++		if (osd_start) begin
+ 			osd_de[0] <= osd_en[1] && osd_h && (
+ 		                  osd_vcnt[11] ? (osd_vcnt[7] && (osd_vcnt[6:0] >= 4) && (osd_vcnt[6:0] < 19)) :
+ 								(info && (rot == 3)) ? !osd_vcnt[21:8] :
+@@ -197,6 +200,7 @@
+ 			h_cnt <= 0;
+ 			v_cnt <= v_cnt + 1'd1;
+ 			h_osd_start <= info ? (rot[0] ? infoy : infox) : (((dsp_width - osd_w)>>1) - 2'd2);
++			h_osd_start_m1 <= (info ? (rot[0] ? infoy : infox) : (((dsp_width - osd_w)>>1) - 2'd2)) - 1'd1;
+ 
+ 			if(h_cnt > {dsp_width, 2'b00}) begin
+ 				v_cnt <= 1;

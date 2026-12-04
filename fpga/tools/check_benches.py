@@ -36,6 +36,16 @@ def audit(steps, benches):
     for name, cc, run in steps:
         for b in re.findall(r"tb/(tb_[a-z0-9_]+)\.sv", cc):
             compiled.setdefault(b, []).append(name)
+        if cc.startswith("python tools/check_"):
+            # a checker may compile the bench itself; what it names in its own
+            # source is then the wiring, and `tb_osd_align` is the case: its
+            # variant has to be prepared before iverilog sees it
+            path = cc.split()[1]
+            if os.path.exists(path):
+                with open(path, encoding="utf-8", errors="replace") as f:
+                    body = f.read()
+                for b in re.findall(r"tb/(tb_[a-z0-9_]+)\.sv", body):
+                    compiled.setdefault(b, []).append(name)
         if not cc.startswith("iverilog"):
             continue
         out = re.search(r"-o\s+(\S+)", cc)
