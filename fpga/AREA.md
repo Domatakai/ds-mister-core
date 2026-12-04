@@ -5434,3 +5434,41 @@ stage the earlier claim was about, and the rest of the table is new:
 bilinear 403 up and 212 down, sharp 216 and bicubic 211 on the shrink
 geometry, and every gapped variant above its plain one by a handful of
 samples.
+
+### The placement lever, and what this machine will host (2026-12-03)
+
+The OSD compare closes the union tree, which leaves the ena tree as the
+one that has to close by placement: `nds-ena` at seed 4 is `pll_hdmi`
+-0.097 with its worst path on `ascal`'s interpolator output. Two
+placement levers were tried on it and neither produced a measurement.
+
+**A LogicLock region is not available.** The licence warning above is the
+reason -- the fitter removes every region it is given -- and the three
+attempts to write one here failed before reaching that point:
+`quartus_sh -t` answered `Error (125018): Entity name missing or not
+required` for `-to ascal|o_v_poly_pix`, `Error (125022): Section
+identifier missing or not required` for `-entity ascal`, and eight errors
+in one second for `-to ascal -section_id ascal_ll`. Correcting the
+arguments would not have bought anything either: the target is one signal
+inside one entity, and `Warning (292013)` says regions are a subscription
+feature on this install.
+
+**Placement effort 10 has no result.** The ena row is recorded at effort
+8.0; raising the multiplier to 10 took three attempts and none reached a
+timing report. The first was killed by an agent restart partway through
+the fitter, the second by `bench_guard` at 265 MB free against its 300 MB
+floor while running four workers, and the third, at two workers, at
+291 MB after twelve seconds. The host is what fails these: free memory
+on this 8 GB machine swings from 1.2 GB to under 300 MB and back within
+minutes, so a fit started at the wrong moment is killed before the
+fitter reports anything. Three kills and no report leave the effort
+question open, and the section records that instead of a partial figure.
+The next attempt belongs in a window the machine is quiet in, with the
+same guard and its floor left where it is.
+
+**The lever is weak on this tree's own evidence.** *Effort is not a knob;
+seeds are* in README.md rests on one tree fitted at 10 and 12: the same
+3,707,004-byte bitstream and the same slacks. So an afternoon spent on
+0.5 more of a multiplier the fitter already ran at 8.0 is an afternoon
+not spent on the seed-2 fit the policy asks for, and the next placement
+attempt should answer a question the record has not already answered.
