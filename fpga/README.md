@@ -1178,11 +1178,13 @@ construction, is green at seed 4 -- `pll_hdmi` +0.186, TNS 0.000, no
 
 failing endpoint in the hundred paths asked for -- for 1,300 more ALMs
 
-(AREA.md, *The OSD compare, registered*). That is one green fit, so it
-
-stands as a candidate, not as a release: it ran at four processors while
-
-its control ran at `ALL`, and seed 2 has not been fitted.
+(AREA.md, *The OSD compare, registered*). Seed 2 is fitted now and green
+too -- +0.145, TNS 0.000, no failing endpoint -- so the tree carrying the
+cut is the first in the ledger to meet the pair (AREA.md, *The OSD cut at
+seed 2*). What it is not is this repository as it stands: its fingerprint
+carries the three other unshipped patches too, so shipping the pair is a
+decision about all four, and both fits ran at four processors where the
+shipped row was fitted at `ALL`.
 
 The spread also sets what a measurement may claim. A change is resolved only
 when it is larger than 0.564 ns: -0.068 (the duplicated enable) and -0.228

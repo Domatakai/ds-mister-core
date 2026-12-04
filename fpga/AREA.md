@@ -5489,3 +5489,45 @@ seeds are* in README.md rests on one tree fitted at 10 and 12: the same
 0.5 more of a multiplier the fitter already ran at 8.0 is an afternoon
 not spent on the seed-2 fit the policy asks for, and the next placement
 attempt should answer a question the record has not already answered.
+
+### The OSD cut at seed 2: a pair (2026-12-03)
+
+The seed policy asks the same tree at seed 2, and the tree that carries the
+registered compare answers it. `nds-osd-s2` is tree `a800a794a79f`, the one
+seed 4 was fitted from: 4,188 LABs, 39,776 ALMs, 38,424 registers, `emu`
+-5.710, `pll_hdmi` **+0.145** with TNS 0.000, rbf 4,062,140 bytes. The tree
+is green at both seeds -- +0.186 at 4 and +0.145 at 2 -- which is the first
+tree in this ledger to meet the rule, and it misses at neither seed: the
+worst path is the same one in both fits, `ascal`'s `o_acpt4[3]` into
+`o_shift[107]`, 6.233 ns of data under 0.113 of skew, with no failing
+endpoint in the hundred paths either report asked for.
+
+**What the pair is a pair of.** Both fits are the union tree with the cut
+applied, not the repository as it stands: the fingerprint covers
+`line-collector.patch`, `precise-snoop.patch` and `wbank-bram.patch` as
+well. Shipping this pair means shipping all of them, which is a release
+decision this measurement does not make. What it does say is that the tree
+holding all four survives the seed the earlier ones failed at.
+
+**One property the pair does not share with the release.** Both fits ran at
+`NUM_PARALLEL_PROCESSORS 4`, and the shipped row was fitted at `ALL`.
+Processor count is a fit setting, so this is a pair of fits at one setting
+rather than a pair at the release's; a shipped row taken from it would carry
+that difference in its own column.
+
+### The thin path counts, re-asked (2026-12-03)
+
+Twenty-eight ledger rows carry a `path_count`, and `path_depth` was
+backfilled with 100 for the rows written before the column existed, so a
+count could have been a floor that nothing on the row showed. They have been
+re-read instead of argued about: for the twenty-three whose build directory
+is still on disk, every report holds a hundred paths and the
+distinct-destination count matches the ledger exactly -- so none of them was
+thin, and none needs a second ask at a deeper setting.
+
+The other five -- `nds-adap`, `nds-c4-s4`, `nds-cap32-s4`, `nds-col-s4`,
+`nds-fairw-s4` -- have lost their build directories to a later fit or a
+rename, and for those the depth column is the backfill rather than what the
+run asked. Their counts stand as recorded and cannot be re-checked without
+re-fitting their trees, which is the honest state of the column: twenty-three
+verified, five unverifiable.
