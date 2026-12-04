@@ -836,7 +836,7 @@ it stays inside the tree fingerprint, because a fit made at a count its
 row does not name cannot be told from one made at any other. A pair at
 four processors and the release at `ALL` are therefore two trees, and
 `--check-shipped` requires the column, so neither stands in for the
-other. Against this host it checks 160 rows, matches 143 and contradicts
+other. Against this host it checks 162 rows, matches 145 and contradicts
 none. Ten rows
 carry a dagger: those ran before the ledger existed, in directories a later
 fit reused, so their figures survive only in this document and the pre-stamp
@@ -5565,3 +5565,98 @@ rename, and for those the depth column is the backfill rather than what the
 run asked. Their counts stand as recorded and cannot be re-checked without
 re-fitting their trees, which is the honest state of the column: twenty-three
 verified, five unverifiable.
+### The ladder, saved, and two patches retired (2026-12-04)
+
+The green pair's design existed only in two build directories, which made
+it a measurement of a tree nobody could check out. It is now
+`docs/ladder.patch`: `HEAD` plus the four files the two fits actually
+built, and nothing else.
+
+    fpga/NDS.qsf        NUM_PARALLEL_PROCESSORS ALL -> 4
+    fpga/sys/ascal.vhd  o_ce2, the counter successors, the border split
+                        and the output stage (90 lines changed)
+    fpga/sys/sys_top.v  scaler_out2, the o_ce2 port and the four OSD
+                        input registers (25 lines changed)
+    fpga/sys/osd.v      the registered compare (6 lines changed)
+
+`rtl/`, `NDS.sdc`, `NDS.sv` and `files.qip` are `HEAD`'s in both fitted
+trees and stay out of the patch, so it is the ladder and not a
+re-import of the tree. Applied to `HEAD` it rebuilds tree
+`a800a794a79f`, the id both `nds-osd-s4` and `nds-osd-s2` carry --
+checked by fingerprint, not by eye. It sets four processors because the
+fingerprint counts the processor count: the same design at `ALL` is a
+different tree, and the pair's rows are evidence only for the tree they
+were fitted from. The release setting stays `ALL`.
+
+Two patches are gone. `docs/line-collector.patch` was the pre-`nx`
+variant and did not rebuild the row it was named for: its ascal wrote
+`(o_vcpt_pre3+1)` inline where the fits read `o_vcpt_nx`, and its
+`NDS.sv`, `main_bus.sv` and `mem_arbiter.sv` hunks (188 changed
+lines) are
+not in the fitted tree at all. What it was kept for, `check_ascal_stage`
+building ascal's output stage out of a patch, is now `ladder.patch`: the
+tool reads it and passes on the same trace (`--modes plain --video
+nearest`, 2000 ticks, 59 distinct samples). `docs/precise-snoop.patch`
+has not applied since `70689a7` shipped the exact snoop drop in the form
+the tag array has; it described a header that no longer exists and no
+tool read it. Entries above that name either patch are the record of
+those days, not instructions for this tree. `docs/osd-cut.patch` and
+`docs/wbank-bram.patch` remain: the first is the one rung this pair's
+`HEAD`+cut candidate applies, the second still applies to `HEAD` and is
+unfitted.
+
+**The pair is reproducible, and still not release-shaped.** The pair's
+rows were fitted at four processors and the release setting is `ALL`, so
+`--check-shipped` refuses them on the processor count whatever their
+slack. That is not a paperwork problem: `ALL` has been attempted four
+times on this host on two trees and the guard killed every one in
+analysis, and the `HEAD`+cut candidate's own attempts are recorded
+below. Reproducing the tree makes the rows usable evidence about the
+ladder; it does not make them a release row.
+### HEAD plus the OSD cut: the cut alone does not close (2026-12-04)
+
+`docs/ladder.patch` says what the green pair's tree is, and one rung in
+it was the OSD cut, so the question was whether `HEAD` plus that patch
+closes on its own. It does not, at either seed, at the four processors
+the pair was fitted at.
+
+| `HEAD` + `docs/osd-cut.patch`, procs 4 | LABs | ALMs | regs | `emu` setup | hold | `pll_hdmi` | endpoints | rbf |
+|---|---|---|---|---|---|---|---|---|
+| `nds-headcut-s4` | 4,163 | 39,054 | 37,770 | -5.518 | +0.250 | **-0.187** | 10 | 4,057,048 |
+| `nds-headcut-s2` | 4,166 | 39,113 | 37,843 | -5.264 | +0.185 | **-0.114** | 2 | 4,072,388 |
+
+Both are tree `7aee773a01cc`, fitted without a kill; the guard's lowest
+reading was 329 MB and 425 MB free. `pll_hdmi` TNS is -1.652 at seed 4
+and -0.217 at seed 2, and the `endpoints` column counts failing
+endpoints in the hundred paths each report was asked for.
+
+**What failed.** At seed 2 the four negative paths are `ascal`'s
+`o_vcpt_pre2[0]` and `o_vcpt_pre2[3]` into `o_state.sDISP` and
+`o_state.sREAD`, -0.114 at worst, and no shadowmask path appears: the
+cut cleared the `sm_de2` endpoint it was aimed at at this seed. At seed
+4 it did not. Twenty-seven of the hundred paths are negative, ten
+endpoints, and one of them is the same shift-tap RAM output, `sm_de2`
+into `osd|osd_en[1]`, at -0.126. The other nine are ascal's polyphase
+registers: eight `o_h_poly_pix` bits off `o_h_poly_t.b0[11]` and
+`b0[16]`, and `o_vpixq_pre[3].b[6]` off `o_vacpt[7]`, -0.187 at worst.
+That seed-4 failure into the OSD is the one the ladder's `sys_top.v`
+rung -- the four input registers -- exists for, and this tree does not
+have it.
+
+**What it prices.** The ladder's rows at the same processor count are
++0.186 and +0.145, and the trees differ only in `sys/ascal.vhd` and
+`sys/sys_top.v`, the cut being in both. So the rungs in those two files
+are worth 0.373 and 0.259 ns and cost 787 and 663 ALMs. Neither figure
+is resolved: the ledger's seed spread is 0.564 ns, and two fits of two
+different trees are not a paired measurement. What is resolved is the
+sign of the whole -- the ladder is green at both seeds, this tree is red
+at both, and the seed-4 report names the `sys_top` rung's own endpoint
+among its ten.
+
+**So the candidate is the ladder.** `HEAD` + `docs/osd-cut.patch` was
+worth two fits because it was the only candidate the repository could
+rebuild; the fits say it does not close, and the ladder -- which does,
+at both seeds -- is now `docs/ladder.patch` and rebuilds from `HEAD`.
+Its blocker is the processor count rather than the slack: the release
+setting is `ALL`, the pair is at four, and `ALL` has been killed by the
+guard four times.

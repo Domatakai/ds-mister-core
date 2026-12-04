@@ -1181,16 +1181,14 @@ failing endpoint in the hundred paths asked for -- for 1,300 more ALMs
 (AREA.md, *The OSD compare, registered*). Seed 2 is fitted now and green
 too -- +0.145, TNS 0.000, no failing endpoint -- so the tree carrying the
 cut is the first in the ledger to meet the pair (AREA.md, *The OSD cut at
-seed 2*). What it is not is this repository as it stands, and the sentence that
-named the other three patches was wrong: `rtl/` in both fitted trees is
-`HEAD`'s, so `wbank-bram` is not in them, `precise-snoop` no longer
-applies at all, and `line-collector` is the pre-`nx` variant. What they
-do carry is the ladder this document prices rung by rung, in
-`sys/ascal.vhd`, `sys/sys_top.v` and `sys/osd.v`, and of the four
-patches only the OSD cut describes it (AREA.md, *What the pair is a
-pair of*). Both fits also ran at four processors where the release
-setting is `ALL`, and four attempts at that setting have now been
-killed by the guard, none of them past analysis.
+seed 2*). That tree is `docs/ladder.patch` now: applied to `HEAD` it
+rebuilds `a800a794a79f`, the id both fits carry, so the pair is
+reproducible instead of two build directories nobody can check out, and
+`docs/line-collector.patch` and `docs/precise-snoop.patch` are retired
+with it (AREA.md, *The ladder, saved*). Both fits ran at four processors
+where the release setting is `ALL`, and four attempts at that setting
+have been killed by the guard, none of them past analysis, so the pair
+is the ladder's evidence and not a release row.
 
 The spread also sets what a measurement may claim. A change is resolved only
 when it is larger than 0.564 ns: -0.068 (the duplicated enable) and -0.228
