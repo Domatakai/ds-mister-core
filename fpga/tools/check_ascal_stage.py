@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 """Check ascal's output stage against the tree it came from, in GHDL.
 
-The output stage in `docs/line-collector.patch` adds a shadow register to
+The output stage in `docs/ladder.patch` adds a shadow register to
 ascal's VSCAL process: every output port is written from `p_*` instead of
 directly from the interpolator mux. The claim is that this is transparent --
 every port one enabled clock later, nothing else.
@@ -25,7 +25,9 @@ enables the vertical shift reads a flop. It too is built into this variant.
 
 A line-counter retime was written, fitted and then withdrawn: `o_vcpt_pre3`
 keeping its successor in `o_vcpt_nx` cost 0.032 at seed 2 and 0.079 at seed 4,
-so it is not in the patch and not in this variant. It touched no port either.
+so this bench builds the stage without it. The ladder patch does carry the
+nx form, because the fitted tree has it as one rung among several; the filter
+below is what keeps it out of this variant. It touched no port either.
 
 The same section carries a second change, the `o_pev` decode: the border
 enable's four comparators ran in one clock, so they are split into an h half
@@ -92,7 +94,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 FPGA = os.path.dirname(HERE)
 ASCAL = os.path.join(FPGA, "sys", "ascal.vhd")
 BENCH = os.path.join(FPGA, "tb", "tb_ascal_stage.vhd")
-PATCH = os.path.join(FPGA, "docs", "line-collector.patch")
+PATCH = os.path.join(FPGA, "docs", "ladder.patch")
 
 # the one thing hardware does that GHDL's range check will not
 SIM_ONLY = [
@@ -184,9 +186,9 @@ def stage_section():
 def stage_hunks():
     """Only the hunks that add the output stage.
 
-    The section carries the fill collector's video-timing change as well; the
-    stage's hunks are the ones whose added lines declare or use the shadow
-    registers.
+    The patch carries the whole ladder as well -- the counter successors, the
+    border split, the OSD cut, the processor count; the stage's hunks are the
+    ones whose added lines declare or use the shadow registers.
     """
     lines = stage_section()
     header = [l for l in lines if not l.startswith("@@")]
