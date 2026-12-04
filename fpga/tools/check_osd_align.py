@@ -165,7 +165,6 @@ def main():
         for width in WIDTHS:
             head = run(work, "head", head_src, width)
             stage = run(work, "stage", stage_src, width)
-            edges[width] = head["edge"]
 
             if not head["pass"]:
                 problems.append("head, %d wide: the bench itself fails" % width)
@@ -176,6 +175,10 @@ def main():
                 say("FAIL head, %d wide: no line drew the OSD" % width)
                 continue
 
+            # only a run that drew something contributes an edge: a failed
+            # bench's left_edge is -1, and -1 moving to -1 is not the width
+            # check finding what it looks for
+            edges[width] = head["edge"]
             if not stage["pass"]:
                 problems.append("stage, %d wide: the bench itself fails"
                                 % width)
