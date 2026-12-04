@@ -830,8 +830,14 @@ one setting is not evidence for it at the other, and `--check-shipped`
 requires the shipped row's tree to match it along with the seed, the
 timing-driven synthesis and the effort. The rows recorded before the column
 existed were filled with the setting `NDS.qsf` has carried since the first
-commit, `on`, except the two that exist to price the knob turned off. Against
-this host it checks 143 rows, matches 126 and contradicts none. Ten rows
+commit, `on`, except the two that exist to price the knob turned off.
+`NUM_PARALLEL_PROCESSORS` is a column for the same reason and one more:
+it stays inside the tree fingerprint, because a fit made at a count its
+row does not name cannot be told from one made at any other. A pair at
+four processors and the release at `ALL` are therefore two trees, and
+`--check-shipped` requires the column, so neither stands in for the
+other. Against this host it checks 160 rows, matches 143 and contradicts
+none. Ten rows
 carry a dagger: those ran before the ledger existed, in directories a later
 fit reused, so their figures survive only in this document and the pre-stamp
 ones would not rebuild to them anyway. The dagger is the document saying a
@@ -5394,23 +5400,33 @@ same pixel.
 
 Tree `a800a794a79f`, seed 4: 4,185 LABs, 39,841 ALMs, 38,484 registers,
 `emu` -5.826, `pll_hdmi` **+0.186** with TNS 0.000, rbf 4,014,616 bytes,
-48:47 of wall clock. The same tree without the hunk (`43a128f5f074`) read
--0.060 with one failing endpoint; this one has none: `--paths --depth 100`
-counts zero, and the worst path is ascal again -- `o_acpt4[3]` into
-`o_shift[107]`, 6.233 ns of data under 0.113 of skew.
+48:47 of wall clock. The tree without the hunk (`43a128f5f074`) read
+-0.060 with one failing endpoint, and the two directories say it is the
+same design apart from that hunk: `rtl/` and the other two `sys` files
+are identical. It was fitted at `NUM_PARALLEL_PROCESSORS ALL` and this
+one at four, so the 0.246 between them is the hunk plus whatever the
+processor count is worth, and the processor count is the confound this
+section is about. What is the hunk's on its own is the failing
+endpoint: `--paths --depth 100` counts zero here, and the worst path is
+ascal again -- `o_acpt4[3]` into `o_shift[107]`, 6.233 ns of data under
+0.113 of skew.
 
 **What it costs.** 1,300 ALMs (38,541 to 39,841) and 684 registers
 (37,800 to 38,484) for one registered compare and a 22-bit subtract that
 runs once a line. That is the fit rearranging a cone it can no longer
-share across the two halves, not the two flops.
+share across the two halves, not the two flops -- and like the slack it
+is measured against a fit at another processor count, so it is the
+price of the hunk on this host's setting, not the hunk's price.
 
-**Why it is not yet a pair.** This fit ran with `NUM_PARALLEL_PROCESSORS
-4`, because the machine could not hold it at `ALL`: two runs were killed
-by the guard at 283 and 268 MB free. The union it is compared against ran
-at `ALL`, and processor count is a fit setting that can move `pll_hdmi`.
-0.246 is larger than any spread seen here between builds of one tree
-(0.055 to 0.288), which is encouraging and not the same as a control. A
-paired run at 4 processors is the next fit.
+**Why it is not a release-shaped pair.** This fit ran with
+`NUM_PARALLEL_PROCESSORS 4`, and that `ALL` is not available is measured
+rather than asserted: four attempts have been made on this tree, two on
+2026-12-03 and two more at 3.9 GB free, and the guard killed every one
+of them in analysis, before the fitter started -- 283, 268, 217 and
+280 MB free. Commit headroom was never the limit (14.0 GB at the last
+kill), so what `ALL` needs is physical memory the rest of the desktop is
+holding. The pair stays a pair at four processors, and `fits.csv` now
+carries a column that says so.
 
 **What the bench says now.** The alignment argument above was arithmetic
 on a counter; it has a trace behind it now. `tb/tb_osd_align.sv`, run by
@@ -5502,18 +5518,36 @@ worst path is the same one in both fits, `ascal`'s `o_acpt4[3]` into
 `o_shift[107]`, 6.233 ns of data under 0.113 of skew, with no failing
 endpoint in the hundred paths either report asked for.
 
-**What the pair is a pair of.** Both fits are the union tree with the cut
-applied, not the repository as it stands: the fingerprint covers
-`line-collector.patch`, `precise-snoop.patch` and `wbank-bram.patch` as
-well. Shipping this pair means shipping all of them, which is a release
-decision this measurement does not make. What it does say is that the tree
-holding all four survives the seed the earlier ones failed at.
+**What the pair is a pair of.** Not the four patches, which is what this
+document said until the build directories were read against `HEAD`.
+`rtl/` is byte for byte `HEAD`'s in both fitted trees, so `wbank-bram`
+is not in them; applying that patch to `HEAD` changes 151 lines of
+`renderer_2d.sv`. `precise-snoop.patch` no longer applies at all:
+`70689a7` shipped the exact snoop drop on 2026-11-25 in a later form.
+`line-collector.patch` is the closest, and is the pre-`nx` variant --
+its ascal writes `(o_vcpt_pre3+1)` inline where the fit reads
+`o_vcpt_nx` -- and it adds 186 lines to `NDS.sv`, `main_bus.sv` and
+`mem_arbiter.sv` that the fit does not have.
 
-**One property the pair does not share with the release.** Both fits ran at
-`NUM_PARALLEL_PROCESSORS 4`, and the shipped row was fitted at `ALL`.
-Processor count is a fit setting, so this is a pair of fits at one setting
-rather than a pair at the release's; a shipped row taken from it would carry
-that difference in its own column.
+What the trees do carry is three files of rungs this document already
+prices: `sys/ascal.vhd` with the counter successors, the border split
+and the output stage, `sys/sys_top.v` with `scaler_out2` and the four
+OSD input registers, and `sys/osd.v` with the cut. Of the four patches
+only `osd-cut.patch` describes the fitted design, and it is the only
+one that applies to `HEAD` cleanly. So the green pair is a measurement
+of the ladder, not of a tree anyone can check out, and it says nothing
+about the union of patches the earlier text named.
+
+**What a shippable candidate would take.** Not this tree: its design
+exists in three build directories and nowhere in the repository, and a
+row whose tree cannot be rebuilt is not evidence a release can use. The
+part of it with a patch, a bench and a clean application is the OSD cut,
+so the candidate is `HEAD` plus `docs/osd-cut.patch` at seeds 4 and 2,
+four processors. Whether it closes is not known, and the ledger is
+against it: `HEAD` at seed 2 fails twelve endpoints and its worst path
+starts in `ascal`'s polyphase register, not in the OSD, so the cut
+removes one of the twelve. Which tree to spend two fits on is the
+decision this leaves.
 
 ### The thin path counts, re-asked (2026-12-03)
 
