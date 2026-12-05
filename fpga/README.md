@@ -390,9 +390,11 @@ beat every other cycle, and a source at half that rate starves 224 of a
 512-beat burst for 1,185 clocks, 1.23x the burst cost and still 7.3x better
 than word-at-a-time. The no-collector
 columns are one bench built twice, and that recipe is in the bench's
-header. Both shapes are in
-`fpga/docs/line-collector.patch`, with `nds-col-s4` and `nds-c4-s4` in
-`fits.csv`; AREA.md says what the numbers do and do not support.
+header. Both shapes were in `fpga/docs/line-collector.patch`, retired on
+2026-12-04 without rebuilding the row it was named for, so neither is in
+the tree now; `nds-col-s4` and `nds-c4-s4` stay in `fits.csv` as what
+those builds measured, and AREA.md says what the numbers do and do not
+support.
 
 `tb_arm9_cache_path` runs a program through the core with the cache on and
 watches the bus rather than only the registers: 22 checks, ten of them by
@@ -1158,11 +1160,12 @@ and red at seed 2 (-0.526), so the current release stands as a recorded
 exception, not as a passing pair, until a tree reads green at both. The nearest
 miss is ascal's output stage, now fitted at four seeds: green at 1, 4 and 5
 (+0.215, +0.092, +0.046), red at 2 by 0.032 (AREA.md, *An output stage in
-`ascal`*). It still fails the pair, so it waits in
-`fpga/docs/line-collector.patch` like the rest. The register aimed at that
+`ascal`*). It still fails the pair, so it waited in what is now
+`fpga/docs/ladder.patch` (*The ladder, saved* in AREA.md), like the
+rest. The register aimed at that
 seed-2 path -- one stage on the OSD's four inputs -- takes the path out of the
 list and lands at -0.793 at the same seed (AREA.md, *A register at the OSD
-input*), so it waits there too. A 27-flop control on the same stage tree,
+input*), so it waited there too. A 27-flop control on the same stage tree,
 placed behind the status bus instead of in the video path, is green at that
 seed (+0.285): what fails is where the register sits, not its count (AREA.md,
 *27 flops that are not on the path*). Splitting the border enable's four
@@ -1188,7 +1191,10 @@ reproducible instead of two build directories nobody can check out, and
 with it (AREA.md, *The ladder, saved*). Both fits ran at four processors
 where the release setting is `ALL`, and four attempts at that setting
 have been killed by the guard, none of them past analysis, so the pair
-is the ladder's evidence and not a release row.
+is the ladder's evidence and not a release row. The shipped tree has the same
+control now: `HEAD` at four processors reproduces `nds-hdr-s4` and
+`nds-ship-s2` column for column at both seeds, +0.038 and -0.526, so the
+count buys runtime rather than a different fit (AREA.md, *The control*).
 
 The spread also sets what a measurement may claim. A change is resolved only
 when it is larger than 0.564 ns: -0.068 (the duplicated enable) and -0.228
@@ -2358,7 +2364,7 @@ verilator --lint-only -sv --top-module emu \
 # Pod/Usage.pm" on a minimal Perl) is fixed the same way.
 
 # 23. ascal's output stage (VHDL, GHDL) — the tree's ascal against the
-#     unshipped output stage from docs/line-collector.patch: every output
+#     unshipped output stage from docs/ladder.patch: every output
 #     port one *enabled* pixel clock later, in a 1:1 clock and a gapped one,
 #     plus two controls that must be rejected: a shifted picture and a
 #     border one pixel out
@@ -2425,7 +2431,7 @@ functional coverage at all. It needs no vendor primitives (only
 
     head   sys/ascal.vhd as the tree has it
     stage  the same file plus only the output stage's hunks from the
-           unshipped fpga/docs/line-collector.patch
+           unshipped fpga/docs/ladder.patch
 
 `tb/tb_ascal_stage.vhd` drives a 48x24 frame into a 112x56 window, answers
 the scaler's Avalon bursts from a 32 KB stub, and writes one line per
@@ -2578,7 +2584,7 @@ under a 6.732 ns relationship with 0.200 of uncertainty and 0.476 of skew
 against it. Seed 2 is the confirmation and seed 4 is the release.
 
 The vertical counter's successor register is out. It cost 0.032 at seed 2
-and 0.166 at seed 4, so `fpga/docs/line-collector.patch` carries the pixel
+and 0.166 at seed 4, so `fpga/docs/line-collector.patch` carried the pixel
 counter's retime alone, and the +0.170 above belongs to a tree the patch
 no longer builds -- it has not been refitted without the counter. AREA.md
 examines the ladder that produced these rungs: two of its steps sit

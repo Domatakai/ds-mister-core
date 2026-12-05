@@ -836,7 +836,9 @@ it stays inside the tree fingerprint, because a fit made at a count its
 row does not name cannot be told from one made at any other. A pair at
 four processors and the release at `ALL` are therefore two trees, and
 `--check-shipped` requires the column, so neither stands in for the
-other. Against this host it checks 162 rows, matches 145 and contradicts
+other. Rows written before the column existed carry `ALL`: `NDS.qsf` has
+set that since the first commit (`57c0d2c`), and only `docs/ladder.patch`
+changes it. Against this host it checks 164 rows, matches 147 and contradicts
 none. Ten rows
 carry a dagger: those ran before the ledger existed, in directories a later
 fit reused, so their figures survive only in this document and the pre-stamp
@@ -5451,8 +5453,9 @@ builds.
 
 ### The ellipse suite, both geometries (2026-12-03)
 
-`check_ascal_stage` reads `docs/line-collector.patch` and builds the stage
-from it, so its runs are the patch tree's. The cross product had been
+`check_ascal_stage` reads `docs/ladder.patch` and builds the stage from it,
+so its runs are the patch tree's; it read `line-collector.patch` until that
+patch was retired on 2026-12-04. The cross product had been
 partly run -- the two hard muxes read 294 and 380 distinct samples -- and
 the rest has now run: `--video nearest,bilinear,sharp,bicubic` at
 `--modes plain,gapped`, with `--control`, once per geometry because
@@ -5539,8 +5542,9 @@ of the ladder, not of a tree anyone can check out, and it says nothing
 about the union of patches the earlier text named.
 
 **What a shippable candidate would take.** Not this tree: its design
-exists in three build directories and nowhere in the repository, and a
-row whose tree cannot be rebuilt is not evidence a release can use. The
+existed in three build directories and nowhere in the repository, which is
+why 2026-12-04 put it in `docs/ladder.patch` (*The ladder, saved*, below),
+and a row whose tree cannot be rebuilt is not evidence a release can use. The
 part of it with a patch, a bench and a clean application is the OSD cut,
 so the candidate is `HEAD` plus `docs/osd-cut.patch` at seeds 4 and 2,
 four processors. Whether it closes is not known, and the ledger is
@@ -5660,3 +5664,52 @@ at both seeds -- is now `docs/ladder.patch` and rebuilds from `HEAD`.
 Its blocker is the processor count rather than the slack: the release
 setting is `ALL`, the pair is at four, and `ALL` has been killed by the
 guard four times.
+
+### The control: `HEAD` at four processors (2026-12-04)
+
+Every row this round compares against the ladder, and none of them had
+`HEAD` itself fitted at the four processors the pair uses. Two fits close
+that gap.
+
+| `HEAD`, procs 4 | LABs | ALMs | regs | `emu` setup | hold | `pll_hdmi` | endpoints | rbf |
+|---|---|---|---|---|---|---|---|---|
+| `nds-headctl-s4` | 4,191 | 40,283 | 38,144 | -5.300 | +0.244 | +0.038 | 0 | 4,037,796 |
+| `nds-headctl-s2` | 4,191 | 40,325 | 38,185 | -4.969 | +0.251 | **-0.526** | 12 | 4,079,660 |
+
+Both are tree `5d080f83b5de`, and both finished without a kill: 66:06 and
+73:22 elapsed, peak 4.6 GB. The seed-2 worst path is `ascal`'s
+`o_poly_phase1.t1[0]` into `o_h_poly_phase.t1[0]`, 6.606 ns of data under
+0.452 of skew, with twelve failing endpoints in the hundred paths that
+report asked for.
+
+**The count does not move the fit.** Both rows match `nds-hdr-s4` and
+`nds-ship-s2` in every column -- LABs, ALMs, registers, `emu` setup, TNS,
+hold, worst path, skew, data, endpoint count and the rbf bytes -- and the
+only difference is the tree id, which carries the processor count.
+`--record` refused them as a duplicate capture and they were written with
+`--allow-duplicate`, which is the right shape for the finding: the two
+builds are not one tree, but they are one fit. `ALL` and four differ in
+how long the flow takes and in whether this host survives it, not in what
+the fitter produces.
+
+**What that prices.** With `HEAD` measured at both seeds, every rung has
+a base at the same processor count:
+
+| `pll_hdmi` | seed 4 | seed 2 |
+|---|---|---|
+| `HEAD` | +0.038 | -0.526 |
+| `HEAD` + `docs/osd-cut.patch` | -0.187 | -0.114 |
+| the ladder (`docs/ladder.patch`) | +0.186 | +0.145 |
+
+The cut alone moves the release seed the wrong way, 0.038 to -0.187, and
+the confirmation seed the right way, -0.526 to -0.114 -- still red, so it
+is a partial fix rather than a fix. The ladder is green at both. Against
+`HEAD` the ladder is worth +0.148 at seed 4 and +0.671 at seed 2: the
+first is inside the 0.564 ns the ledger calls resolution and is not a
+claim, the second is larger than it and is.
+
+**What it leaves.** The release tree's red confirmation is not a
+four-processor artifact -- it reproduces byte for byte at four -- so the
+exception `--check-shipped` prints is the design's, and what the ladder
+buys is a seed-2 fix. At the release seed the ladder is 0.148 better and
+unresolved.
