@@ -525,6 +525,19 @@ def main():
           rc == 2 and "is not in reports/fits.csv" in out, out)
 
     root = new()
+    build = fit(os.path.join(root, "fits", "nds-tree-guard"))
+    run(root, "--record", build, "--ledger", "reports/fits.csv")
+    write(root, "fits/nds-tree-guard/output_files/NDS.paths.rpt",
+          PATHS_REPORT)
+    other = fit(os.path.join(root, "fits", "nds-other-tree"))
+    write(root, "fits/nds-other-tree/rtl/extra.v",
+          "module extra; endmodule\n")
+    rc, out = run(root, "--paths", other, "--depth", "1", "--label",
+                  "nds-tree-guard", "--ledger", "reports/fits.csv")
+    check("--paths refuses a row that belongs to another tree",
+          rc == 2 and "different tree" in out, out)
+
+    root = new()
     build = fit(os.path.join(root, "fits", "nds-breadth"))
     run(root, "--record", build, "--ledger", "reports/fits.csv")
     write(root, "fits/nds-breadth/output_files/NDS.paths.rpt", BREADTH_REPORT)

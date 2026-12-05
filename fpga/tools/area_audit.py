@@ -694,6 +694,25 @@ def paths(directory, ledger, label, quartus=None, depth=100):
         sys.stderr.write("no finished fit in %s: needs output_files/NDS.fit.rpt\n"
                          "and output_files/NDS.sta.summary\n" % directory)
         return 2
+    name = label or os.path.basename(os.path.abspath(directory))
+    rows = ledger_rows(ledger)
+    row = next((entry for entry in rows if entry["label"] == name), None)
+    if row is None:
+        sys.stderr.write("%s is not in %s: --record it first, then --paths\n"
+                         % (name, ledger))
+        return 2
+    # A row belongs to one tree. Writing another tree's worst path into it
+    # would be a number nothing downstream can catch: the audit compares
+    # counts, slacks and the bitstream, not the path columns.
+    tree = tree_id(directory)
+    if row.get("tree") and design_files(directory) and row["tree"] != tree:
+        sys.stderr.write("%s in %s belongs to tree %s; %s is a different "
+                         "tree (%s). --paths would write one fit's worst "
+                         "path into another fit's row: --record %s under its "
+                         "own label first.\n"
+                         % (name, ledger, row["tree"], directory, tree,
+                            directory))
+        return 2
     found = path_rows(directory)
     if len(found) < depth:
         if make_paths_report(directory, quartus, depth) is None:
@@ -702,13 +721,6 @@ def paths(directory, ledger, label, quartus=None, depth=100):
     if not found:
         sys.stderr.write("%s has no 'Summary of Paths' table\n"
                          % paths_report(directory))
-        return 2
-    name = label or os.path.basename(os.path.abspath(directory))
-    rows = ledger_rows(ledger)
-    row = next((entry for entry in rows if entry["label"] == name), None)
-    if row is None:
-        sys.stderr.write("%s is not in %s: --record it first, then --paths\n"
-                         % (name, ledger))
         return 2
     row.update({key: found[0][key] for key in
                 ("path_from", "path_to", "path_skew", "path_data")})

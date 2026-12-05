@@ -5899,12 +5899,12 @@ one-pixel error, so the control is the same two wrong cuts behind the
 same delay. Both are still rejected, one pixel late and one pixel early,
 so the equal trace above is a measurement and not a tautology.
 
-What it still does not say is the case where a moving picture sits under
-a still overlay: this bench drives video in at zero, so the composite it
-measures is the overlay alone. The ladder's claim is the weaker one the
-bench can carry -- the overlay does not move when the whole stream is a
-clock late -- and the video side of the pair is still
-`check_ascal_stage`'s trace.
+What it said nothing about is the picture under the overlay: every run
+drives video in at zero, so the composite it measures is the overlay
+alone. The bench drives a bar of white on black now and checks what the
+module makes of it (*The overlay is drawn over the picture, not over
+zero*); a moving picture is still `check_ascal_stage`'s trace, since this
+bench holds it still.
 
 ### The ladder is the tree to ship, and its patch proves it (2026-12-05)
 
@@ -5977,3 +5977,59 @@ anything measured since: the tree was never fitted at seed 2, and the 120
 LABs it saves did not turn into slack. Its figures stay in the ledger
 under `nds-wbank`; the patch is gone so that nothing in `docs/` reads as
 a live candidate.
+
+### The overlay is drawn over the picture, not over zero (2026-12-05)
+
+`tb/tb_osd_align.sv` drove `din` at zero in every run, which is enough
+for where the overlay lands and says nothing about what it does to the
+picture. It drives a picture now: a 32-pixel bar of `24'hFFFFFF` on black
+between columns 40 and 71, left of the overlay, and every line reports
+what survived.
+
+What the module does is not a fill. `nrdout1` is
+`{osd_pixel, osd_pixel, OSD_COLOR[n], din[..]}` per channel: the overlay
+keeps the top five bits of the picture, drops the low three and forces
+the top two. So the bench checks:
+
+- with the bar on black, the bar is still exactly 32 pixels, the rest of
+  the line is still the background, and every overlay pixel carries one
+  value, `24'hE0C0C0`, which `check_osd_align` computes from `OSD_COLOR`
+  in `sys/osd.v` rather than copying a trace;
+- with the whole line at `24'hFFFFFF`, every pixel outside the overlay is
+  still `FFFFFF` and every pixel inside it is `FFDFDF` -- the low five
+  bits of the picture survive and the top two belong to the overlay, on
+  the tree's file and on the ladder's;
+- the overlay covers the same 129..384 with a picture as with zero, and
+  the cut leaves the picture 90 pixels from it exactly as the tree does,
+  so the content does not move the overlay and the cut does not move the
+  picture.
+
+Two controls keep that from being a restatement of the RTL. A file whose
+picture path masks the low nibble (`nrdout1 <= {din[23:4], 4'b0000}`) is
+rejected. A picture one clock late moves the bar against the overlay,
+90 to 88, so a slip between the two is visible -- the bench can see the
+thing the ladder is supposed to prevent.
+
+The whole-stream delay is the one case that is reported rather than
+required. Under it the module's `de_out` spans 512 clocks a line instead
+of 511, the picture's column moves by one and the overlay's does not.
+That frame is the harness's -- it counts from `de_out` -- so this bench
+cannot say the two stay locked when the stream is late; what it can say
+is that they do not move *together* in its columns, which is the
+question a bench driven by the module's own counters would have to
+answer.
+
+### `--paths` refuses a row that belongs to another tree (2026-12-05)
+
+`--paths <dir> --label <l>` fills row `l`'s path columns from whatever
+fit the directory holds, and nothing checked that the directory was that
+row's tree. A wrong directory writes another fit's worst path into the
+row, and the audit cannot see it: it compares counts, slacks and the
+bitstream, not the path columns.
+
+The write is guarded now. `paths()` compares `tree_id(directory)` with the
+row's `tree` and refuses with both ids when they differ, before it reads a
+report, so the message names the two trees rather than only refusing. A
+row recorded before the column existed is not guarded, because there is
+nothing to compare it with. One case in `test_area_audit.py` covers it,
+51 in all.

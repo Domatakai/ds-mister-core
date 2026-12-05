@@ -1445,6 +1445,10 @@ compares them with the shipped row of AREA.md's bank-write tables,
 which is why it is not in the gate -- a gate cannot assume a build
 directory. Point it at the fit and the row is checked end to end.
 
+`--paths <dir>` fills a row's worst-path columns, and refuses when the
+directory is not the tree the row was recorded from -- the one column
+group the audit cannot check for itself.
+
 `python fpga/tools/area_audit.py --builds <dir>` goes the other way: it
 matches every table row in `AREA.md` against the fit directories it finds
 and the ledger in `reports/fits.csv`, and separates the rows a build
@@ -2408,7 +2412,9 @@ python tools/check_ascal_stage.py --modes gapped --gap-len 2,3 \
 
 # 28. the OSD's line start, where the unshipped cut registers the compare:
 #     every drawn line must carry 256 pixels at the column the scaler's own
-#     arithmetic names, and the cut's trace must be the tree's at two widths
+#     arithmetic names, the cut's trace must be the tree's at two widths, and
+#     a picture under the overlay must survive outside it and become the
+#     module's own composite inside it
 python tools/check_osd_align.py
 ```
 
@@ -2425,7 +2431,12 @@ that step rather than by an `iverilog` line of its own. It then runs the
 tree again with every input one clock late, as ascal's stage leaves it,
 and requires the drawn columns to be unchanged, with the two one-pixel
 cuts still rejected behind the same delay (AREA.md, *A one-clock-late
-stream*).
+stream*). It also drives a picture instead of zero -- a bar of white on
+black left of the overlay -- and checks that the bar and the rest of the
+line come through untouched while the overlay's pixels are the composite
+its own rule gives, on the tree's file and the ladder's; a variant that
+masks the picture is rejected, and a picture one clock late moves against
+the overlay (AREA.md, *The overlay is drawn over the picture*).
 
 `sys_top`, `mcp23009` and `hdmi/` are excluded from the lint: Verilator
 5.006 cannot parse two constructs in them (unpacked-array initializer,
