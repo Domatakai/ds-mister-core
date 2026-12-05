@@ -5930,6 +5930,14 @@ one it has always been: no fit at `NUM_PARALLEL_PROCESSORS ALL` has
 completed on this host, and `ALL` is the release setting. This is a
 decision about which tree to take to that fit, not a release.
 
+A fifth attempt on 2026-12-05 started the ladder at `ALL` with the machine
+idle -- 3.7 GB free, the model server down to 14 MB -- and `bench_guard`
+killed it after 169 s at 147 MB available, in analysis and before
+placement. The run logged a 4.7 GB virtual peak before it went. That is
+the same wall as the first four attempts at 217 to 283 MB, so the setting
+needs a host with more memory, or one with nothing else running; it is
+not a property of this tree.
+
 ### Why the audit's counts move: a directory that shadows a label (2026-12-05)
 
 `--builds` does not only add reports. `audit()` starts from the ledger's
