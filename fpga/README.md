@@ -1200,7 +1200,10 @@ reads -0.398 and 45 failing endpoints, with the duplicated enable +0.139
 and none, and that tree is green at seed 2 as well (+0.169) without the
 OSD rungs (AREA.md, *Splitting the ladder*). That tree is
 `fpga/docs/enable-dup.patch` now: applied to `HEAD` it rebuilds the id both
-of its fits carry.
+of its fits carry. The OSD input registers, fitted without the compare that
+goes with them, read -0.199 and -0.183 ns against that tree and put the
+failing endpoint in the OSD's own mux; the pair only works together (AREA.md,
+*Pricing the OSD input registers*).
 
 The spread also sets what a measurement may claim. A change is resolved only
 when it is larger than 0.564 ns: -0.068 (the duplicated enable) and -0.228

@@ -838,7 +838,7 @@ four processors and the release at `ALL` are therefore two trees, and
 `--check-shipped` requires the column, so neither stands in for the
 other. Rows written before the column existed carry `ALL`: `NDS.qsf` has
 set that since the first commit (`57c0d2c`), and only `docs/ladder.patch`
-changes it. Against this host it checks 173 rows, matches 156 and contradicts
+changes it. Against this host it checks 179 rows, matches 160 and contradicts
 none. Ten rows
 carry a dagger: those ran before the ledger existed, in directories a later
 fit reused, so their figures survive only in this document and the pre-stamp
@@ -5200,6 +5200,9 @@ one source tree (`43a128f5f074`):
 
 The comparison is single-difference: the cut tree and this one differ by
 `o_vcpt_nx` and nothing else, so the deltas belong to that register.
+*(Corrected 2026-12-04: this row's tree does not carry the OSD cut, so
+"nothing else" holds only if the cut tree did not either; see *The union's
+rows are a tree without the cut*, at the end.)*
 Against `nds-hcpt-s2` and `nds-hcpt-s4` the union is smaller at both
 seeds -- 480 ALMs and 225 registers fewer at seed 2, 916 and 419 fewer at
 seed 4, 11 and 16 LABs fewer -- so a register that shortens a carry path
@@ -5805,3 +5808,67 @@ drives `osd` on its own. The argument that they do is
 enabled clock together, so the sync the OSD counts from moves with the
 data it overlays. That is a bench for each half and an argument for the
 pair, not a bench of the combination, and the gap is the follow-up.
+
+### Pricing the OSD input registers: they need the cut (2026-12-04)
+
+The four registers in `sys_top` and the `osd.v` compare landed together, so
+the ladder's green pair priced them together. Two fits separate them: the
+ladder with `osd.v` put back to `HEAD`'s -- successors, the duplicated
+enable and the four input registers, no cut -- is tree `0da152a467c2`,
+`nds-regl-s4` and `nds-regl-s2` (51:15 and 48:46).
+
+| procs 4 | seed | LABs | ALMs | regs | `emu` setup | `pll_hdmi` | endpoints | worst path |
+|---|---|---|---|---|---|---|---|---|
+| ascal + the enable | 4 | 4,169 | 39,361 | 37,990 | -6.157 | +0.139 | 0 | `osd` `h_cnt` -> `osd_de` |
+| ascal + the enable | 2 | 4,171 | 39,217 | 38,072 | -5.350 | +0.169 | 0 | ascal `o_line0` -> `o_vpix_inner` |
+| the four registers | 4 | 4,165 | 38,541 | 37,800 | -5.811 | **-0.060** | 1 | `osd` `h_cnt[15]` -> `osd_hcnt2[5]` |
+| the four registers | 2 | 4,150 | 38,498 | 37,840 | -5.414 | **-0.014** | 6 | ascal `o_h_poly_t.g0[9]` -> `o_h_poly_pix.g[4]` |
+| the registers and the cut | 4 | 4,185 | 39,841 | 38,484 | -5.826 | +0.186 | 0 | ascal `o_acpt4[3]` -> `o_shift[107]` |
+| the registers and the cut | 2 | 4,188 | 39,776 | 38,424 | -5.710 | +0.145 | 0 | ascal `o_acpt4[3]` -> `o_shift[107]` |
+
+**The registers alone do not pay.** Against ascal plus the enable they are
+0.199 and 0.183 ns worse at the two seeds, and at the release seed the
+failing endpoint moves into the OSD it was meant to help: `h_cnt[15]` into
+`osd_hcnt2[5]`, one path, -0.060. The cut takes both back to zero endpoints
+and 0.246 and 0.159 ns better than the registers without it. So the two
+rungs are one change: the registers move the OSD's own mux path into
+trouble, and the compare is what keeps it out -- which is what the comment
+in the patch said when it was written, now measured at both seeds.
+
+**And the ladder's margin over the cheapest green tree is not resolved.**
+ascal plus the enable is green at both seeds; the ladder is +0.047 better at
+seed 4 and 0.024 worse at seed 2, both inside the 0.564 spread. What the
+ladder buys for that is the alignment arithmetic written down (`h_osd_start
+- 1`) rather than argued, and a tree whose every source is in the
+repository.
+
+To rebuild this tree: apply `docs/ladder.patch`, then `git show
+HEAD:fpga/sys/osd.v` over `sys/osd.v`.
+
+### The union's rows are a tree without the cut (2026-12-04)
+
+`--record` refused `nds-regl-s4` as a duplicate of `nds-union-s4`, and the
+two rows matched in every column, worst path included; seed 2 did the
+same. Two trees that differ only in the processor count fit identically
+-- the HEAD control earlier this round showed it to the byte -- so the
+union's tree and this one share a design. This one is known: the ladder
+with `sys/osd.v` restored from `HEAD`, its map report naming `osd_din_r`
+and nothing named `h_osd_start_m1`. Of the trees still on disk, only
+`nds-head-s2`, `nds-head-s4b`, `nds-osd-s2` and `nds-osd-s4` carry the
+cut. So the union's rows are a measurement of the counter successors plus
+the four OSD input registers, without the compare, at both seeds.
+
+That falsifies one sentence in *The union at both seeds*: the union and
+the tree it was compared with do not differ by `o_vcpt_nx` and nothing
+else, unless that tree was also missing the cut. Which tree it was is no
+longer checkable -- the directory is gone -- so the vertical successor's
+price, +0.058 at seed 4 and -0.184 at seed 2, keeps its figures and loses
+its claim.
+
+What that costs, and what it does not. The figures are real measurements
+of the design described above, and the ledger keeps them under the label
+they were recorded with. The arithmetic in *Splitting the ladder* and
+*Pricing the OSD input registers* does not use them: every tree there is
+rebuilt from the repository -- `ladder.patch` and `enable-dup.patch` for
+the ladder and the enable tree, `osd-cut.patch` for the cut, `HEAD` for
+the base.
