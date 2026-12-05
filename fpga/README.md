@@ -1451,7 +1451,9 @@ and the ledger in `reports/fits.csv`, and separates the rows a build
 contradicts from the rows no build covers any more. A row whose directory
 was reused by a later fit reports as `no report` rather than passing, which
 is the difference between a figure that was checked and one that was merely
-not contradicted.
+not contradicted. A build directory named after a ledger label replaces
+that row's figures, which can retire tables that quote them, so the
+summary prints a `shadows` count and names each one.
 
 `--record <build>` writes one ledger line per finished fit -- counts, slacks,
 bitstream size and the seed, timing-driven synthesis, placement effort and

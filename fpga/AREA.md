@@ -5954,6 +5954,15 @@ recording the wrong fit; it can silently retire a row that other tables
 still cite, and the audit reports that as a missing report rather than as
 the collision it is.
 
+The tool names it now. `audit()` prints a `shadows` line for every live
+directory whose name is a ledger label and whose figures differ from the
+row's, and the summary carries the count, so the next occurrence reads as
+a collision instead of as rows quietly going missing. It is a warning
+rather than a failure on purpose: re-fitting a directory at another seed
+is normal, and refusing the whole audit over it would cost more than the
+line does. Two cases in `test_area_audit.py` hold it -- a directory that
+replaced its row, and one that still holds it.
+
 ### The working bank's patch is retired (2026-12-05)
 
 `docs/wbank-bram.patch` was kept for the granted-line headroom it was

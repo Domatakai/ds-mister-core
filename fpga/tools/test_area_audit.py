@@ -217,6 +217,26 @@ def main():
           rc == 0 and "contradicted: 0" in out and "close" in out, out)
 
     root = new()
+    shadow_dir = os.path.join(root, "fits", "shadow")
+    fit(shadow_dir)
+    run(root, "--record", shadow_dir, "--label", "shadow")
+    shutil.rmtree(shadow_dir)
+    fit(shadow_dir, labs="4,190")
+    write(root, "AREA.md", document(ROW))
+    rc, out = audit(root)
+    check("a directory that shadows a ledger row is named",
+          rc == 0 and "shadows: 1" in out and "shadows   shadow" in out, out)
+
+    root = new()
+    shadow_dir = os.path.join(root, "fits", "shadow")
+    fit(shadow_dir)
+    run(root, "--record", shadow_dir, "--label", "shadow")
+    write(root, "AREA.md", document(ROW))
+    rc, out = audit(root)
+    check("a directory holding its row's own figures is not a shadow",
+          rc == 0 and "shadows: 0" in out and "matched: 1" in out, out)
+
+    root = new()
     fit(os.path.join(root, "fits", "nds-tree-s2"))
     missing = list(ROW)
     missing[0] = "4,096"

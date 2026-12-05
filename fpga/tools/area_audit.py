@@ -20,6 +20,9 @@ row:
   declared   nothing carries it either, and the row says so with a dagger:
              its report is gone for good, which is not the same statement
              as a row nobody has checked
+  shadows    a live build directory carries a ledger row's name and
+             different figures, so it replaced that row and the rows that
+             quoted it now read as `no report`
 
 Exit code 1 means at least one row claims something a build contradicts.
 The other three categories are listed but pass: several rows predate the
@@ -799,6 +802,29 @@ def disagrees(metrics, values):
     return bad
 
 
+def shadows(archived, live):
+    """Live directories that replace a ledger row of the same name.
+
+    A live report outranks the line it was recorded on, which is what makes
+    a re-fitted directory usable. When that directory is named after another
+    row's label it also removes that row's evidence: the figures a table
+    quotes are gone and the row reads as "no report", which is the same
+    output as a lost fit. Naming it is the whole difference, and it is a
+    warning rather than a failure because re-fitting a directory under a new
+    seed is a normal thing to do.
+    """
+    out = []
+    for name in sorted(live):
+        if name not in archived:
+            continue
+        keys = [key for key in COUNTS + SLACKS
+                if archived[name].get(key) is not None
+                and live[name].get(key) is not None]
+        if any(archived[name][key] != live[name][key] for key in keys):
+            out.append((name, keys))
+    return out
+
+
 def audit(document, root, ledger, verbose):
     live = builds(root) if os.path.isdir(root) else {}
     archived = ledger_metrics(ledger)
@@ -806,6 +832,14 @@ def audit(document, root, ledger, verbose):
     found.update(live)  # a live report outranks the line it was recorded on
     print("%d completed build(s) under %s, %d archived row(s) in %s"
           % (len(live), root, len(archived), ledger))
+    shadowed = shadows(archived, live)
+    for name, keys in shadowed:
+        print("shadows   %s: the build directory holds a ledger row's name "
+              "and" % name)
+        print("          disagrees on %s, so that row's own figures are "
+              "gone from" % ", ".join(keys))
+        print("          this run; rename the directory after the label it "
+              "will hold")
     checked = matched = 0
     diffs, close, missing, lost = [], [], [], []
     for lineno, header, cells in rows(document):
@@ -840,8 +874,9 @@ def audit(document, root, ledger, verbose):
         else:
             close.append((lineno, cells, name, detail))
     print("\nrows checked: %d  matched: %d  contradicted: %d  "
-          "declared lost: %d  no report: %d"
-          % (checked, matched, len(diffs), len(lost), len(missing)))
+          "declared lost: %d  no report: %d  shadows: %d"
+          % (checked, matched, len(diffs), len(lost), len(missing),
+             len(shadowed)))
     for lineno, cells, name, bad in close:
         print("close     line %d: %s" % (lineno, " | ".join(cells)))
         print("          build %s shares the count, disagrees on %s" % (name, bad))
