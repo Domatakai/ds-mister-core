@@ -838,7 +838,7 @@ four processors and the release at `ALL` are therefore two trees, and
 `--check-shipped` requires the column, so neither stands in for the
 other. Rows written before the column existed carry `ALL`: `NDS.qsf` has
 set that since the first commit (`57c0d2c`), and only `docs/ladder.patch`
-changes it. Against this host it checks 164 rows, matches 147 and contradicts
+changes it. Against this host it checks 173 rows, matches 156 and contradicts
 none. Ten rows
 carry a dagger: those ran before the ledger existed, in directories a later
 fit reused, so their figures survive only in this document and the pre-stamp
@@ -5713,3 +5713,68 @@ four-processor artifact -- it reproduces byte for byte at four -- so the
 exception `--check-shipped` prints is the design's, and what the ladder
 buys is a seed-2 fix. At the release seed the ladder is 0.148 better and
 unresolved.
+
+### Splitting the ladder: the enable pays, the parts do not add (2026-12-04)
+
+`docs/ladder.patch` is three files, and the pair's +0.373 and +0.259 is one
+number for all of them. With `HEAD` measured at the same count, four more
+fits split it: three at seed 4, one of those confirmed at seed 2.
+
+**The enable first.** `ascal`'s output stage cannot build without
+`o_ce2`, and that port is the `sys_top` rung -- `scaler_out2`, a second
+register carrying the same enable. A tree that ties `o_ce2` to `o_ce`
+inside `ascal` therefore measures the stage with one enable net rather
+than the rung the ladder has, which is the cheapest way to see what that
+rung is worth.
+
+| tree, procs 4 | seed | LABs | ALMs | regs | `emu` setup | `pll_hdmi` | endpoints | rbf |
+|---|---|---|---|---|---|---|---|---|
+| `HEAD` | 4 | 4,191 | 40,283 | 38,144 | -5.300 | +0.038 | 0 | 4,037,796 |
+| `HEAD` | 2 | 4,191 | 40,325 | 38,185 | -4.969 | -0.526 | 12 | 4,079,660 |
+| ascal, one enable | 4 | 4,185 | 40,552 | 38,369 | -5.531 | **-0.398** | 45 | 4,051,324 |
+| ascal + the enable | 4 | 4,169 | 39,361 | 37,990 | -6.157 | **+0.139** | 0 | 3,992,032 |
+| ascal + the enable | 2 | 4,171 | 39,217 | 38,072 | -5.350 | **+0.169** | 0 | 4,057,128 |
+| the ladder | 4 | 4,185 | 39,841 | 38,484 | -5.826 | +0.186 | 0 | 4,014,616 |
+| the ladder | 2 | 4,188 | 39,776 | 38,424 | -5.710 | +0.145 | 0 | 4,062,140 |
+| `HEAD` + the cut | 4 | 4,163 | 39,054 | 37,770 | -5.518 | -0.187 | 10 | 4,057,048 |
+| `HEAD` + the cut | 2 | 4,166 | 39,113 | 37,843 | -5.264 | -0.114 | 2 | 4,072,388 |
+
+The ascal trees are `nds-ascal-s4` (tree `572a707c516c`, 52:34),
+`nds-ascaldup-s4` and `nds-ascaldup-s2` (tree `dc62553cb275`, 52:34 and
+49:28). The one-enable tree has no confirmation: it exists to price the
+tie, not to be a candidate, so its row is seed 4 only and nothing below
+rests on it alone.
+
+**What the enable buys.** Two trees at seed 4 differ only in whether the
+second process's enable comes from its own register: one net reads -0.398
+with 45 failing endpoints, two read +0.139 with none. That 0.537 ns is
+just under the 0.564 the ledger calls resolution, so its size is a
+direction rather than a number; what is not in doubt is which side of
+zero each tree is on, and that the failing endpoints go from 45 to none.
+
+**A green pair that is not the ladder.** ascal plus the enable reads
++0.139 at seed 4 and +0.169 at seed 2 with no failing endpoint in either
+report, at 4,169 LABs against `HEAD`'s 4,191. It meets the pair without
+`docs/osd-cut.patch` and without the OSD input registers. It also loses
+0.86 and 0.38 ns of `emu` setup at the two seeds, which is the part of
+the ladder's bill this rung does not pay. What it does not say is whether
+the overlay still lands on the same pixel: `osd.v`'s registered compare
+is the rung that argues it does, and `check_osd_align` has not been run
+on this tree.
+
+**The parts do not add.** At seed 4 the two measured deltas against
+`HEAD` -- ascal plus the enable at +0.101, the cut alone at -0.225 -- sum
+to -0.124, and the ladder reads +0.148. At seed 2 they sum to +1.107
+against the ladder's +0.671. The remainder is +0.272 at one seed and
+-0.436 at the other: the OSD input registers and the placement they
+change, which is the fitter's business rather than the rungs'. It is also
+why none of the four rows above is added to the ladder's price, and why
+the ladder stays the only one of them that is a measurement of the
+ladder.
+
+**Where that leaves the pair.** The ladder is still the tree to keep: it
+is green at both seeds, and `docs/ladder.patch` rebuilds it from `HEAD`.
+The split adds that its seed-2 fix is mostly ascal's stage with the
+enable duplicate -- +0.695 over `HEAD` at that seed, against the ladder's
++0.671 -- and that the OSD rungs are not needed for the pair, only for
+what the overlay does with the extra clock.
