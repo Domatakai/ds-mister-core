@@ -1198,7 +1198,9 @@ count buys runtime rather than a different fit (AREA.md, *The control*).
 The ladder's own price splits at seed 4: `ascal`'s stage with one enable
 reads -0.398 and 45 failing endpoints, with the duplicated enable +0.139
 and none, and that tree is green at seed 2 as well (+0.169) without the
-OSD rungs (AREA.md, *Splitting the ladder*).
+OSD rungs (AREA.md, *Splitting the ladder*). That tree is
+`fpga/docs/enable-dup.patch` now: applied to `HEAD` it rebuilds the id both
+of its fits carry.
 
 The spread also sets what a measurement may claim. A change is resolved only
 when it is larger than 0.564 ns: -0.068 (the duplicated enable) and -0.228

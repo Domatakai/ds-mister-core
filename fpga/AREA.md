@@ -5778,3 +5778,30 @@ The split adds that its seed-2 fix is mostly ascal's stage with the
 enable duplicate -- +0.695 over `HEAD` at that seed, against the ladder's
 +0.671 -- and that the OSD rungs are not needed for the pair, only for
 what the overlay does with the extra clock.
+
+### The enable tree's patch, and the OSD bench's blind spot (2026-12-04)
+
+`docs/enable-dup.patch` is `HEAD` to tree `dc62553cb275` -- the pair that
+reads +0.139 and +0.169 -- and it is three files, with no `rtl/` in it:
+
+    fpga/NDS.qsf        NUM_PARALLEL_PROCESSORS ALL -> 4
+    fpga/sys/ascal.vhd  the same ascal hunks the ladder has (90 lines)
+    fpga/sys/sys_top.v  scaler_out2 and .o_ce2 (3 lines)
+
+`sys/osd.v` is `HEAD`'s in that tree and stays out of the patch. Applied
+to `HEAD` it rebuilds `dc62553cb275`, checked by fingerprint, and the
+three files match the fitted directory byte for byte once line endings
+are normalised. `check_ascal_stage` still reads `ladder.patch`: the ascal
+bytes are the same in both patches, so the bench's tree does not move.
+
+**The OSD bench passes, for a reason worth writing down.**
+`check_osd_align` builds `osd.v` two ways and compares the traces, and
+this tree's `osd.v` *is* `HEAD`'s, so the bench's `head` variant is this
+tree's OSD: 421 lines drawn, edge 129 at 512 wide and 193 at 640, both
+wrong cuts rejected. What it cannot say is whether the overlay and the
+video still share a pixel once ascal delays one of them, because it
+drives `osd` on its own. The argument that they do is
+`check_ascal_stage`'s: `de hs vs vbl brd r g b` shift by exactly one
+enabled clock together, so the sync the OSD counts from moves with the
+data it overlays. That is a bench for each half and an argument for the
+pair, not a bench of the combination, and the gap is the follow-up.
