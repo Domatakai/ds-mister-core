@@ -838,7 +838,7 @@ four processors and the release at `ALL` are therefore two trees, and
 `--check-shipped` requires the column, so neither stands in for the
 other. Rows written before the column existed carry `ALL`: `NDS.qsf` has
 set that since the first commit (`57c0d2c`), and only `docs/ladder.patch`
-changes it. Against this host it checks 179 rows, matches 160 and contradicts
+changes it. Against this host it checks 179 rows, matches 162 and contradicts
 none. Ten rows
 carry a dagger: those ran before the ledger existed, in directories a later
 fit reused, so their figures survive only in this document and the pre-stamp
@@ -3693,8 +3693,10 @@ read is already registered behind `disp_q`, and the composite only feeds
 its write port. But the release rule is slack >= 0, and 38 ps is not
 enough margin to absorb a 120-LAB reshuffle without hunting a seed.
 
-So this tree does not ship. The RTL is kept as `docs/wbank-bram.patch`,
-which applies to the row above, and the fit above is what it does. The
+So this tree did not ship. Its RTL was kept as `docs/wbank-bram.patch`,
+which applied to the row above, and the fit above is what it did, until
+the patch was retired on 2026-12-05 (*The working bank's patch is
+retired*). The
 useful result is negative and worth having: 5,376 flops of renderer
 register cost 120 LABs, so the renderer is not where the headroom for
 granted-line mode was assumed to be, and the next attempt at it should
@@ -5607,10 +5609,10 @@ nearest`, 2000 ticks, 59 distinct samples). `docs/precise-snoop.patch`
 has not applied since `70689a7` shipped the exact snoop drop in the form
 the tag array has; it described a header that no longer exists and no
 tool read it. Entries above that name either patch are the record of
-those days, not instructions for this tree. `docs/osd-cut.patch` and
-`docs/wbank-bram.patch` remain: the first is the one rung this pair's
-`HEAD`+cut candidate applies, the second still applies to `HEAD` and is
-unfitted.
+those days, not instructions for this tree. `docs/osd-cut.patch`
+remains: it is the one rung this pair's `HEAD`+cut candidate applies.
+`docs/wbank-bram.patch` was retired on 2026-12-05 and is not in these
+trees.
 
 **The pair is reproducible, and still not release-shaped.** The pair's
 rows were fitted at four processors and the release setting is `ALL`, so
@@ -5806,8 +5808,9 @@ video still share a pixel once ascal delays one of them, because it
 drives `osd` on its own. The argument that they do is
 `check_ascal_stage`'s: `de hs vs vbl brd r g b` shift by exactly one
 enabled clock together, so the sync the OSD counts from moves with the
-data it overlays. That is a bench for each half and an argument for the
-pair, not a bench of the combination, and the gap is the follow-up.
+data it overlays. That was a bench for each half and an argument for the
+pair, not a bench of the combination; *A one-clock-late stream* is the
+bench.
 
 ### Pricing the OSD input registers: they need the cut (2026-12-04)
 
@@ -5872,3 +5875,96 @@ they were recorded with. The arithmetic in *Splitting the ladder* and
 rebuilt from the repository -- `ladder.patch` and `enable-dup.patch` for
 the ladder and the enable tree, `osd-cut.patch` for the cut, `HEAD` for
 the base.
+
+### A one-clock-late stream leaves the overlay where it was (2026-12-05)
+
+`check_osd_align` compared two OSD sources and nothing else, so it could
+not say what the ladder's output stage does to the pair: ascal delays
+`de`, `hs`, `vs` and the data by one enabled clock, and the OSD counts
+from that sync. The bench now runs its `head` tree a second time with a
+register on all four inputs (`tb_osd_align`'s `DELAY`) and compares, per
+line, what the overlay covered.
+
+It covers the same 421 lines at the same columns, 129..384 at 512 wide,
+as the undelayed run. The comparison is on `(osd, first, last)` and not
+on the whole row: a late stream makes the harness count one more `de`
+clock in a line, 512 against 511, which is the harness's accounting and
+not the overlay's position.
+
+The control is not a skewed input, and the reason is worth keeping. One
+register on `de` alone changes nothing either, because the module resets
+`h_cnt` on the rising edge of `de_in`: a late line window is the same
+thing to it as a wholly late stream. What the bench can see is a
+one-pixel error, so the control is the same two wrong cuts behind the
+same delay. Both are still rejected, one pixel late and one pixel early,
+so the equal trace above is a measurement and not a tautology.
+
+What it still does not say is the case where a moving picture sits under
+a still overlay: this bench drives video in at zero, so the composite it
+measures is the overlay alone. The ladder's claim is the weaker one the
+bench can carry -- the overlay does not move when the whole stream is a
+clock late -- and the video side of the pair is still
+`check_ascal_stage`'s trace.
+
+### The ladder is the tree to ship, and its patch proves it (2026-12-05)
+
+Two trees are green at both seeds. The ladder is 4,185 and 4,188 LABs at
++0.186 and +0.145; ascal plus the duplicated enable is 4,169 and 4,171
+at +0.139 and +0.169. Neither is resolved against the other: 0.047 and
+0.024 ns, both under the 0.564 spread, and the 16 LABs the enable tree
+saves is not a claim about the release setting either. `emu` setup does
+not separate them: -5.826 and -5.710 for the ladder against -6.157 and
+-5.350 for the enable tree, 0.331 worse at seed 4 and 0.360 better at
+seed 2, both inside the spread.
+
+What decides it is reproducibility, and today's check is a fingerprint.
+`patch -p2 < docs/ladder.patch` on a clean `HEAD` copy with
+`NUM_PARALLEL_PROCESSORS 4` rebuilds tree `a800a794a79f`, the tree both
+green rows were fitted from, to the hash. The enable tree rebuilds
+`dc62553cb275` from `enable-dup.patch` the same way, so both are
+checkable from the repository; the ladder is the one whose cut
+`check_osd_align` builds and tests, one-clock-late stream included.
+
+So the candidate for the release fit is the ladder, and the gate is the
+one it has always been: no fit at `NUM_PARALLEL_PROCESSORS ALL` has
+completed on this host, and `ALL` is the release setting. This is a
+decision about which tree to take to that fit, not a release.
+
+### Why the audit's counts move: a directory that shadows a label (2026-12-05)
+
+`--builds` does not only add reports. `audit()` starts from the ledger's
+rows and lets a live build directory overwrite a row of the same name, so
+a directory called like an old label replaces that label's figures with
+whatever is in it now. Recording the registers without the cut staged two
+fits in `%TEMP%/nds-regs` and `%TEMP%/nds-regs-s2`, and `nds-regs-s2` is
+the label of a tree fitted on 2026-11-23 with 4,126 LABs. The live
+directory held 4,150, so the archived row it shadowed stopped matching
+the three tables that quote the old figure, and `no report` went from 1
+to 4 while `matched` fell from 162 to 160.
+
+Nothing in the design moved: the document at `HEAD` and at the top of
+this round read the same against the same `--builds` root. Renaming the
+directories after the labels they hold (`nds-regl-s4`, `nds-regl-s2`)
+puts the counts back at 179 rows, 162 matched, 0 contradicted, 10
+declared lost and 1 with no report.
+
+The rule that follows: a build directory is named after the label it will
+be recorded under. A reused or misnamed directory does not only risk
+recording the wrong fit; it can silently retire a row that other tables
+still cite, and the audit reports that as a missing report rather than as
+the collision it is.
+
+### The working bank's patch is retired (2026-12-05)
+
+`docs/wbank-bram.patch` was kept for the granted-line headroom it was
+fitted for. That project is not going ahead, so the patch has no reader:
+nothing in `tools/` or `tb/` opens it. The row it names, `nds-wbank`, is
+one seed-4 fit at `ALL` -- 4,071 LABs, 35,594 ALMs, 33,162 registers,
+`pll_hdmi` -0.168 -- which the two-seed rule does not let anyone quote as
+a claim.
+
+So it is retired rather than resolved. The -0.168 is not explained by
+anything measured since: the tree was never fitted at seed 2, and the 120
+LABs it saves did not turn into slack. Its figures stay in the ledger
+under `nds-wbank`; the patch is gone so that nothing in `docs/` reads as
+a live candidate.

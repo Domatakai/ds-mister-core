@@ -33,6 +33,9 @@ parameter LINE    = 512;      // active clocks per line, so dsp_width
 parameter LINES   = 60;       // active lines per frame
 parameter FRAMES  = 4;        // the menu registers update every other frame
 parameter OSD_W   = 256;
+parameter DELAY   = 0;        // one clk_video on every input at once: what
+                              // ascal's output stage does to the video
+
 
 localparam OSD_H = 64;
 
@@ -47,6 +50,25 @@ reg  [15:0] io_din = 16'h0000;
 reg  [23:0] din = 24'h000000;
 reg         de_in = 0, hs_in = 0, vs_in = 0;
 
+reg  [23:0] din_q = 24'h000000;
+reg         de_q = 0, hs_q = 0, vs_q = 0;
+always @(posedge clk_video) begin
+	din_q <= din;
+	de_q  <= de_in;
+	hs_q  <= hs_in;
+	vs_q  <= vs_in;
+end
+
+// DELAY is the ladder's shape: sync, data and blank all one clock late, so
+// the overlay's own counters start from the late sync. A register on `de`
+// alone is the same thing to this module -- it resets `h_cnt` on the rise of
+// `de_in` -- so the control for the late run is a one-pixel-wrong cut behind
+// the same delay, in the checker, not a different input skew here.
+wire [23:0] din_v = DELAY ? din_q : din;
+wire        de_v  = DELAY ? de_q : de_in;
+wire        hs_v  = DELAY ? hs_q : hs_in;
+wire        vs_v  = DELAY ? vs_q : vs_in;
+
 wire [23:0] dout;
 wire        de_out, hs_out, vs_out, osd_status;
 
@@ -58,10 +80,10 @@ osd dut (
 	.osd_status(osd_status),
 
 	.clk_video(clk_video),
-	.din(din),
-	.de_in(de_in),
-	.vs_in(vs_in),
-	.hs_in(hs_in),
+	.din(din_v),
+	.de_in(de_v),
+	.vs_in(vs_v),
+	.hs_in(hs_v),
 
 	.dout(dout),
 	.de_out(de_out),

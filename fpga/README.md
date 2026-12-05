@@ -1203,7 +1203,10 @@ OSD rungs (AREA.md, *Splitting the ladder*). That tree is
 of its fits carry. The OSD input registers, fitted without the compare that
 goes with them, read -0.199 and -0.183 ns against that tree and put the
 failing endpoint in the OSD's own mux; the pair only works together (AREA.md,
-*Pricing the OSD input registers*).
+*Pricing the OSD input registers*). Of the two green trees the ladder is
+the candidate for the release fit: both rebuild from their patches, and
+neither the slack, `emu` setup nor the 16 LABs the enable tree saves
+separates them (AREA.md, *The ladder is the tree to ship*).
 
 The spread also sets what a measurement may claim. A change is resolved only
 when it is larger than 0.564 ns: -0.068 (the duplicated enable) and -0.228
@@ -2416,7 +2419,11 @@ so no bench depends on implicit-net tolerance.
 device powers up with them at zero. `tools/check_osd_align.py` compiles it
 twice over a power-up rewrite — the tree's file and the file plus
 `docs/osd-cut.patch` — and compares the two traces, so the bench is run by
-that step rather than by an `iverilog` line of its own.
+that step rather than by an `iverilog` line of its own. It then runs the
+tree again with every input one clock late, as ascal's stage leaves it,
+and requires the drawn columns to be unchanged, with the two one-pixel
+cuts still rejected behind the same delay (AREA.md, *A one-clock-late
+stream*).
 
 `sys_top`, `mcp23009` and `hdmi/` are excluded from the lint: Verilator
 5.006 cannot parse two constructs in them (unpacked-array initializer,

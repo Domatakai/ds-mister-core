@@ -18,8 +18,16 @@ every line, so the per-line checks in the bench cannot see it -- the trace
 comparison is what does.
 
 Two wrong cuts are built the same way and must fail that comparison: one that
-compares against `h_osd_start` (a pixel late) and one against `h_osd_start - 2`
-(a pixel early). A check that passes them proves nothing.
+compares against `h_osd_start` (a pixel late) and one against
+`h_osd_start - 2` (a pixel early). A check that passes them proves nothing.
+
+The last pair is the one the ladder needs and the trace comparison cannot
+carry: ascal's output stage delays every port by one enabled clock, so the
+whole stream `osd` sees is one clock late. The bench runs the tree twice more
+with a register in front of the module's inputs -- once on all four signals,
+which must leave every line's drawn columns where they were, and once on the
+data alone, which must move them. The second run is the control: it proves
+the first one can see a one-pixel misalignment at all.
 
 The module has no reset. `osd_en`, `f1` and (in the stage) `osd_start` are X in
 simulation and a device powers up with them at zero, so every variant gets the
@@ -60,6 +68,21 @@ CONTROL = [
 
 ROW = re.compile(r"^line (\d+) de (\d+) osd (\d+) first (-?\d+) last (-?\d+)$")
 EDGE = re.compile(r"^left_edge (-?\d+) width (\d+) drawn (\d+)$")
+
+
+def columns(trace):
+    """What the overlay covered on each line: (osd, first, last).
+
+    The `de` count is left out on purpose: a stream that is one clock late
+    changes how many clocks the harness counts in a line by one, and that is
+    the harness, not the overlay.
+    """
+    out = []
+    for line in trace:
+        found = ROW.match(line)
+        if found:
+            out.append(tuple(int(found.group(i)) for i in (3, 4, 5)))
+    return out
 
 
 def read(path):
@@ -116,11 +139,12 @@ def build(work, name, hunks=None, mutate=None):
     return src
 
 
-def run(work, name, src, width):
+def run(work, name, src, width, delay=0, de_only=0):
     """Compile and run one variant at one line width."""
-    binary = os.path.join(work, "%s-%d" % (name, width))
+    binary = os.path.join(work, "%s-%d-%d-%d" % (name, width, delay, de_only))
     cc = subprocess.run(
         ["iverilog", "-g2012", "-Ptb_osd_align.LINE=%d" % width,
+         "-Ptb_osd_align.DELAY=%d" % delay,
          "-o", binary, TB, src],
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     if cc.returncode != 0:
@@ -212,6 +236,17 @@ def main():
                     % (moved, WIDTHS[0], WIDTHS[1], SHIFT))
 
         head = run(work, "head", head_src, WIDTHS[0])
+        late = run(work, "late", head_src, WIDTHS[0], delay=1)
+        if not late["pass"]:
+            problems.append("a one-clock-late stream: the bench itself fails")
+            say("FAIL one-clock-late stream: the bench itself fails")
+        elif columns(late["rows"]) != columns(head["rows"]):
+            problems.append("the overlay moved when the whole stream was late")
+            say("FAIL one-clock-late stream: the overlay moved")
+        else:
+            say("ok   one-clock-late stream: the same %d drawn lines, the same"
+                " columns" % len(columns(head["rows"])))
+
         for what, mutation in CONTROL:
             bad_src = build(work, "control-" + what.split()[-1], hunks,
                             [mutation])
@@ -219,8 +254,21 @@ def main():
             if bad["rows"] == head["rows"]:
                 problems.append("control (%s) was not rejected" % what)
                 say("FAIL control (%s) passed the comparison" % what)
+                continue
+            say("ok   control (%s): the trace differs from the tree's"
+                % what)
+
+            # the same wrong tree behind the same one-clock delay: if the
+            # delay made the comparison blind, this run would match. It is
+            # the reason the late run above is evidence and not a tautology.
+            bad_late = run(work, "control-late", bad_src, WIDTHS[0], delay=1)
+            if columns(bad_late["rows"]) == columns(late["rows"]):
+                problems.append("control (%s) under the delay: not rejected"
+                                % what)
+                say("FAIL control (%s), one clock late: the columns did not"
+                    " move" % what)
             else:
-                say("ok   control (%s): the trace differs from the tree's"
+                say("ok   control (%s), one clock late: still rejected"
                     % what)
     finally:
         if not keep:
