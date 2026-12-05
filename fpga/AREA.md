@@ -6020,7 +6020,29 @@ the top two. So the bench checks:
   meet within one bar: the 8 columns the overlay covers are `E0C0C0`,
   the other 24 are still `FFFFFF`, and the overlay left of the bar is
   `E0C0C0` too, so the bar is the only place the composite changes
-  value across the line.
+  value across the line;
+- a band wholly inside the overlay (columns 200..231) loses all of it:
+  there is no MARK pixel left in the line, `vary` counts the whole
+  band, and every overlay pixel is the composite.
+
+Which lines the overlay covers is asked as well. Each drawn frame
+must carry one contiguous run starting at `(lines - height) >> 1`,
+where `height` is the module's `OSD_HEIGHT` (64) or half of it in a
+frame no taller than twice that -- the `half` branch, where
+`osd_vcnt` steps by two. So the runs are 32 rows from line 14 in a
+60-line frame, 32 from line 48 at 128, 64 from line 32 at 129, and
+64 from line 98 at 260, which is the module's own
+`(v_cnt - osd_h) >> 1` read as a line index. The 128/129 pair is
+there because the branch turns on `v_cnt <= OSD_HEIGHT << 1`: the
+pair pins the boundary, not only the two states either side of it.
+The ladder's file draws the same rows at 260 and at 128, and no line
+outside a run carries the overlay.
+
+`OSD_COLOR` is swept too. Its three bits are one per channel, so all
+eight values are built and asked for on a dark level (`080808`),
+where each gives its own composite: `C1C1C1` through `E1E1E1`. A
+white level cannot carry that check, because all three bits set
+makes the composite the picture and the overlay disappears into it.
 
 Two controls keep that from being a restatement of the RTL. A file whose
 picture path masks the low nibble (`nrdout1 <= {din[23:4], 4'b0000}`) is

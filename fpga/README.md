@@ -2415,8 +2415,11 @@ python tools/check_ascal_stage.py --modes gapped --gap-len 2,3 \
 #     arithmetic names, the cut's trace must be the tree's at two widths, a
 #     picture under the overlay must survive outside it and become the
 #     module's own composite inside it -- including a bar that starts
-#     inside the overlay -- and one, two and three registers on that
-#     picture must each move it one column against the overlay
+#     inside it and a band that is hidden by it -- one, two and three
+#     registers on that picture must each move it one column against
+#     the overlay, the overlay's rows must be one centred run in short,
+#     tall and 128/129-line frames, and all eight OSD_COLOR values must
+#     give their own composite
 python tools/check_osd_align.py
 ```
 
@@ -2438,10 +2441,10 @@ black left of the overlay -- and checks that the bar and the rest of the
 line come through untouched while the overlay's pixels are the composite
 its own rule gives, on the tree's file and the ladder's; a variant that
 masks the picture is rejected, a bar that starts inside the overlay
-loses exactly the columns the overlay covers, and the picture is walked
-one, two and three registers late, each adding one column to its
-distance from the overlay (AREA.md, *The overlay is drawn over the
-picture*). Every run's
+loses exactly the columns the overlay covers, a band wholly inside it
+leaves no picture pixel at all, and the picture is walked one, two and
+three registers late, each adding one column to its distance from the
+overlay (AREA.md, *The overlay is drawn over the picture*). Every run's
 own verdict is checked too, except the masked file's, which is meant to
 fail it.
 

@@ -47,8 +47,16 @@ the overlay's pixels are the one composite value the module's own rule gives
 (`{1, 1, OSD_COLOR[n], din[7:3]}` per channel, read from the source here).
 A second bar starts inside the overlay, so the composite and the video meet
 within one bar: what the overlay covers is the composite, what it does not
-is still the bar. The picture's one-column lag is `PIC_LAG` in the bench,
-printed once per run and read here, so the two files cannot drift apart. The
+is still the bar. A third, at column 200, is wholly inside the overlay and
+must leave no picture pixel at all. The picture's one-column lag is `PIC_LAG`
+in the bench, printed once per run and read here, so the two files cannot
+drift apart. The rows are asked too: the bench runs at 60, 128, 129 and 260
+lines, and the overlay must cover one contiguous centred run, half as many
+rows at two per line in a frame no taller than twice its height and all of
+them one per line above that -- so 128 and 129 together pin the comparison
+itself. The ladder's file draws the same rows at 260 and at 128, and
+`OSD_COLOR` is swept over all eight values on a dark level, where each value
+has its own composite, so every colour bit is checked on its own. The
 distance between the bar and the overlay is the claim: it is the same in the
 tree, in the tree one clock late -- which is the ladder's shape -- and in the
 ladder's own file, so the whole-stream delay leaves it where the tree has it.
@@ -78,13 +86,18 @@ TB = os.path.join(FPGA, "tb", "tb_osd_align.sv")
 
 WIDTHS = [512, 640]
 SHIFT = (WIDTHS[1] - WIDTHS[0]) // 2
+LINES = 60            # the frame the bench runs unless a check needs taller
+TALL = 260            # tall enough for one OSD row per line, 64 of them
 
 
 VIDEO = 0xFFFFFF      # the bar the video runs drive into din
 MARK_AT = 40          # where it starts in the line, left of the overlay
 MARK_W = 32           # and how many pixels it is
 EDGE_AT = 376         # a second bar, this one starting inside the overlay
+BAND_AT = 200         # a bar wholly inside it: none of it survives as video
 GROUND = 0x000000     # what the overlay is drawn over in the bar runs
+DIM = 0x080808        # a dark level for the colour sweep: every OSD_COLOR
+                      # value gives it a different composite
 
 POWER_UP = [
     ("\treg  [1:0] osd_en;", "\treg  [1:0] osd_en = 2'b00;"),
@@ -111,6 +124,14 @@ def osd_colour():
     found = re.search(r"parameter\s+OSD_COLOR\s*=\s*3'd(\d+)", read(OSD))
     if not found:
         sys.exit("check_osd_align: no OSD_COLOR in %s" % OSD)
+    return int(found.group(1))
+
+
+def osd_height():
+    """The module's OSD_HEIGHT, the number of rows the overlay has."""
+    found = re.search(r"localparam\s+OSD_HEIGHT\s*=\s*12'd(\d+)", read(OSD))
+    if not found:
+        sys.exit("check_osd_align: no OSD_HEIGHT in %s" % OSD)
     return int(found.group(1))
 
 
@@ -146,7 +167,7 @@ def picture(trace):
     return out
 
 
-def picture_fill(result, expected, what, problems):
+def picture_fill(result, expected, what, problems, level=VIDEO):
     """A line of one video value under the overlay: is the video kept?
 
     The picture trails the harness's window by the run's own lag, so the
@@ -177,7 +198,7 @@ def picture_fill(result, expected, what, problems):
     say("ok   %s: outside the overlay every pixel is still %06x -- but the"
         " %d column(s) before the line's first picture pixel -- inside it"
         " every pixel is %06x, so the low five bits of the picture survive"
-        % (what, VIDEO, lag, expected))
+        % (what, level, lag, expected))
 
 
 def picture_bar(result, expected, what, problems, mark_at=MARK_AT, taps=0):
@@ -211,11 +232,18 @@ def picture_bar(result, expected, what, problems, mark_at=MARK_AT, taps=0):
         # first MARK pixel is the one past the overlay's right edge
         return lo if lo < r["first"] else r["last"] + 1
 
-    bad = [r for r in rows
-           if r["osd"] != 256 or r["mk"] != MARK_W - overlap(r)
-           or r["vary"] != overlap(r) or r["oval"] != expected
-           or r["bg"] != r["de"] - r["osd"] - r["mk"]
-           or r["mfirst"] != first_mark(r) or r["mlast"] != hi]
+    def disagrees(r):
+        over = overlap(r)
+        if (r["osd"] != 256 or r["mk"] != MARK_W - over
+                or r["vary"] != over or r["oval"] != expected
+                or r["bg"] != r["de"] - r["osd"] - r["mk"]):
+            return True
+        if over == MARK_W:
+            # the whole bar is under the overlay: nothing survives as video
+            return r["mfirst"] != -1 or r["mlast"] != -1
+        return r["mfirst"] != first_mark(r) or r["mlast"] != hi
+
+    bad = [r for r in rows if disagrees(r)]
     if bad:
         problems.append("%s: %d line(s) disagree with the composite"
                         % (what, len(bad)))
@@ -227,6 +255,56 @@ def picture_bar(result, expected, what, problems, mark_at=MARK_AT, taps=0):
                         % what)
         return None
     return gaps[0]
+
+
+def osd_rows(result, lines, what, problems):
+    """Which output lines the overlay covers: one centred contiguous run.
+
+    The module doubles the OSD up when the frame is no taller than twice
+    `OSD_HEIGHT` -- `half` makes `osd_vcnt` step by two -- so such a frame
+    carries half as many rows at two OSD rows per line, and a taller one
+    carries all of them one per line. In both cases the run starts at
+    `(lines - height) >> 1`, which is the module's own `(v_cnt - osd_h) >> 1`
+    read as a line index, and no line outside a run carries the overlay.
+    """
+    rows = []
+    for line in result["out"].splitlines():
+        m = ROW.match(line.strip())
+        if m:
+            rows.append((int(m.group(1)), int(m.group(3)),
+                         int(m.group(4)), int(m.group(5))))
+    drawn = [r for r in rows if r[1]]
+    if not drawn:
+        problems.append("%s: no line carried the overlay" % what)
+        say("FAIL %s: no line carried the overlay" % what)
+        return
+    rows_h = osd_height()
+    height = rows_h if lines > 2 * rows_h else rows_h // 2
+    start = (lines - height) // 2
+    runs, begin, prev = [], drawn[0][0], drawn[0][0]
+    for li, _, _, _ in drawn[1:]:
+        if li != prev + 1:
+            runs.append((begin, prev))
+            begin = li
+        prev = li
+    runs.append((begin, prev))
+    # row 0 is the single line the bench runs before the first frame, so a
+    # frame's first active line is li = 1 + k * lines
+    bad = [r for r in runs if r[1] - r[0] + 1 != height
+           or (r[0] - 1) % lines != start]
+    if bad:
+        problems.append("%s: a run is not %d rows from line %d of the frame"
+                        % (what, height, start))
+        say("FAIL %s: runs %r" % (what, bad[:2]))
+        return
+    shapes = {(r[1], r[2], r[3]) for r in drawn}
+    if len(shapes) != 1 or list(shapes)[0][0] != 256:
+        problems.append("%s: the drawn rows do not all cover 256 pixels" % what)
+        say("FAIL %s: rows differ: %r" % (what, sorted(shapes)[:3]))
+        return
+    lit, first, last = list(shapes)[0]
+    say("ok   %s: %d run(s) of %d rows from line %d, %d..%d on each"
+        % (what, len(runs), height, start, first, last))
 
 
 def bench_ok(result, what, problems):
@@ -306,11 +384,13 @@ def build(work, name, hunks=None, mutate=None):
 
 
 def run(work, name, src, width, delay=0, video=0, taps=0, fill=0,
-        mark_at=MARK_AT):
+        mark_at=MARK_AT, lines=LINES):
     """Compile and run one variant at one line width."""
-    binary = os.path.join(work, "%s-%d-%d-%d-%d"
-                          % (name, width, delay, video, taps))
+    binary = os.path.join(work, "%s-%d-%d-%d-%d-%d-%d-%d"
+                          % (name, width, delay, video, taps, lines,
+                             mark_at, fill))
     params = ["-Ptb_osd_align.LINE=%d" % width,
+              "-Ptb_osd_align.LINES=%d" % lines,
               "-Ptb_osd_align.DELAY=%d" % delay]
     if video:
         params += ["-Ptb_osd_align.MARK=%d" % video,
@@ -442,6 +522,27 @@ def main():
             say("ok   one-clock-late stream: the same %d rows, the same"
                 " columns" % len(columns(head["rows"])))
 
+        # the overlay's height: nothing above asks which lines it covers.
+        # 128 is the last frame that takes the module's `half` branch and 129
+        # the first that does not, so the pair pins the comparison itself and
+        # not only the two states on either side of it.
+        for lines in (LINES, TALL, 128, 129):
+            if lines == LINES:
+                frame = head
+            else:
+                frame = run(work, "rows-%d" % lines, head_src, WIDTHS[0],
+                            lines=lines)
+                bench_ok(frame, "a %d-line frame" % lines, problems)
+            osd_rows(frame, lines, "a %d-line frame" % lines, problems)
+        # the same rows on the ladder's file, where the cut adds one flop:
+        # the tall frame and the last frame that doubles the OSD up
+        for lines in (TALL, 2 * osd_height()):
+            what = "the ladder's rows at %d" % lines
+            stage_rows = run(work, "stage-rows-%d" % lines, stage_src,
+                             WIDTHS[0], lines=lines)
+            bench_ok(stage_rows, what, problems)
+            osd_rows(stage_rows, lines, what, problems)
+
         # the picture under the overlay: every run above drives din at zero,
         # which cannot tell an overlay drawn over video from one drawn over
         # nothing the harness supplied.
@@ -515,6 +616,17 @@ def main():
                 " pixels are %06x under the overlay, the other %d are still"
                 " %06x" % (over, MARK_W, wanted, MARK_W - over, VIDEO))
 
+        # a band wholly inside the overlay: no pixel of it survives as video,
+        # which is the one case where the bench must report no MARK pixel at
+        # all rather than a bar narrower than MARK_W.
+        band = run(work, "video-band", head_src, WIDTHS[0], video=VIDEO,
+                   mark_at=BAND_AT)
+        bench_ok(band, "a band inside the overlay", problems)
+        if picture_bar(band, wanted, "a band inside the overlay", problems,
+                       mark_at=BAND_AT) is not None:
+            say("ok   a band inside the overlay: all %d of its pixels are"
+                " %06x and none survives as video" % (MARK_W, wanted))
+
         filled = run(work, "video-fill", head_src, WIDTHS[0], video=VIDEO,
                      fill=1)
         bench_ok(filled, "a picture level under the whole overlay", problems)
@@ -526,6 +638,20 @@ def main():
                  problems)
         picture_fill(stage_fill, composite(VIDEO, colour),
                      "the same level under the ladder's overlay", problems)
+
+        # the colour bits: `OSD_COLOR` is three bits, one per channel, so all
+        # eight values must give a dark picture eight different composites.
+        # A white picture cannot tell 7 from no overlay at all -- all three
+        # bits set makes the composite the picture -- so the sweep uses `DIM`.
+        for n in range(8):
+            src = build(work, "colour-%d" % n, None,
+                        [("parameter  OSD_COLOR    =  3'd%d;" % colour,
+                          "parameter  OSD_COLOR    =  3'd%d;" % n)])
+            row = run(work, "colour-%d" % n, src, WIDTHS[0], video=DIM,
+                      fill=1)
+            what = "OSD_COLOR %d" % n
+            bench_ok(row, what, problems)
+            picture_fill(row, composite(DIM, n), what, problems, level=DIM)
 
         # the control is a ladder, not a single step: `din` has half a clock
         # of setup, so one register is one column and the second and third
