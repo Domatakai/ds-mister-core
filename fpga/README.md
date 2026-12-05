@@ -2412,9 +2412,11 @@ python tools/check_ascal_stage.py --modes gapped --gap-len 2,3 \
 
 # 28. the OSD's line start, where the unshipped cut registers the compare:
 #     every drawn line must carry 256 pixels at the column the scaler's own
-#     arithmetic names, the cut's trace must be the tree's at two widths, and
-#     a picture under the overlay must survive outside it and become the
-#     module's own composite inside it
+#     arithmetic names, the cut's trace must be the tree's at two widths, a
+#     picture under the overlay must survive outside it and become the
+#     module's own composite inside it -- including a bar that starts
+#     inside the overlay -- and one, two and three registers on that
+#     picture must each move it one column against the overlay
 python tools/check_osd_align.py
 ```
 
@@ -2435,8 +2437,13 @@ stream*). It also drives a picture instead of zero -- a bar of white on
 black left of the overlay -- and checks that the bar and the rest of the
 line come through untouched while the overlay's pixels are the composite
 its own rule gives, on the tree's file and the ladder's; a variant that
-masks the picture is rejected, and a picture one clock late moves against
-the overlay (AREA.md, *The overlay is drawn over the picture*).
+masks the picture is rejected, a bar that starts inside the overlay
+loses exactly the columns the overlay covers, and the picture is walked
+one, two and three registers late, each adding one column to its
+distance from the overlay (AREA.md, *The overlay is drawn over the
+picture*). Every run's
+own verdict is checked too, except the masked file's, which is meant to
+fail it.
 
 `sys_top`, `mcp23009` and `hdmi/` are excluded from the lint: Verilator
 5.006 cannot parse two constructs in them (unpacked-array initializer,

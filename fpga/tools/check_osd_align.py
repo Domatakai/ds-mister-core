@@ -25,13 +25,17 @@ The last pair is the one the ladder needs and the trace comparison cannot
 carry: ascal's output stage delays every port by one enabled clock, so the
 whole stream `osd` sees is one clock late. The bench runs the tree twice more
 with a register in front of the module's inputs -- once on all four signals,
-which must leave every line's drawn columns where they were, and once on the
-data alone, which must move them. The second run is the control: it proves
-the first one can see a one-pixel misalignment at all.
+which must leave every line's drawn columns and the picture where they were,
+and once on the data alone, which must move them. The data runs are the
+control, and there are three of them: one, two and three registers, each one
+column further from the overlay.
 
-The module has no reset. `osd_en`, `f1` and (in the stage) `osd_start` are X in
-simulation and a device powers up with them at zero, so every variant gets the
-same power-up rewrite before it is compiled. It is applied to all of them, which
+The module has no reset. `osd_en`, `f1`, `osd_de` and (in the stage)
+`osd_start` are X in simulation and a device powers up with them at zero, so
+every variant gets the same power-up rewrite before it is compiled. `osd_de`
+is there because while it is X the first three drawn lines come out X, which
+the video runs used to lose by accident: their composite value prints as
+letters and the row pattern skips them. It is applied to all of them, which
 is why it cannot hide a difference between them; the bench also has to disable
 the OSD before enabling it, because `osd_enable` is only written by a command.
 
@@ -40,12 +44,20 @@ cannot tell an overlay drawn over video from one drawn over nothing. A bar of
 white on black goes in on every line, and the bench prints what survived: the
 bar stays exactly the bar, the rest of the line is still the background, and
 the overlay's pixels are the one composite value the module's own rule gives
-(`{1, 1, OSD_COLOR[n], din[7:3]}` per channel, read from the source here). The
+(`{1, 1, OSD_COLOR[n], din[7:3]}` per channel, read from the source here).
+A second bar starts inside the overlay, so the composite and the video meet
+within one bar: what the overlay covers is the composite, what it does not
+is still the bar. The picture's one-column lag is `PIC_LAG` in the bench,
+printed once per run and read here, so the two files cannot drift apart. The
 distance between the bar and the overlay is the claim: it is the same in the
 tree, in the tree one clock late -- which is the ladder's shape -- and in the
-ladder's own file, and a control that delays the picture alone must move it by
-exactly one pixel. A variant that masks the picture's low bits is the second
-control and must be rejected, or the check is not looking at the pixels.
+ladder's own file, so the whole-stream delay leaves it where the tree has it.
+A control that delays the picture alone must move it: one, two and three bench
+registers on the picture are walked in turn, and each must move the bar one
+column further from the overlay. The bench gives `din` half a clock of setup
+before the edge that samples it, which is what makes a register one column.
+A variant that masks the picture's low bits is the second control and must be
+rejected, or the check is not looking at the pixels.
 
   python tools/check_osd_align.py
   python tools/check_osd_align.py --keep      # leave the build tree behind
@@ -67,15 +79,18 @@ TB = os.path.join(FPGA, "tb", "tb_osd_align.sv")
 WIDTHS = [512, 640]
 SHIFT = (WIDTHS[1] - WIDTHS[0]) // 2
 
+
 VIDEO = 0xFFFFFF      # the bar the video runs drive into din
 MARK_AT = 40          # where it starts in the line, left of the overlay
 MARK_W = 32           # and how many pixels it is
+EDGE_AT = 376         # a second bar, this one starting inside the overlay
 GROUND = 0x000000     # what the overlay is drawn over in the bar runs
 
 POWER_UP = [
     ("\treg  [1:0] osd_en;", "\treg  [1:0] osd_en = 2'b00;"),
     ("\treg        f1;", "\treg        f1 = 1'b0;"),
     ("\treg        osd_start;", "\treg        osd_start = 1'b0;"),
+    ("reg  [2:0] osd_de;", "reg  [2:0] osd_de = 3'b000;"),
 ]
 
 CONTROL = [
@@ -132,36 +147,75 @@ def picture(trace):
 
 
 def picture_fill(result, expected, what, problems):
-    """A line of one video value under the overlay: is the video kept?"""
+    """A line of one video value under the overlay: is the video kept?
+
+    The picture trails the harness's window by the run's own lag, so the
+    line's first columns still carry the blank's last `din` and the line's
+    own last pixel lands past `de_out`. The lag is the bench's number,
+    printed once per run; this is the only check that consumes it as a
+    position rather than a distance.
+    """
+    lag = result["lag"]
     rows = [r for r in picture(result["out"]) if r["osd"]]
     if not rows:
         problems.append("%s: no line drew the overlay" % what)
         say("FAIL %s: no line drew the overlay" % what)
         return
+    if lag is None:
+        problems.append("%s: the run does not report the picture's lag" % what)
+        say("FAIL %s: no lag in the trace" % what)
+        return
     bad = [r for r in rows
            if r["osd"] != 256 or r["vary"] or r["oval"] != expected
-           or r["bg"] or r["mk"] != r["de"] - r["osd"]]
+           or r["bg"] != lag or r["mk"] != r["de"] - r["osd"] - r["bg"]
+           or r["mfirst"] != lag or r["mlast"] != r["de"] - 1]
     if bad:
         problems.append("%s: %d line(s) disagree with the composite"
                         % (what, len(bad)))
         say("FAIL %s: %r" % (what, bad[0]))
         return
-    say("ok   %s: outside the overlay every pixel is still %06x, inside it"
+    say("ok   %s: outside the overlay every pixel is still %06x -- but the"
+        " %d column(s) before the line's first picture pixel -- inside it"
         " every pixel is %06x, so the low five bits of the picture survive"
-        % (what, VIDEO, expected))
+        % (what, VIDEO, lag, expected))
 
 
-def picture_gap(result, expected, what, problems):
-    """Overlay start minus picture start, and whether the line adds up."""
+def picture_bar(result, expected, what, problems, mark_at=MARK_AT, taps=0):
+    """A bar of video under the overlay: the line's counts and the distance.
+
+    The bar's output columns are `mark_at + lag + taps` for `MARK_W` columns,
+    so a bar that starts left of the overlay and one that starts inside it
+    are the same check. `overlap` is how much of the bar the overlay covers:
+    that many of its pixels carry `expected` instead of the video, which is
+    what the bench's `vary` counts, and the rest of the bar is still the bar.
+    Returns overlay start minus bar start, or None if the line disagrees.
+    """
+    lag = result["lag"]
     rows = [r for r in picture(result["out"]) if r["osd"]]
     if not rows:
         problems.append("%s: no line drew the overlay" % what)
         say("FAIL %s: no line drew the overlay" % what)
         return None
+    if lag is None:
+        problems.append("%s: the run does not report the picture's lag" % what)
+        say("FAIL %s: no lag in the trace" % what)
+        return None
+    lo = mark_at + lag + taps
+    hi = lo + MARK_W - 1
+
+    def overlap(r):
+        return max(0, min(hi, r["last"]) - max(lo, r["first"]) + 1)
+
+    def first_mark(r):
+        # the bar's start unless the overlay covers it, in which case the
+        # first MARK pixel is the one past the overlay's right edge
+        return lo if lo < r["first"] else r["last"] + 1
+
     bad = [r for r in rows
-           if r["osd"] != 256 or r["mk"] != MARK_W or r["vary"]
-           or r["oval"] != expected
-           or r["bg"] != r["de"] - r["osd"] - r["mk"]]
+           if r["osd"] != 256 or r["mk"] != MARK_W - overlap(r)
+           or r["vary"] != overlap(r) or r["oval"] != expected
+           or r["bg"] != r["de"] - r["osd"] - r["mk"]
+           or r["mfirst"] != first_mark(r) or r["mlast"] != hi]
     if bad:
         problems.append("%s: %d line(s) disagree with the composite"
                         % (what, len(bad)))
@@ -175,12 +229,19 @@ def picture_gap(result, expected, what, problems):
     return gaps[0]
 
 
+def bench_ok(result, what, problems):
+    """The bench's own verdict: a run that fails itself is not evidence."""
+    if result["pass"]:
+        return
+    problems.append("%s: the bench itself fails" % what)
+    say("FAIL %s: the bench itself fails" % what)
+
+
 def columns(trace):
     """What the overlay covered on each line: (osd, first, last).
 
-    The `de` count is left out on purpose: a stream that is one clock late
-    changes how many clocks the harness counts in a line by one, and that is
-    the harness, not the overlay.
+    The `de` count is left out on purpose: where the overlay drew is the
+    claim, and how many clocks the harness counted to say so is not.
     """
     out = []
     for line in trace:
@@ -244,19 +305,19 @@ def build(work, name, hunks=None, mutate=None):
     return src
 
 
-def run(work, name, src, width, delay=0, de_only=0, video=0, din_only=0,
-        fill=0):
+def run(work, name, src, width, delay=0, video=0, taps=0, fill=0,
+        mark_at=MARK_AT):
     """Compile and run one variant at one line width."""
-    binary = os.path.join(work, "%s-%d-%d-%d-%d-%d"
-                          % (name, width, delay, de_only, video, din_only))
+    binary = os.path.join(work, "%s-%d-%d-%d-%d"
+                          % (name, width, delay, video, taps))
     params = ["-Ptb_osd_align.LINE=%d" % width,
               "-Ptb_osd_align.DELAY=%d" % delay]
     if video:
         params += ["-Ptb_osd_align.MARK=%d" % video,
-                   "-Ptb_osd_align.MARK_AT=%d" % MARK_AT,
+                   "-Ptb_osd_align.MARK_AT=%d" % mark_at,
                    "-Ptb_osd_align.MARK_W=%d" % MARK_W]
-    if din_only:
-        params.append("-Ptb_osd_align.DIN_ONLY=1")
+    if taps:
+        params.append("-Ptb_osd_align.TAPS=%d" % taps)
     if fill:
         params.append("-Ptb_osd_align.FILL=1")
     cc = subprocess.run(
@@ -268,9 +329,15 @@ def run(work, name, src, width, delay=0, de_only=0, video=0, din_only=0,
         sys.exit("%s: does not compile\n%s" % (name, "\n".join(bad[:8])))
     done = subprocess.run(["vvp", binary], stdout=subprocess.PIPE,
                           stderr=subprocess.STDOUT, text=True)
-    rows, edge, drawn, passed = [], -1, 0, False
+    rows, edge, drawn, passed, started, lag = [], -1, 0, False, None, None
     for line in done.stdout.splitlines():
         line = line.strip()
+        if line.startswith("start "):
+            started = int(line.split()[1])
+            continue
+        if line.startswith("lag "):
+            lag = int(line.split()[1])
+            continue
         m = ROW.match(line)
         if m:
             rows.append(line)
@@ -282,7 +349,7 @@ def run(work, name, src, width, delay=0, de_only=0, video=0, din_only=0,
         if line.startswith("tb_osd_align("):
             passed = "PASS" in line
     return {"rows": rows, "edge": edge, "drawn": drawn, "pass": passed,
-            "out": done.stdout}
+            "start": started, "lag": lag, "out": done.stdout}
 
 
 def say(line):
@@ -336,7 +403,7 @@ def main():
                 say("FAIL %d wide: the cut moves the picture%s"
                     % (width, detail))
             else:
-                say("ok   %d wide: the cut draws the same %d lines, edge %d"
+                say("ok   %d wide: the cut prints the same %d rows, edge %d"
                     % (width, len(head["rows"]), head["edge"]))
 
         if len(edges) == len(WIDTHS):
@@ -352,6 +419,19 @@ def main():
 
         head = run(work, "head", head_src, WIDTHS[0])
         late = run(work, "late", head_src, WIDTHS[0], delay=1)
+        # the late trace is byte-identical to the tree's once the columns are
+        # equal, so it has to be shown to be late: the first de_out rise is
+        # one clk_video later, measured in clocks, and a DELAY that did
+        # nothing would fail here.
+        if head["start"] is not None and late["start"] is not None:
+            shift = late["start"] - head["start"]
+            if shift == 1:
+                say("ok   the delay is real: the first de_out rises one clock"
+                    " later (%d -> %d)" % (head["start"], late["start"]))
+            else:
+                problems.append("the delay moved the first de_out by %d"
+                                " clocks, not one" % shift)
+                say("FAIL the delay is not in the trace")
         if not late["pass"]:
             problems.append("a one-clock-late stream: the bench itself fails")
             say("FAIL one-clock-late stream: the bench itself fails")
@@ -359,7 +439,7 @@ def main():
             problems.append("the overlay moved when the whole stream was late")
             say("FAIL one-clock-late stream: the overlay moved")
         else:
-            say("ok   one-clock-late stream: the same %d drawn lines, the same"
+            say("ok   one-clock-late stream: the same %d rows, the same"
                 " columns" % len(columns(head["rows"])))
 
         # the picture under the overlay: every run above drives din at zero,
@@ -368,7 +448,8 @@ def main():
         colour = osd_colour()
         wanted = composite(GROUND, colour)
         still = run(work, "video", head_src, WIDTHS[0], video=VIDEO)
-        gap = picture_gap(still, wanted, "the picture under the overlay",
+        bench_ok(still, "the picture under the overlay", problems)
+        gap = picture_bar(still, wanted, "the picture under the overlay",
                           problems)
         if gap is not None:
             grid = [(r["osd"], r["first"], r["last"])
@@ -385,30 +466,29 @@ def main():
 
         late_video = run(work, "video-late", head_src, WIDTHS[0], delay=1,
                          video=VIDEO)
-        gap_late = picture_gap(late_video, wanted, "the whole stream late",
+        bench_ok(late_video, "the whole stream late", problems)
+        gap_late = picture_bar(late_video, wanted, "the whole stream late",
                                problems)
         stage_video = run(work, "stage-video", stage_src, WIDTHS[0],
                           video=VIDEO)
-        gap_stage = picture_gap(stage_video, wanted, "the ladder's tree",
+        bench_ok(stage_video, "the ladder's tree", problems)
+        gap_stage = picture_bar(stage_video, wanted, "the ladder's tree",
                                 problems)
         if None not in (gap, gap_late):
-            # The whole stream one clock late is the ladder's shape, and the
-            # module answers it by drawing a line that is one clock longer:
-            # the overlay holds its columns while the picture's index moves
-            # by one. That frame is the harness's -- it counts from `de_out`
-            # -- so the claim here is the measured behaviour, not that the
-            # two stay locked. A picture that arrived at a different phase
-            # from the sync would show up as a different number.
-            if gap_late == gap - 1:
-                say("ok   one clock late: the overlay holds its columns and"
-                    " the picture moves by one in the harness's frame,"
-                    " because de_out spans 511 clocks in the tree and 512"
-                    " under the delay")
+            # The whole stream one clock late is the ladder's shape: the
+            # picture and `de_out` move together, so the distance between the
+            # bar and the overlay is the one the tree has. That is a claim the
+            # bench could not make while `din` was driven on the sampling
+            # edge, when the delay also moved the picture's index by one.
+            if gap_late == gap:
+                say("ok   one clock late: the picture holds its %d-pixel"
+                    " distance from the overlay" % gap)
             else:
-                problems.append("the picture moved by %d under a"
-                                " whole-stream delay, not one"
+                problems.append("the whole-stream delay moved the picture"
+                                " %d columns against the overlay"
                                 % (gap - gap_late))
-                say("FAIL the picture's index under a whole-stream delay")
+                say("FAIL the picture's distance under a whole-stream"
+                    " delay")
         if None not in (gap, gap_stage):
             if gap_stage == gap:
                 say("ok   the cut leaves the picture where it was: %d pixels"
@@ -418,27 +498,61 @@ def main():
                                 " overlay: %d, was %d" % (gap_stage, gap))
                 say("FAIL the cut moved the picture relative to the overlay")
 
+        # a bar that starts inside the overlay: the pixels the overlay covers
+        # become the composite, the ones past its right edge stay video, and
+        # the overlay it crosses is checked by `vary`, so a design that let
+        # the bar pass through the overlay would fail here.
+        edge = run(work, "video-edge", head_src, WIDTHS[0], video=VIDEO,
+                   mark_at=EDGE_AT)
+        bench_ok(edge, "a bar across the overlay's right edge", problems)
+        if picture_bar(edge, wanted, "a bar across the overlay's right edge",
+                       problems, mark_at=EDGE_AT) is not None:
+            rows = [r for r in picture(edge["out"]) if r["osd"]]
+            lo = EDGE_AT + edge["lag"]
+            over = max(0, min(lo + MARK_W - 1, rows[0]["last"])
+                       - max(lo, rows[0]["first"]) + 1)
+            say("ok   a bar across the overlay's right edge: %d of its %d"
+                " pixels are %06x under the overlay, the other %d are still"
+                " %06x" % (over, MARK_W, wanted, MARK_W - over, VIDEO))
+
         filled = run(work, "video-fill", head_src, WIDTHS[0], video=VIDEO,
                      fill=1)
+        bench_ok(filled, "a picture level under the whole overlay", problems)
         picture_fill(filled, composite(VIDEO, colour),
                      "a picture level under the whole overlay", problems)
-        picture_fill(run(work, "stage-fill", stage_src, WIDTHS[0],
-                         video=VIDEO, fill=1), composite(VIDEO, colour),
+        stage_fill = run(work, "stage-fill", stage_src, WIDTHS[0],
+                         video=VIDEO, fill=1)
+        bench_ok(stage_fill, "the same level under the ladder's overlay",
+                 problems)
+        picture_fill(stage_fill, composite(VIDEO, colour),
                      "the same level under the ladder's overlay", problems)
 
-        slipped = run(work, "video-slip", head_src, WIDTHS[0], video=VIDEO,
-                      din_only=1)
-        gap_slip = picture_gap(slipped, wanted, "a picture one clock late",
-                               problems)
-        if None not in (gap, gap_slip):
-            if gap_slip != gap:
-                say("ok   control: a picture one clock late moves against"
-                    " the overlay (%d -> %d), so a slip between them is"
-                    " visible" % (gap, gap_slip))
+        # the control is a ladder, not a single step: `din` has half a clock
+        # of setup, so one register is one column and the second and third
+        # must each be one more. Before that setup the first register moved
+        # the bar two columns and there was nothing to check but "changed".
+        ladder = {}
+        for taps in (1, 2, 3):
+            what = ("the picture %d register%s late"
+                    % (taps, "" if taps == 1 else "s"))
+            row = run(work, "video-taps-%d" % taps, head_src, WIDTHS[0],
+                      video=VIDEO, taps=taps)
+            bench_ok(row, what, problems)
+            moved = picture_bar(row, wanted, what, problems, taps=taps)
+            if moved is not None:
+                ladder[taps] = moved
+        for taps in sorted(ladder):
+            moved = None if gap is None else gap - ladder[taps]
+            if moved == taps:
+                say("ok   control: %d register(s) on the picture put the bar"
+                    " %d column(s) further from the overlay (%d -> %d)"
+                    % (taps, taps, gap, ladder[taps]))
             else:
-                problems.append("control: a late picture left the gap at"
-                                " %d" % gap)
-                say("FAIL control: the late picture was not seen")
+                problems.append("control: %d register(s) on the picture"
+                                " moved the bar %s column(s), not %d"
+                                % (taps, "no" if moved is None else moved,
+                                   taps))
+                say("FAIL control: the taps ladder")
 
         masked = build(work, "control-mask", None,
                        [("\tnrdout1 <= din;",

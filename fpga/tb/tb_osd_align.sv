@@ -37,9 +37,13 @@
 // the overlay and that the overlay is drawn over live video rather than over a
 // zero held by the harness.
 //
-// DIN_ONLY puts the picture one clock late under the same sync. No design does
-// that; it is the control, and the distance between the bar and the overlay
-// has to move by one pixel when it is on.
+// TAPS is how many bench registers sit in front of the picture, with the sync
+// on time. No design does that; it is the control, and the checker walks it
+// from 0 to 3: every register must move the bar one column further from the
+// overlay, which is what makes a slip between the two visible. `din` is
+// assigned half a clock before the posedge that samples it (the loop waits on
+// the negedge first), so a register really is one column; assigned on the
+// edge, the first one would move the bar two and the ladder would not line up.
 //============================================================================
 `timescale 1ns / 1ps
 
@@ -57,8 +61,16 @@ parameter MARK_AT = 40;              // where the bar starts in the line
 parameter MARK_W  = 32;              // and how many pixels it is
 parameter FILL    = 0;               // the whole line is MARK: the level
                                      // the overlay is drawn on top of
-parameter DIN_ONLY = 0;              // the picture late, the sync on time:
-                                     // the control, not a design shape
+parameter TAPS    = 0;               // bench registers on the picture, sync
+                                     // on time: the control, 0..3, and each
+                                     // one must move the bar one column
+parameter PIC_LAG = 1;               // columns the picture trails the
+                                     // harness's window: `din` has half a
+                                     // clock of setup, so the module's
+                                     // `din`->`dout` path shows up one column
+                                     // after `de_in`->`de_out`. The one
+                                     // place this number is written; the
+                                     // checker reads it from the trace
 
 
 localparam OSD_H = 64;
@@ -74,14 +86,21 @@ reg  [15:0] io_din = 16'h0000;
 reg  [23:0] din = 24'h000000;
 reg         de_in = 0, hs_in = 0, vs_in = 0;
 
-reg  [23:0] din_d = 24'h000000;
-always @(posedge clk_video) din_d <= din;
-wire [23:0] din_w = DIN_ONLY ? din_d : din;
+reg  [23:0] din_d = 24'h000000, din_d2 = 24'h000000, din_d3 = 24'h000000;
+always @(posedge clk_video) begin
+	din_d  <= din;
+	din_d2 <= din_d;
+	din_d3 <= din_d2;
+end
+
+wire [23:0] din_w = TAPS == 0 ? din :
+                    TAPS == 1 ? din_d :
+                    TAPS == 2 ? din_d2 : din_d3;
 
 reg  [23:0] din_q = 24'h000000;
 reg         de_q = 0, hs_q = 0, vs_q = 0;
 always @(posedge clk_video) begin
-	din_q <= din_w;
+	din_q <= din;   // DELAY is the whole stream: it takes the raw picture
 	de_q  <= de_in;
 	hs_q  <= hs_in;
 	vs_q  <= vs_in;
@@ -140,8 +159,9 @@ begin
 	hs_in = 1; #40 hs_in = 0;               // a pulse; it only passes through
 	de_in = 1;
 	for (c = 0; c < len; c = c + 1) begin
+		@(negedge clk_video);            // half a clock of setup for the edge
 		din = (FILL || (c >= MARK_AT && c < MARK_AT + MARK_W)) ? MARK : BG;
-		@(posedge clk_video);
+		@(posedge clk_video);            // that samples it
 	end
 	din = BG;
 	de_in = 0;
@@ -164,6 +184,10 @@ integer first = -1, last = -1, lit = 0, de_cnt = 0;
 integer rows = 0, rows_ok = 0, errors = 0;
 integer left_edge = -1;        // the column every drawn line starts at
 reg     deD = 0;
+reg     started = 0;           // the run's first de_out rise, so a late
+                               // stream can be shown to be late
+integer clocks = 0;            // clk_video posedges, counted in the counter
+                               // block below: a unit-free time reference
 
 // the video run's counters: mk is the bar, osd everything that is neither the
 // bar nor the background, oval the value of the first such pixel
@@ -199,6 +223,7 @@ end
 endtask
 
 task report_video;
+integer want, b0, b1, over;
 begin
 	if (li >= 0) begin
 		$display("video line %0d de %0d mk %0d bg %0d osd %0d mfirst %0d mlast %0d first %0d last %0d oval %h vary %0d",
@@ -208,17 +233,28 @@ begin
 			// a line outside the overlay says nothing about it
 		end else begin
 			rows_ok = rows_ok + 1;
+			// The picture is PIC_LAG columns behind the harness's window, and
+			// a bar that runs into the overlay loses the pixels the overlay
+			// covers: they are the composite, not MARK. So a full line is the
+			// line less that lag, and a bar is MARK_W less the overlap.
+			b0 = MARK_AT + PIC_LAG;
+			b1 = b0 + MARK_W - 1;
+			over = 0;
+			if (b1 >= first && b0 <= last)
+				over = ((b1 < last ? b1 : last) -
+				        (b0 > first ? b0 : first)) + 1;
+			want = FILL ? de_cnt - osd - PIC_LAG : MARK_W - over;
 			if (osd != OSD_W) begin
 				errors = errors + 1;
 				if (errors < 4)
 					$display("FAIL line %0d: overlay %0d pixels, expected %0d",
 					         li, osd, OSD_W);
-			end else if (mk != MARK_W || vary != 0 ||
+			end else if (mk != want || vary != over ||
 			             bg != de_cnt - osd - mk) begin
 				errors = errors + 1;
 				if (errors < 4)
 					$display("FAIL line %0d: %0d picture pixels (expected %0d), %0d other colours",
-					         li, mk, MARK_W, vary);
+					         li, mk, want, vary);
 			end
 		end
 	end
@@ -226,8 +262,13 @@ end
 endtask
 
 always @(posedge clk_video) begin
+	clocks = clocks + 1;
 	deD <= de_out;
 	if (de_out && !deD) begin
+		if (!started) begin
+			started = 1;
+			$display("start %0d", clocks);
+		end
 		if (MARK != BG) report_video; else report_line;
 		li    = li + 1;
 		col   = 0;
@@ -278,6 +319,10 @@ end
 endtask
 
 initial begin
+	// the number the checker needs to place the picture, printed once so
+	// that it lives here and not in two files
+	$display("lag %0d", PIC_LAG);
+
 	// a menu of ones: osd_buffer[i] = 8'hFF for every byte the line reads.
 	// The write port's own state is X until io_osd has been low once, and a
 	// word is a command only on the first strobe after io_osd rises.

@@ -5802,7 +5802,8 @@ bytes are the same in both patches, so the bench's tree does not move.
 **The OSD bench passes, for a reason worth writing down.**
 `check_osd_align` builds `osd.v` two ways and compares the traces, and
 this tree's `osd.v` *is* `HEAD`'s, so the bench's `head` variant is this
-tree's OSD: 421 lines drawn, edge 129 at 512 wide and 193 at 640, both
+tree's OSD: 64 drawn lines out of 421 printed, edge 129 at 512 wide and
+193 at 640, both
 wrong cuts rejected. What it cannot say is whether the overlay and the
 video still share a pixel once ascal delays one of them, because it
 drives `osd` on its own. The argument that they do is
@@ -5885,11 +5886,15 @@ from that sync. The bench now runs its `head` tree a second time with a
 register on all four inputs (`tb_osd_align`'s `DELAY`) and compares, per
 line, what the overlay covered.
 
-It covers the same 421 lines at the same columns, 129..384 at 512 wide,
+It covers the same 64 drawn lines at 129..384, out of 421 printed rows,
 as the undelayed run. The comparison is on `(osd, first, last)` and not
-on the whole row: a late stream makes the harness count one more `de`
-clock in a line, 512 against 511, which is the harness's accounting and
-not the overlay's position.
+on the whole row: where the overlay drew is the claim, and how many
+clocks the harness counted to say so is not.
+
+An equal trace is only evidence if the run was late, so the bench prints
+the `clk_video` index of its first `de_out` rise and the checker requires
+the delayed one to be one clock later, 18305 against 18306. Without that
+witness the claim would hold for a `DELAY` that did nothing.
 
 The control is not a skewed input, and the reason is worth keeping. One
 register on `de` alone changes nothing either, because the module resets
@@ -6008,24 +6013,40 @@ the top two. So the bench checks:
   bits of the picture survive and the top two belong to the overlay, on
   the tree's file and on the ladder's;
 - the overlay covers the same 129..384 with a picture as with zero, and
-  the cut leaves the picture 90 pixels from it exactly as the tree does,
+  the cut leaves the picture 88 pixels from it exactly as the tree does,
   so the content does not move the overlay and the cut does not move the
-  picture.
+  picture;
+- a second bar starts at column 376, inside the overlay, so the two
+  meet within one bar: the 8 columns the overlay covers are `E0C0C0`,
+  the other 24 are still `FFFFFF`, and the overlay left of the bar is
+  `E0C0C0` too, so the bar is the only place the composite changes
+  value across the line.
 
 Two controls keep that from being a restatement of the RTL. A file whose
 picture path masks the low nibble (`nrdout1 <= {din[23:4], 4'b0000}`) is
-rejected. A picture one clock late moves the bar against the overlay,
-90 to 88, so a slip between the two is visible -- the bench can see the
-thing the ladder is supposed to prevent.
+rejected. A picture one register late moves the bar one column against
+the overlay, 88 to 87, and two and three registers move it two and
+three (86, 85): a slip between the two is visible, and it is visible in
+the right units.
 
-The whole-stream delay is the one case that is reported rather than
-required. Under it the module's `de_out` spans 512 clocks a line instead
-of 511, the picture's column moves by one and the overlay's does not.
-That frame is the harness's -- it counts from `de_out` -- so this bench
-cannot say the two stay locked when the stream is late; what it can say
-is that they do not move *together* in its columns, which is the
-question a bench driven by the module's own counters would have to
-answer.
+One number places the picture in every one of these checks: `PIC_LAG`
+in the bench, printed once at the start of a run and read by the
+checker, which is what stopped the row's width arithmetic and the
+checker's fill expectation from being two constants that had to agree.
+
+That ladder is in columns because the bench sets `din` up half a clock
+before the edge that samples it. Driven on the edge -- which is what it
+did until now -- the first register moved the bar two columns, not one
+(39 to 41), and the second and third moved one each (42, 43): a
+register both delayed the value and took away the alignment the direct
+path had. The same capture decided `de_out`, which spanned 511 clocks a
+line on the edge and 512 with setup. So 90, 88 and 511 were the
+stimulus's numbers, not the module's.
+
+The whole-stream delay is a claim now, not a report. With the stimulus
+set up, ascal's shape -- every input one clock late -- leaves the bar 88
+pixels from the overlay, and `de_out` still spans 512 clocks: the
+picture and the sync move together, which is what the ladder needs.
 
 ### `--paths` refuses a row that belongs to another tree (2026-12-05)
 
