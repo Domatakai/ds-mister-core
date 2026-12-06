@@ -64,10 +64,11 @@ any step above the first, so it is not the release gate. `--rows` asks the
 row frames and the enable's parity and nothing else; `--pictures` asks the
 picture runs and their controls and nothing else. Neither is the release
 gate: a release needs the whole file, since the two halves share the tree
-they are asked of. The drawn frames
-are asserted too: the last two of the bench's `SETTLE + FRAMES`, and with
-one settle frame more exactly one, at `SETTLE + FRAMES + 1` in that run's
-numbering -- `f1`'s parity showing itself, since the enable only shifts on
+they are asked of. Asking for both modes runs both, on one build. The
+drawn frames are asserted too: the last two of the bench's
+`SETTLE + FRAMES`, and with one settle frame more exactly one, at
+`SETTLE + FRAMES + 1` in that run's numbering -- `f1`'s parity showing
+itself, since the enable only shifts on
 the frames where the old `f1` is low. The ladder's file draws the same rows
 at 260 and at 128, and `OSD_COLOR` is swept over all eight values on a dark
 level, where each value has its own composite, so every colour bit is
@@ -799,15 +800,18 @@ def main():
         head_src = build(work, "head")
         stage_src = build(work, "stage", hunks)
 
-        if pictures_only:
-            head = run(work, "head", head_src, WIDTHS[0])
-            bench_ok(head, "the tree at the picture's width", problems)
-            check_pictures(work, head, head_src, stage_src, hunks, problems)
-            return finish(problems)
-
-        if rows_only:
-            check_rows(work, head_src, stage_src, rows, problems)
-            check_enable_parity(work, head_src, problems)
+        if rows_only or pictures_only:
+            # each mode is a half of this file, and both halves are asked of
+            # the same two trees, so asking for both costs one build rather
+            # than the two separate runs' worth
+            if rows_only:
+                check_rows(work, head_src, stage_src, rows, problems)
+                check_enable_parity(work, head_src, problems)
+            if pictures_only:
+                head = run(work, "head", head_src, WIDTHS[0])
+                bench_ok(head, "the tree at the picture's width", problems)
+                check_pictures(work, head, head_src, stage_src, hunks,
+                               problems)
             return finish(problems)
 
         edges = {}
