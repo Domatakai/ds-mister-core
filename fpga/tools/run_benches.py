@@ -97,10 +97,8 @@ def main():
                     help="optional physical floor (MB); 0 = guard on commit alone")
     ap.add_argument("--min-commit", type=int, default=600,
                     help="kill a step when commit headroom drops below this (MB)")
-    # the OSD bench is the long one now: the rows, the pictures and the
-    # trace comparison are one step, about five and a half minutes, and a
-    # 300 s cap killed it rather than failing it
-    ap.add_argument("--max-seconds", type=int, default=600)
+    ap.add_argument("--max-seconds", type=int, default=300,
+                    help="per-step cap; a step may say '# cap N' to raise it")
     ap.add_argument("--verbose", action="store_true", help="print every log")
     a = ap.parse_args()
 
@@ -112,12 +110,16 @@ def main():
         if a.only and a.only not in name:
             continue
         total += 1
+        # a step that is legitimately long says so on its own line, since a
+        # cap that fits the OSD bench is five times what a hung bench needs
+        cap = re.search(r"#\s*cap\s+(\d+)", cc)
+        limit = int(cap.group(1)) if cap else a.max_seconds
         c = bench_guard.run(cc, os.path.join(logs, name + ".cc.log"),
-                            a.min_free, a.max_seconds, min_commit_mb=a.min_commit)
+                            a.min_free, limit, min_commit_mb=a.min_commit)
         r = None
         if c.ok and run:
             r = bench_guard.run(run, os.path.join(logs, name + ".run.log"),
-                                a.min_free, a.max_seconds, min_commit_mb=a.min_commit)
+                                a.min_free, limit, min_commit_mb=a.min_commit)
         text = ""
         for f in (os.path.join(logs, name + ".cc.log"), os.path.join(logs, name + ".run.log")):
             if os.path.exists(f):

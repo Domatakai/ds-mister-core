@@ -58,6 +58,16 @@ def main():
           == ["d", "step: FAIL"],
           preflight.detail(["a", "b", "c", "d", "step: FAIL"]))
 
+    # a step that fails without printing anything: `run()` returns no lines,
+    # and the report must still say so rather than index into nothing
+    check("a silent failure has no cause to show", preflight.detail([]) == [],
+          preflight.detail([]))
+    failed = []
+    out = printed(preflight.report, "step", (False, []), failed)
+    check("a silent failure still prints its line",
+          len(out) == 1 and out[0].endswith("(no output)"), out)
+    check("and is recorded", failed == ["step"], failed)
+
     failed = []
     out = printed(preflight.report, "step",
                   (False, ["ok", "FAIL one", "FAIL two", "step: FAIL"]),

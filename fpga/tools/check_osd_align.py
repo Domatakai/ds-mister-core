@@ -540,10 +540,14 @@ def check_picture_taps(work, head_src, wanted, gap, problems):
         if moved is not None:
             ladder[taps] = moved
     if ladder and gap is None:
-        # the taps moved the bar consistently, but the tree's own bar has no
-        # distance to compare them against: say that instead of subtracting.
-        # The mask below still runs -- it is the other control, and a tree
-        # that misbehaved here is exactly when it should be asked.
+        # a caller may hand this check no reference: the taps bar is measured
+        # against its own column, so the ladder can stand while the tree's
+        # bar has no distance. No tree reaches this through check_pictures --
+        # a tree that moves the picture moves the still bar and the taps bars
+        # by the same amount, and the taps' offset adds to that shift rather
+        # than cancelling it -- but the contract allows it, so it is said
+        # rather than subtracted. The mask below still runs: it is the other
+        # control, and a tree that misbehaved here should be asked.
         problems.append("control: the taps ladder has no distance to read;"
                         " the tree's own bar did not report one")
         say("FAIL control: the taps ladder has no distance to read")

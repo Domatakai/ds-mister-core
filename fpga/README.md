@@ -2436,10 +2436,10 @@ python tools/check_ascal_stage.py --modes gapped --gap-len 2,3 \
 #     and 1279/1280-line frames and on the last two frames of a run and,
 #     one settle frame later, on exactly one, and all eight OSD_COLOR
 #     values must give their own composite
-python tools/check_osd_align.py
-python tools/check_osd_align.py --quick   # three of the twelve row frames
-python tools/check_osd_align.py --rows    # the rows and the enable's parity
-python tools/check_osd_align.py --pictures  # the picture runs and their controls
+python tools/check_osd_align.py   # cap 600: rows, pictures, trace
+# the modes -- `--quick` (three row frames), `--rows` (the rows and the
+# enable's parity), `--pictures` (the picture runs and their controls) --
+# are what the guards run; this line is the whole file
 ```
 
 The bench is two files: `osd_align_model.py` holds the constants a run is
