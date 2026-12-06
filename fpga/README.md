@@ -2419,10 +2419,12 @@ python tools/check_ascal_stage.py --modes gapped --gap-len 2,3 \
 #     registers on that picture must each move it one column against
 #     the overlay, the overlay's rows must be one centred run in short,
 #     tall, 128/129-line, 319/320-line, 639/640-line and 480-, 640-, 960-
-#     and 1279/1280-line frames and on the last two frames of a run, and
-#     all eight OSD_COLOR values must give their own composite
+#     and 1279/1280-line frames and on the last two frames of a run and,
+#     one settle frame later, on exactly one, and all eight OSD_COLOR
+#     values must give their own composite
 python tools/check_osd_align.py
 python tools/check_osd_align.py --quick   # three of the twelve row frames
+python tools/check_osd_align.py --rows    # the row frames and nothing else
 ```
 
 The benches are compile-clean with **Icarus Verilog 14**, which enforces

@@ -6050,8 +6050,9 @@ step, not only the states either side.
 The rows depend on `v_cnt`, not on `dsp_width`, so the row runs use
 a 320-pixel line: at 480 lines that is 25 s of simulation against
 37 at 512, and the columns it draws (33..288) are not what the row
-check asserts. The full set takes 5m29s here; `--quick`, which asks
-the rows only at 60, 319 and 320 lines, takes 2m09s. The ladder's
+check asserts. The full set takes 5m33s here; `--quick`, which asks
+the rows only at 60, 319 and 320 lines, takes 2m13s, and `--rows
+--quick`, which asks nothing but the row frames, 43 s. The ladder's
 file draws the same rows at 260 and at 128, the same straddling bar
 and the same hidden band composite there as in the tree, and no line
 outside a run carries the overlay.
@@ -6059,11 +6060,16 @@ outside a run carries the overlay.
 Which frames draw is asserted too. The bench enables the OSD one
 frame before its last four, the enable shifts through two flops,
 and the overlay is drawn on the last two of the five frames -- 4
-and 5 at every geometry measured. Making that a check is what let
-the settle frames drop from three to one: three was the old
-number, one plus the four menu frames draws the same two frames in
-5/7 of the simulation time, and the frame check would say so if it
-stopped being true.
+and 5 at every geometry measured. The reason is `f1`: it flips at
+every frame end and the module shifts the enable only on the frames
+where the old `f1` is low, so a command can reach the pixels on
+every other frame at most. A second run with one settle frame more
+draws exactly one frame (6), which is that parity showing itself;
+without the second run the pair would be a coincidence of where the
+command fell. Making that a check is what let the settle frames
+drop from three to one: three was the old number, one plus the
+four menu frames draws the same two frames in 5/7 of the simulation
+time, and the frame check would say so if it stopped being true.
 
 `OSD_COLOR` is swept too. Its three bits are one per channel, so all
 eight values are built and asked for on a dark level (`080808`),

@@ -61,7 +61,9 @@ rows depend on `v_cnt`, not on the line width, so they run at 320 wide.
 `--quick` asks only 60, 319 and 320 -- the `half` branch and both sides of
 `v_cnt < 320` -- and cannot see 129, 480, 639/640, 960, 1279/1280 or any
 step above the first, so it is not the release gate. The drawn frames are asserted too: the last
-two of the bench's `SETTLE + FRAMES`. The ladder's file draws the same rows at 260 and at 128, and
+two of the bench's `SETTLE + FRAMES`, and one settle frame later exactly
+one frame, which is `f1`'s parity showing itself -- the enable only shifts
+on the frames where the old `f1` is low. The ladder's file draws the same rows at 260 and at 128, and
 `OSD_COLOR` is swept over all eight values on a dark level, where each value
 has its own composite, so every colour bit is checked on its own. The
 distance between the bar and the overlay is the claim: it is the same in the
@@ -77,6 +79,7 @@ rejected, or the check is not looking at the pixels.
   python tools/check_osd_align.py
   python tools/check_osd_align.py --keep      # leave the build tree behind
   python tools/check_osd_align.py --quick     # three row frames, not twelve
+  python tools/check_osd_align.py --rows      # only the row frames
 """
 
 import io
@@ -326,14 +329,15 @@ def osd_rows(result, lines, what, problems):
                         % (what, height, start))
         say("FAIL %s: runs %r" % (what, bad[:2]))
         return
-    # the bench enables the OSD one frame before its last FRAMES, and the
-    # enable shifts through two flops, so the last two frames are drawn
     drawn_frames = [((r[0] - 1) // lines) + 1 for r in runs]
+    # the bench enables the OSD one frame before its last FRAMES, so the
+    # frames above are the bench's own arithmetic as well
     want = [SETTLE + FRAMES - 1, SETTLE + FRAMES]
     if drawn_frames != want:
-        problems.append("%s: the overlay is drawn on frames %r, not %r"
-                        % (what, drawn_frames, want))
-        say("FAIL %s: frames %r, expected %r" % (what, drawn_frames, want))
+        problems.append("%s: the bench's own last two frames are %r, the"
+                        " overlay is drawn on %r" % (what, want, drawn_frames))
+        say("FAIL %s: frames %r, the bench expects %r"
+            % (what, drawn_frames, want))
         return
     shapes = {(r[1], r[2], r[3]) for r in drawn}
     if len(shapes) != 1 or list(shapes)[0][0] != 256:
@@ -341,8 +345,9 @@ def osd_rows(result, lines, what, problems):
         say("FAIL %s: rows differ: %r" % (what, sorted(shapes)[:3]))
         return
     lit, first, last = list(shapes)[0]
-    say("ok   %s: %d run(s) of %d rows from line %d, %d..%d on each"
-        % (what, len(runs), height, start, first, last))
+    say("ok   %s: %d run(s) of %d rows from line %d, %d..%d on each, drawn"
+        " on frames %r where the enable is high"
+        % (what, len(runs), height, start, first, last, drawn_frames))
 
 
 def bench_ok(result, what, problems):
@@ -351,6 +356,18 @@ def bench_ok(result, what, problems):
         return
     problems.append("%s: the bench itself fails" % what)
     say("FAIL %s: the bench itself fails" % what)
+
+
+def drawn_frames(result, lines):
+    """The frames that carried a drawn line, in order and without repeats."""
+    out = []
+    for line in result["rows"]:
+        found = ROW.match(line)
+        if found and int(found.group(3)):
+            f = ((int(found.group(1)) - 1) // lines) + 1
+            if not out or out[-1] != f:
+                out.append(f)
+    return out
 
 
 def columns(trace):
@@ -422,14 +439,14 @@ def build(work, name, hunks=None, mutate=None):
 
 
 def run(work, name, src, width, delay=0, video=0, taps=0, fill=0,
-        mark_at=MARK_AT, lines=LINES):
+        mark_at=MARK_AT, lines=LINES, settle=SETTLE):
     """Compile and run one variant at one line width."""
-    binary = os.path.join(work, "%s-%d-%d-%d-%d-%d-%d-%d"
+    binary = os.path.join(work, "%s-%d-%d-%d-%d-%d-%d-%d-%d"
                           % (name, width, delay, video, taps, lines,
-                             mark_at, fill))
+                             mark_at, fill, settle))
     params = ["-Ptb_osd_align.LINE=%d" % width,
               "-Ptb_osd_align.LINES=%d" % lines,
-              "-Ptb_osd_align.SETTLE=%d" % SETTLE,
+              "-Ptb_osd_align.SETTLE=%d" % settle,
               "-Ptb_osd_align.FRAMES=%d" % FRAMES,
               "-Ptb_osd_align.DELAY=%d" % delay]
     if video:
@@ -477,8 +494,55 @@ def say(line):
     sys.stdout.flush()
 
 
+def check_rows(work, head_src, stage_src, rows, problems):
+    """The height model, at every frame height in `rows` and on both trees."""
+    for lines in rows:
+        frame = run(work, "rows-%d" % lines, head_src, ROWS_WIDTH,
+                    lines=lines)
+        bench_ok(frame, "a %d-line frame" % lines, problems)
+        osd_rows(frame, lines, "a %d-line frame" % lines, problems)
+    # why two drawn frames and not one: `f1` flips at every frame end and the
+    # module shifts the enable only on the frames where the old `f1` is low,
+    # so an enable can reach the pixels on every other frame at most. One
+    # settle frame puts the command on the qualifying parity and two put it
+    # on the other, so the same bench with one settle frame more must draw
+    # exactly one frame. The parity is the claim; the count is its symptom.
+    odd = run(work, "rows-settle2", head_src, ROWS_WIDTH, lines=LINES,
+              settle=SETTLE + 1)
+    bench_ok(odd, "one frame of settle more", problems)
+    drawn = drawn_frames(odd, LINES)
+    if len(drawn) != 1:
+        problems.append("one frame of settle more draws %d frame(s), not"
+                        " one: the drawn frames are not paired by the"
+                        " enable's parity" % len(drawn))
+        say("FAIL one frame of settle more: draws %r" % drawn)
+    else:
+        say("ok   one frame of settle more draws one frame (%d), because the"
+            " enable only shifts on every other frame" % drawn[0])
+    # the same rows on the ladder's file, where the cut adds one flop: the
+    # tall frame and the last frame that doubles the OSD up
+    for lines in (TALL, 2 * osd_height()):
+        what = "the ladder's rows at %d" % lines
+        stage_rows = run(work, "stage-rows-%d" % lines, stage_src,
+                         ROWS_WIDTH, lines=lines)
+        bench_ok(stage_rows, what, problems)
+        osd_rows(stage_rows, lines, what, problems)
+
+
+def finish(problems):
+    """The verdict, from the problems every check appended to."""
+    if problems:
+        for p in problems:
+            say("check_osd_align: %s" % p)
+        say("check_osd_align: FAIL")
+        return 1
+    say("check_osd_align: PASS")
+    return 0
+
+
 def main():
     keep = "--keep" in sys.argv
+    rows_only = "--rows" in sys.argv
     rows = QUICK_ROWS if "--quick" in sys.argv else ROWS
     work = tempfile.mkdtemp(prefix="osd-align-")
     say("work: %s" % work)
@@ -487,6 +551,10 @@ def main():
         hunks = cut_hunks()
         head_src = build(work, "head")
         stage_src = build(work, "stage", hunks)
+
+        if rows_only:
+            check_rows(work, head_src, stage_src, rows, problems)
+            return finish(problems)
 
         edges = {}
         head512 = None
@@ -570,19 +638,7 @@ def main():
         # 128 is the last frame that takes the module's `half` branch and 129
         # the first that does not, so the pair pins the comparison itself and
         # not only the two states on either side of it.
-        for lines in rows:
-            frame = run(work, "rows-%d" % lines, head_src, ROWS_WIDTH,
-                        lines=lines)
-            bench_ok(frame, "a %d-line frame" % lines, problems)
-            osd_rows(frame, lines, "a %d-line frame" % lines, problems)
-        # the same rows on the ladder's file, where the cut adds one flop:
-        # the tall frame and the last frame that doubles the OSD up
-        for lines in (TALL, 2 * osd_height()):
-            what = "the ladder's rows at %d" % lines
-            stage_rows = run(work, "stage-rows-%d" % lines, stage_src,
-                             ROWS_WIDTH, lines=lines)
-            bench_ok(stage_rows, what, problems)
-            osd_rows(stage_rows, lines, what, problems)
+        check_rows(work, head_src, stage_src, rows, problems)
 
         # the picture under the overlay: every run above drives din at zero,
         # which cannot tell an overlay drawn over video from one drawn over
@@ -803,13 +859,7 @@ def main():
         if not keep:
             shutil.rmtree(work, ignore_errors=True)
 
-    if problems:
-        for p in problems:
-            say("check_osd_align: %s" % p)
-        say("check_osd_align: FAIL")
-        return 1
-    say("check_osd_align: PASS")
-    return 0
+    return finish(problems)
 
 
 if __name__ == "__main__":
