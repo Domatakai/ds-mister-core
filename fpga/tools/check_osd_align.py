@@ -59,13 +59,15 @@ that -- so 128/129 pin the `half` comparison, 319/320 pin `v_cnt < 320`,
 five lines per row. 480 and 960 sit inside the ladder at two and four. The
 rows depend on `v_cnt`, not on the line width, so they run at 320 wide.
 `--quick` asks only 60, 319 and 320 -- the `half` branch and both sides of
-`v_cnt < 320` -- and cannot see 129, 480, 639/640, 960, 1279/1280 or any
-step above the first, so it is not the release gate. The drawn frames are asserted too: the last
-two of the bench's `SETTLE + FRAMES`, and one settle frame later exactly
-one frame, which is `f1`'s parity showing itself -- the enable only shifts
-on the frames where the old `f1` is low. The ladder's file draws the same rows at 260 and at 128, and
-`OSD_COLOR` is swept over all eight values on a dark level, where each value
-has its own composite, so every colour bit is checked on its own. The
+`v_cnt < 320` -- and cannot see 129, 260, 480, 639/640, 960, 1279/1280 or
+any step above the first, so it is not the release gate. The drawn frames
+are asserted too: the last two of the bench's `SETTLE + FRAMES`, and with
+one settle frame more exactly one, at `SETTLE + FRAMES + 1` in that run's
+numbering -- `f1`'s parity showing itself, since the enable only shifts on
+the frames where the old `f1` is low. The ladder's file draws the same rows
+at 260 and at 128, and `OSD_COLOR` is swept over all eight values on a dark
+level, where each value has its own composite, so every colour bit is
+checked on its own. The
 distance between the bar and the overlay is the claim: it is the same in the
 tree, in the tree one clock late -- which is the ladder's shape -- and in the
 ladder's own file, so the whole-stream delay leaves it where the tree has it.
@@ -511,13 +513,14 @@ def check_rows(work, head_src, stage_src, rows, problems):
               settle=SETTLE + 1)
     bench_ok(odd, "one frame of settle more", problems)
     drawn = drawn_frames(odd, LINES)
-    if len(drawn) != 1:
-        problems.append("one frame of settle more draws %d frame(s), not"
-                        " one: the drawn frames are not paired by the"
-                        " enable's parity" % len(drawn))
-        say("FAIL one frame of settle more: draws %r" % drawn)
+    want = [SETTLE + 1 + FRAMES]
+    if drawn != want:
+        problems.append("one frame of settle more draws %r, not the frame"
+                        " the enable's parity leaves, %r" % (drawn, want))
+        say("FAIL one frame of settle more: draws %r, expected %r"
+            % (drawn, want))
     else:
-        say("ok   one frame of settle more draws one frame (%d), because the"
+        say("ok   one frame of settle more draws only frame %d, because the"
             " enable only shifts on every other frame" % drawn[0])
     # the same rows on the ladder's file, where the cut adds one flop: the
     # tall frame and the last frame that doubles the OSD up
@@ -759,17 +762,17 @@ def main():
                 " at column %d, not %d"
                 % (early_rows[0]["first"], starts["edge"]))
 
-        filled = run(work, "video-fill", head_src, WIDTHS[0], video=VIDEO,
-                     fill=1)
-        bench_ok(filled, "a picture level under the whole overlay", problems)
-        picture_fill(filled, composite(VIDEO, colour),
-                     "a picture level under the whole overlay", problems)
-        stage_fill = run(work, "stage-fill", stage_src, WIDTHS[0],
-                         video=VIDEO, fill=1)
-        bench_ok(stage_fill, "the same level under the ladder's overlay",
-                 problems)
-        picture_fill(stage_fill, composite(VIDEO, colour),
-                     "the same level under the ladder's overlay", problems)
+        # a picture level under the whole overlay, on the tree and on the
+        # ladder's file: the low five bits of the picture survive inside the
+        # overlay and every pixel outside it is still the level
+        for src, name, what in (
+                (head_src, "video-fill",
+                 "a picture level under the whole overlay"),
+                (stage_src, "stage-fill",
+                 "the same level under the ladder's overlay")):
+            filled = run(work, name, src, WIDTHS[0], video=VIDEO, fill=1)
+            bench_ok(filled, what, problems)
+            picture_fill(filled, composite(VIDEO, colour), what, problems)
 
         # the colour bits: `OSD_COLOR` is three bits, one per channel, so all
         # eight values must give a dark picture eight different composites.

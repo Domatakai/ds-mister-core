@@ -1435,9 +1435,12 @@ compile that is never run.
 `python fpga/tools/preflight.py` is the gate in front of a push. It runs
 the checkers and each one's cases, and without `--fast` the whole bench
 suite behind them -- twelve minutes or so on this machine, and no Quartus
-anywhere in it. Installed as the repository's pre-push hook, with
-`exec python fpga/tools/preflight.py --fast`, it fails the push rather
-than letting a stale figure or an unwired bench through.
+anywhere in it. The guards include the OSD bench's row model
+(`check_osd_align.py --rows --quick`: three frame heights and the enable's
+parity, about 45 s), so a `v_cnt` threshold that moves fails the push even
+when nobody runs the whole bench. Installed as the repository's pre-push
+hook, with `exec python fpga/tools/preflight.py --fast`, it fails the push
+rather than letting a stale figure or an unwired bench through.
 
 `python fpga/tools/doc_report_check.py --dir <build>` is the same idea for
 figures that need Quartus: it reads one finished build's reports and

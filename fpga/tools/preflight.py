@@ -5,7 +5,8 @@ Nothing here needs Quartus or the board, so it can run on any machine that
 has iverilog. Two modes:
 
   python tools/preflight.py          # the guards and the whole suite
-  python tools/preflight.py --fast   # the guards only, seconds not minutes
+  python tools/preflight.py --fast   # the guards only, about a minute: one
+                                     # of them is the OSD's row model
 
 Installing it as this repository's pre-push hook:
 
@@ -32,6 +33,10 @@ GUARDS = [
     ("test_area_audit.py", []),
     ("area_audit.py", ["--check-shipped"]),
     ("test_bump_build_id.py", []),
+    # the row model is the one bench cheap enough to sit in the guards: three
+    # frame heights and the enable's parity, 43 s, and a threshold change in
+    # sys/osd.v is what it catches
+    ("check_osd_align.py", ["--rows", "--quick"]),
 ]
 
 
