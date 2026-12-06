@@ -52,7 +52,8 @@ def clock(line_type, name, slack, tns):
             % (line_type, name, slack, tns))
 
 
-EMU = "emu|u_pll|pll_inst|altera_pll_i|general[0].gpll~PLL_OUTPUT_COUNTER|divclk"
+EMU = ("emu|u_pll|pll_inst|altera_pll_i|general[0].gpll~"
+       "PLL_OUTPUT_COUNTER|divclk")
 HDMI = ("pll_hdmi|pll_hdmi_inst|altera_pll_i|cyclonev_pll|"
         "counter[0].output_counter|divclk")
 
@@ -66,7 +67,8 @@ def fit(dirpath, labs="4,125", alms="37,668", regs="33,043", setup="-8.907",
     os.makedirs(out)
     io.open(os.path.join(out, "NDS.fit.rpt"), "wb").write(
         ("Fitter was successful. 0 errors, 18 warnings\n"
-         "    ; Total LABs:  partially or completely used  ; %s / 4,191 ; 98 %% ;\n"
+         "    ; Total LABs:  partially or completely used  ; "
+         "%s / 4,191 ; 98 %% ;\n"
          "    ; Logic utilization (in ALMs)     ; %s / 41,910 ( 90 %% ) ;\n"
          "    ; Total registers                 ; %s ;\n"
          % (labs, alms, regs)).replace(chr(10), EOL).encode("utf-8"))
@@ -81,8 +83,10 @@ def fit(dirpath, labs="4,125", alms="37,668", regs="33,043", setup="-8.907",
          "set_global_assignment -name SYNTH_TIMING_DRIVEN_SYNTHESIS %s\n"
          "set_global_assignment -name PLACEMENT_EFFORT_MULTIPLIER %s\n"
          "set_global_assignment -name NUM_PARALLEL_PROCESSORS %s\n"
-         "set_global_assignment -name PHYSICAL_SYNTHESIS_REGISTER_RETIMING %s\n"
-         % (seed, tds, effort, procs, retiming)).replace(chr(10), EOL).encode("utf-8"))
+         "set_global_assignment -name PHYSICAL_SYNTHESIS_"
+         "REGISTER_RETIMING %s\n"
+         % (seed, tds, effort, procs,
+            retiming)).replace(chr(10), EOL).encode("utf-8"))
     return dirpath
 
 
@@ -117,10 +121,12 @@ def write_qsf(root, name, seed="2", tds="OFF", effort="8.0", procs="ALL",
               retiming="ON"):
     return write(root, name,
                  "set_global_assignment -name SEED %s\n"
-                 "set_global_assignment -name SYNTH_TIMING_DRIVEN_SYNTHESIS %s\n"
+                 "set_global_assignment -name "
+                 "SYNTH_TIMING_DRIVEN_SYNTHESIS %s\n"
                  "set_global_assignment -name PLACEMENT_EFFORT_MULTIPLIER %s\n"
                  "set_global_assignment -name NUM_PARALLEL_PROCESSORS %s\n"
-                 "set_global_assignment -name PHYSICAL_SYNTHESIS_REGISTER_RETIMING %s\n"
+                 "set_global_assignment -name PHYSICAL_SYNTHESIS_"
+                 "REGISTER_RETIMING %s\n"
                  % (seed, tds, effort, procs, retiming))
 
 
@@ -130,7 +136,8 @@ def shipped(root, folder="fits/shipped", doc="AREA.md"):
 
 
 def ledger_of(root, path="reports/fits.csv"):
-    with io.open(os.path.join(root, path), encoding="utf-8", newline="") as handle:
+    with io.open(os.path.join(root, path), encoding="utf-8",
+                 newline="") as handle:
         return list(csv.DictReader(handle))
 
 
@@ -410,8 +417,10 @@ def main():
     root = new()
     one = fit(os.path.join(root, "fits", "one"))
     two = fit(os.path.join(root, "fits", "two"), labs="4,096")
-    write(root, "/".join(["fits", "one", "rtl", "core.sv"]), "module core; endmodule\n")
-    write(root, "/".join(["fits", "two", "rtl", "core.sv"]), "module core; endmodule\n")
+    write(root, "/".join(["fits", "one", "rtl", "core.sv"]),
+          "module core; endmodule\n")
+    write(root, "/".join(["fits", "two", "rtl", "core.sv"]),
+          "module core; endmodule\n")
     run(root, "--record", one, "--ledger", "reports/fits.csv")
     run(root, "--record", two, "--ledger", "reports/fits.csv")
     rows = ledger_of(root)
@@ -420,7 +429,8 @@ def main():
     check("two builds of one design share a tree id",
           rows[0]["tree"] == rows[1]["tree"], rows)
 
-    write(root, "/".join(["fits", "two", "rtl", "core.sv"]), "module core (input a); endmodule\n")
+    write(root, "/".join(["fits", "two", "rtl", "core.sv"]),
+          "module core (input a); endmodule\n")
     run(root, "--record", two, "--ledger", "reports/fits.csv")
     rows = ledger_of(root)
     check("a one-word edit is a different tree",
@@ -428,9 +438,11 @@ def main():
 
     root = new()
     build = fit(os.path.join(root, "fits", "shipped"))
-    write(root, "/".join(["fits", "shipped", "rtl", "core.sv"]), "module core; endmodule\n")
+    write(root, "/".join(["fits", "shipped", "rtl", "core.sv"]),
+          "module core; endmodule\n")
     write_qsf(root, "qsf/NDS.qsf")
-    write(root, "/".join(["qsf", "rtl", "core.sv"]), "module core; endmodule\n")
+    write(root, "/".join(["qsf", "rtl", "core.sv"]),
+          "module core; endmodule\n")
     write(root, "AREA.md", document(SHIPPED_ROW, header=SHIPPED_HEAD))
     run(root, "--record", build, "--ledger", "reports/fits.csv")
     add_seed(root, "6", "-0.526")
@@ -438,7 +450,8 @@ def main():
     check("a fit of the same tree opens the gate",
           rc == 0 and "on tree" in out, out)
 
-    write(root, "/".join(["qsf", "rtl", "core.sv"]), "module core (input a); endmodule\n")
+    write(root, "/".join(["qsf", "rtl", "core.sv"]),
+          "module core (input a); endmodule\n")
     rc, out = shipped(root, folder="qsf")
     check("a fit of another tree does not stand in",
           rc == 1 and "from tree" in out, out)
@@ -458,7 +471,8 @@ def main():
           rc == 0 and "matches shipped" in out, out)
 
     strip_trees(root)
-    rc, out = run(root, "--bind-tree", "nowhere", "--ledger", "reports/fits.csv")
+    rc, out = run(root, "--bind-tree", "nowhere", "--ledger",
+                  "reports/fits.csv")
     check("a row whose build is gone stays unbound",
           rc == 0 and "2 left unbound" in out, out)
 
@@ -473,7 +487,8 @@ def main():
           "set_global_assignment -name SYNTH_TIMING_DRIVEN_SYNTHESIS OFF\n"
           "set_global_assignment -name PLACEMENT_EFFORT_MULTIPLIER 8.0\n"
           "set_global_assignment -name NUM_PARALLEL_PROCESSORS ALL\n"
-          "set_global_assignment -name PHYSICAL_SYNTHESIS_REGISTER_RETIMING ON\n")
+          "set_global_assignment -name PHYSICAL_SYNTHESIS_"
+          "REGISTER_RETIMING ON\n")
     run(root, "--record", one, "--ledger", "reports/fits.csv")
     run(root, "--record", two, "--ledger", "reports/fits.csv")
     rows = ledger_of(root)
