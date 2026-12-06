@@ -83,6 +83,43 @@ def steps(readme):
     return named
 
 
+MAX_CAP = 900
+
+
+def cap_of(command):
+    """A step's own time cap, from a `# cap N` comment on its line.
+
+    The cap has to fit the step's work: one bench here is five and a half
+    minutes, five times what a hung bench needs to be caught. It is read
+    from the line the step is written on, so the number sits beside the
+    command it applies to. A cap past `MAX_CAP` is refused rather than
+    honoured: a typo like `# cap 60000` would hold the suite for most of a
+    day, and a step that really needs that long is not a bench.
+    """
+    found = re.search(r"#\s*cap\s+(\d+)\b", command)
+    if not found:
+        return None
+    cap = int(found.group(1))
+    if cap < 1:
+        raise SystemExit("run_benches: '# cap %d' is not a time" % cap)
+    if cap > MAX_CAP:
+        raise SystemExit("run_benches: '# cap %d' is longer than the %d s"
+                         " a step may take" % (cap, MAX_CAP))
+    return cap
+
+
+def check_caps(named):
+    """Read every step's own cap before any bench runs.
+
+    `cap_of` is the parse and the ceiling; asking it about all the steps up
+    front means a typo in a step that `--only` would have skipped still
+    stops the run in milliseconds, rather than after the benches written
+    ahead of it, or not at all.
+    """
+    for _name, cc, _run in named:
+        cap_of(cc)
+
+
 def verdicts(text):
     found = re.findall(r"^\s*TB\s+(\S+).*?\b(PASS|FAIL)\s*$", text, re.M)
     found += re.findall(r"^\s*(tb_\S+?):\s*(PASS|FAIL)", text, re.M)
@@ -105,21 +142,23 @@ def main():
     logs = os.path.join(tempfile.gettempdir(), "benchlogs")
     os.makedirs(logs, exist_ok=True)
 
+    named = steps("README.md")
+    check_caps(named)
     total, failed, passed = 0, 0, 0
-    for name, cc, run in steps("README.md"):
+    for name, cc, run in named:
         if a.only and a.only not in name:
             continue
         total += 1
-        # a step that is legitimately long says so on its own line, since a
-        # cap that fits the OSD bench is five times what a hung bench needs
-        cap = re.search(r"#\s*cap\s+(\d+)", cc)
-        limit = int(cap.group(1)) if cap else a.max_seconds
+        own = cap_of(cc)
+        limit = a.max_seconds if own is None else own
         c = bench_guard.run(cc, os.path.join(logs, name + ".cc.log"),
                             a.min_free, limit, min_commit_mb=a.min_commit)
         r = None
         if c.ok and run:
+            # the cap belongs to the step, not to each of its commands
+            left = max(1, int(limit - c.seconds))
             r = bench_guard.run(run, os.path.join(logs, name + ".run.log"),
-                                a.min_free, limit, min_commit_mb=a.min_commit)
+                                a.min_free, left, min_commit_mb=a.min_commit)
         text = ""
         for f in (os.path.join(logs, name + ".cc.log"), os.path.join(logs, name + ".run.log")):
             if os.path.exists(f):

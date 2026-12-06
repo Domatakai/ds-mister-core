@@ -5,9 +5,9 @@ Nothing here needs Quartus or the board, so it can run on any machine that
 has iverilog. Two modes:
 
   python tools/preflight.py          # the guards and the whole suite
-  python tools/preflight.py --fast   # the guards only, about two and a
-                                     # half minutes: the OSD bench's two
-                                     # halves are most of it
+  python tools/preflight.py --fast   # the guards only, about three
+                                     # minutes: the OSD bench is most
+                                     # of it
 
 Installing it as this repository's pre-push hook:
 
@@ -31,6 +31,7 @@ GUARDS = [
     ("test_check_docs.py", []),
     ("test_check_memmap.py", []),
     ("test_check_benches.py", []),
+    ("test_run_benches.py", []),
     ("test_area_audit.py", []),
     ("area_audit.py", ["--check-shipped"]),
     ("test_bump_build_id.py", []),

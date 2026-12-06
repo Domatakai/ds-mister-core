@@ -226,6 +226,12 @@ def main():
     # each tap's bar sits `taps` columns further back, so the ladder fills,
     # and there is nothing to subtract it from. The fake's mask run is clean,
     # so the guard's own problem is the only one either way.
+    #
+    # No shipped tree reaches this state. Measured: with the picture delayed
+    # by one register in a copy of sys/osd.v, all four bars -- the still one
+    # and the three taps -- shift one column (mfirst 42, 43, 44, 45 against
+    # the columns the bar is due at), the ladder stays empty, and the guard
+    # does not fire. It is a caller's contract, not a design state.
     def fake_bar(work, name, src, width, delay=0, video=0, taps=0, fill=0,
                  mark_at=M.MARK_AT, settle=None, lines=None):
         if name == "control-mask":
