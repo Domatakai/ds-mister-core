@@ -51,13 +51,16 @@ is still the bar. A third, at column 200, is wholly inside the overlay and
 must leave no picture pixel at all. The picture's one-column lag is `PIC_LAG`
 in the bench, printed once per run and read here, so the two files cannot
 drift apart. The rows are asked too: the bench runs at 60, 128, 129, 260,
-319, 320, 480, 639, 640 and 960 lines, and the overlay must cover one
-contiguous centred run, half as many rows at two per line in a frame no
-taller than twice its height and all of them one per line above that -- so
-128/129 pin the `half` comparison, 319/320 pin `v_cnt < 320`, 639/640 the
-next one, and 480 and 960 sit inside the multiscan ladder at two and four
-lines per row. The rows depend on `v_cnt`, not on the line
-width, so they run at 320 wide. The drawn frames are asserted too: the last
+319, 320, 480, 639, 640, 960, 1279 and 1280 lines, and the overlay must
+cover one contiguous centred run, half as many rows at two per line in a
+frame no taller than twice its height and all of them one per line above
+that -- so 128/129 pin the `half` comparison, 319/320 pin `v_cnt < 320`,
+639/640 the third, and 1279/1280 the branch above all four thresholds, at
+five lines per row. 480 and 960 sit inside the ladder at two and four. The
+rows depend on `v_cnt`, not on the line width, so they run at 320 wide.
+`--quick` asks only 60, 319 and 320 -- the `half` branch and both sides of
+`v_cnt < 320` -- and cannot see 129, 480, 639/640, 960, 1279/1280 or any
+step above the first, so it is not the release gate. The drawn frames are asserted too: the last
 two of the bench's `SETTLE + FRAMES`. The ladder's file draws the same rows at 260 and at 128, and
 `OSD_COLOR` is swept over all eight values on a dark level, where each value
 has its own composite, so every colour bit is checked on its own. The
@@ -73,6 +76,7 @@ rejected, or the check is not looking at the pixels.
 
   python tools/check_osd_align.py
   python tools/check_osd_align.py --keep      # leave the build tree behind
+  python tools/check_osd_align.py --quick     # three row frames, not twelve
 """
 
 import io
@@ -96,6 +100,10 @@ TALL = 260            # tall enough for one OSD row per line, 64 of them
 WIDE = 480            # tall enough to take the multiscan 1 branch
 ROWS_WIDTH = 320      # the rows do not depend on the line width, and 320
                       # wide is a third less simulation than 512
+ROWS = (LINES, 128, 129, TALL, 319, 320, WIDE, 639, 640, 960, 1279, 1280)
+QUICK_ROWS = (LINES, 319, 320)    # what --quick still asks of the rows: the
+                                  # `half` branch and both sides of the
+                                  # first threshold, for less than 960 alone
 SETTLE = 1            # frames before the menu is enabled, in the bench
 FRAMES = 4            # frames the menu registers run for, in the bench
 
@@ -471,6 +479,7 @@ def say(line):
 
 def main():
     keep = "--keep" in sys.argv
+    rows = QUICK_ROWS if "--quick" in sys.argv else ROWS
     work = tempfile.mkdtemp(prefix="osd-align-")
     say("work: %s" % work)
     problems = []
@@ -561,7 +570,7 @@ def main():
         # 128 is the last frame that takes the module's `half` branch and 129
         # the first that does not, so the pair pins the comparison itself and
         # not only the two states on either side of it.
-        for lines in (LINES, 128, 129, TALL, 319, 320, WIDE, 639, 640, 960):
+        for lines in rows:
             frame = run(work, "rows-%d" % lines, head_src, ROWS_WIDTH,
                         lines=lines)
             bench_ok(frame, "a %d-line frame" % lines, problems)
@@ -631,66 +640,68 @@ def main():
                                 " overlay: %d, was %d" % (gap_stage, gap))
                 say("FAIL the cut moved the picture relative to the overlay")
 
-        # a bar that starts inside the overlay: the pixels the overlay covers
-        # become the composite, the ones past its right edge stay video, and
-        # the overlay it crosses is checked by `vary`, so a design that let
-        # the bar pass through the overlay would fail here.
-        edge = run(work, "video-edge", head_src, WIDTHS[0], video=VIDEO,
-                   mark_at=EDGE_AT)
-        bench_ok(edge, "a bar across the overlay's right edge", problems)
-        gap_edge = picture_bar(edge, wanted,
-                               "a bar across the overlay's right edge",
-                               problems, mark_at=EDGE_AT)
-        if gap_edge is not None:
-            rows = [r for r in picture(edge["out"]) if r["osd"]]
-            lo = EDGE_AT + edge["lag"]
-            over = max(0, min(lo + MARK_W - 1, rows[0]["last"])
-                       - max(lo, rows[0]["first"]) + 1)
-            say("ok   a bar across the overlay's right edge: %d of its %d"
-                " pixels are %06x under the overlay, the other %d are still"
-                " %06x" % (over, MARK_W, wanted, MARK_W - over, VIDEO))
+        # a bar that starts inside the overlay and a band wholly inside it:
+        # what the overlay covers is the composite, what it does not is still
+        # video, and the band leaves no video at all -- which is the one case
+        # where the bench must report no MARK pixel rather than a bar
+        # narrower than MARK_W. Both are asked of the tree and of the ladder's
+        # file, and the distance each keeps from the overlay is the one number
+        # here that crosses sources, so the cut must not move it.
+        pictures = {}
+        starts = {}
+        for src, prefix, owner in ((head_src, "video", "a "),
+                                   (stage_src, "stage", "the ladder's ")):
+            for tag, at, what in (
+                    ("edge", EDGE_AT, "bar across the overlay's right edge"),
+                    ("band", BAND_AT, "band inside the overlay")):
+                label = owner + what
+                row = run(work, "%s-%s" % (prefix, tag), src, WIDTHS[0],
+                          video=VIDEO, mark_at=at)
+                bench_ok(row, label, problems)
+                got = picture_bar(row, wanted, label, problems, mark_at=at)
+                if got is None:
+                    continue
+                if tag in pictures and got != pictures[tag]:
+                    problems.append("%s: the cut moved the picture %d columns"
+                                    " against the overlay; the tree has %d"
+                                    % (label, got - pictures[tag],
+                                       pictures[tag]))
+                    say("FAIL %s: the cut moved the picture against the"
+                        " overlay" % label)
+                    continue
+                pictures[tag] = got
+                drawn = [r for r in picture(row["out"]) if r["osd"]]
+                starts[tag] = drawn[0]["first"]
+                lo = at + row["lag"]
+                over = max(0, min(lo + MARK_W - 1, drawn[0]["last"])
+                           - max(lo, drawn[0]["first"]) + 1)
+                if over == MARK_W:
+                    say("ok   %s: all %d of its pixels are %06x and none"
+                        " survives as video" % (label, MARK_W, wanted))
+                else:
+                    say("ok   %s: %d of its %d pixels are %06x under the"
+                        " overlay, the other %d are still %06x"
+                        % (label, over, MARK_W, wanted, MARK_W - over,
+                           VIDEO))
 
-        # a band wholly inside the overlay: no pixel of it survives as video,
-        # which is the one case where the bench must report no MARK pixel at
-        # all rather than a bar narrower than MARK_W.
-        band = run(work, "video-band", head_src, WIDTHS[0], video=VIDEO,
-                   mark_at=BAND_AT)
-        bench_ok(band, "a band inside the overlay", problems)
-        gap_band = picture_bar(band, wanted, "a band inside the overlay",
-                               problems, mark_at=BAND_AT)
-        if gap_band is not None:
-            say("ok   a band inside the overlay: all %d of its pixels are"
-                " %06x and none survives as video" % (MARK_W, wanted))
-
-        # the same two pictures on the ladder's file: the cut adds a flop to
-        # the compare, so the line must read as the tree's does -- and the
-        # distance between the bar and the overlay, which is the only number
-        # here that crosses sources, must not move.
-        for name, at, what, want in (
-                ("stage-edge", EDGE_AT, "the ladder's bar across the edge",
-                 gap_edge),
-                ("stage-band", BAND_AT, "the ladder's band inside",
-                 gap_band)):
-            row = run(work, name, stage_src, WIDTHS[0], video=VIDEO,
-                      mark_at=at)
-            bench_ok(row, what, problems)
-            got = picture_bar(row, wanted, what, problems, mark_at=at)
-            if got is None:
-                continue
-            if want is not None and got != want:
-                problems.append("%s: the cut moved the picture %d columns"
-                                " against the overlay; the tree has %d"
-                                % (what, got - want, want))
-                say("FAIL %s: the cut moved the picture against the overlay"
-                    % what)
-                continue
-            rows = [r for r in picture(row["out"]) if r["osd"]]
-            lo = at + row["lag"]
-            over = max(0, min(lo + MARK_W - 1, rows[0]["last"])
-                       - max(lo, rows[0]["first"]) + 1)
-            say("ok   %s: the overlay starts where it does in the tree, and"
-                " %d of the bar's %d pixels are the composite"
-                % (what, over, MARK_W))
+        # the comparison above is an assertion, so it needs a stage that must
+        # fail it: the cut with the compare a pixel early. One that compared a
+        # run with itself would pass both this and the line above.
+        early = [m for what, m in CONTROL if what == "one pixel early"][0]
+        early_src = build(work, "stage-early", hunks, [early])
+        early_edge = run(work, "stage-early", early_src, WIDTHS[0],
+                         video=VIDEO, mark_at=EDGE_AT)
+        early_rows = [r for r in picture(early_edge["out"]) if r["osd"]]
+        if not early_rows or early_rows[0]["first"] == starts["edge"]:
+            problems.append("control (the stage a pixel early): its overlay"
+                            " starts where the tree's does, so the comparison"
+                            " has no bite")
+            say("FAIL control (the stage one pixel early): the gap did not"
+                " move")
+        else:
+            say("ok   control (the stage one pixel early): its overlay starts"
+                " at column %d, not %d"
+                % (early_rows[0]["first"], starts["edge"]))
 
         filled = run(work, "video-fill", head_src, WIDTHS[0], video=VIDEO,
                      fill=1)

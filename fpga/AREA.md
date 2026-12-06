@@ -6034,25 +6034,27 @@ one, where each OSD row is repeated over that many lines. So the
 runs are 32 rows from line 14 in a 60-line frame, 32 from line 48
 at 128, 64 from line 32 at 129, 64 from line 98 at 260, 64 from line
 127 at 319, 128 from line 96 at 320, 128 from line 176 at 480, 128
-from line 255 at 639, 192 from line 224 at 640 and 256 from line 352
-at 960, which is the
-module's own
+from line 255 at 639, 192 from line 224 at 640, 256 from line 352 at
+960, 256 from line 511 at 1279 and 320 from line 480 at 1280, which is
+the module's own
 `(v_cnt - osd_h) >> 1` read as a line index. The 128/129 pair pins
 `v_cnt <= OSD_HEIGHT << 1`, 319/320 the next one, `v_cnt < 320`, and
-639/640 the third, `v_cnt < 640`, so every
-comparison the module makes is bracketed by two frames. The
-multiscan ladder itself is climbed above them: 480 takes its first
-step at two lines per OSD row, 640 the second at three, and 960 the
-last, `v_cnt < 1280`, at four. So the frames pin both comparisons
-and every multiscan step, not only the states either side.
+639/640 the third, `v_cnt < 640`, so every comparison the module
+makes has a frame on each side of it. The multiscan ladder itself is
+climbed above them: 480 takes its first step at two lines per OSD
+row, 640 the second at three, 960 the third at four, and 1280 the
+branch above all four thresholds at five, with 1279 its last frame
+below them. So the frames pin both comparisons and every multiscan
+step, not only the states either side.
 
 The rows depend on `v_cnt`, not on `dsp_width`, so the row runs use
 a 320-pixel line: at 480 lines that is 25 s of simulation against
 37 at 512, and the columns it draws (33..288) are not what the row
-check asserts. The ladder's file draws the same rows at 260 and at
-128, the same straddling bar and the same hidden band composite
-there as in the tree, and no line outside a run carries the
-overlay.
+check asserts. The full set takes 5m29s here; `--quick`, which asks
+the rows only at 60, 319 and 320 lines, takes 2m09s. The ladder's
+file draws the same rows at 260 and at 128, the same straddling bar
+and the same hidden band composite there as in the tree, and no line
+outside a run carries the overlay.
 
 Which frames draw is asserted too. The bench enables the OSD one
 frame before its last four, the enable shifts through two flops,
@@ -6074,7 +6076,10 @@ picture path masks the low nibble (`nrdout1 <= {din[23:4], 4'b0000}`) is
 rejected. A picture one register late moves the bar one column against
 the overlay, 88 to 87, and two and three registers move it two and
 three (86, 85): a slip between the two is visible, and it is visible in
-the right units.
+the right units. The same cut with the compare a pixel early draws the
+overlay one column left of the tree's (128, not 129), which is what
+keeps the ladder's cross-source comparison from being a run compared
+with itself.
 
 One number places the picture in every one of these checks: `PIC_LAG`
 in the bench, printed once at the start of a run and read by the
