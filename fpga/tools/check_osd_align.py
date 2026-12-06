@@ -306,18 +306,33 @@ def check_pictures(work, head, head_src, stage_src, hunks, problems):
 
 def check_picture_place(work, head, head_src, stage_src, hunks,
                         problems):
-    """Where the picture sits, and how far from the overlay it stays.
+    """Three claims about the picture, each with its own function.
 
-    The bar under the overlay and the same bar one clock late -- the
-    ladder's shape -- must keep the same distance from it, as must the
-    cut's own file, and a bar that starts inside the overlay and a band
-    wholly inside it must both read back as the composite, with the band
-    leaving no MARK pixel at all. The control is a stage that must fail
-    it: the compare a pixel early, whose overlay starts at 128 rather
-    than 129. Returns what the other two claims need.
+    Where it sits and how far the cut keeps it, what the overlay
+    keeps of it at its edges, and the stage that must fail the
+    comparison. Returns the composite and the distance the fill
+    and taps claims need.
     """
     colour = osd_colour()
     wanted = composite(GROUND, colour)
+    gap = check_bar_distance(work, head, head_src, stage_src, wanted,
+                             problems)
+    start_edge = check_bar_shapes(work, head_src, stage_src, wanted,
+                                  problems)
+    check_early_control(work, head_src, hunks, start_edge, problems)
+    return colour, wanted, gap
+
+
+def check_bar_distance(work, head, head_src, stage_src, wanted,
+                       problems):
+    """How far the bar stays from the overlay, across sources.
+
+    The bar under the overlay and the same bar one clock late -- the
+    ladder's shape -- must keep the same distance from it, as must
+    the cut's own file. The whole-stream delay moves the picture and
+    `de_out` together, which the bench could not claim while `din` was
+    driven on the sampling edge. Returns the tree's distance.
+    """
     still = run(work, "video", head_src, WIDTHS[0], video=VIDEO)
     bench_ok(still, "the picture under the overlay", problems)
     gap = picture_bar(still, wanted, "the picture under the overlay",
@@ -370,6 +385,19 @@ def check_picture_place(work, head, head_src, stage_src, hunks,
                             " overlay: %d, was %d" % (gap_stage, gap))
             say("FAIL the cut moved the picture relative to the overlay")
 
+    return gap
+
+
+def check_bar_shapes(work, head_src, stage_src, wanted, problems):
+    """A bar across the overlay's edge, and a band wholly inside it.
+
+    What the overlay covers is the composite and what it does not is
+    still video; the band leaves no video at all, the one case where
+    the bench must report no MARK pixel rather than a bar narrower
+    than MARK_W. Both are asked of the tree and of the ladder's file,
+    and the distance each keeps from the overlay is the one number
+    here that crosses sources. Returns the tree's overlay start.
+    """
     # a bar that starts inside the overlay and a band wholly inside it:
     # what the overlay covers is the composite, what it does not is still
     # video, and the band leaves no video at all -- which is the one case
@@ -415,6 +443,16 @@ def check_picture_place(work, head, head_src, stage_src, hunks,
                     % (label, over, MARK_W, wanted, MARK_W - over,
                        VIDEO))
 
+    return start_edge
+
+
+def check_early_control(work, head_src, hunks, start_edge, problems):
+    """The stage that must fail the comparison, and does.
+
+    The cut with the compare a pixel early: one that compared a run
+    with itself would pass this and the claim above, so the overlay
+    must start at 128 here and at 129 in the tree.
+    """
     # the comparison above is an assertion, so it needs a stage that must
     # fail it: the cut with the compare a pixel early. One that compared a
     # run with itself would pass both this and the line above.
@@ -433,8 +471,6 @@ def check_picture_place(work, head, head_src, stage_src, hunks,
         say("ok   control (the stage one pixel early): its overlay starts"
             " at column %d, not %d"
             % (early_rows[0]["first"], start_edge))
-
-    return colour, wanted, gap
 
 
 def check_picture_fill(work, head_src, stage_src, colour, problems):

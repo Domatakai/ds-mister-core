@@ -186,9 +186,16 @@ def main():
     def probe_trace(broken):
         def fake_run(work, name, src, width, delay=0, video=0, taps=0,
                      fill=0, mark_at=M.MARK_AT, settle=None, lines=None):
+            if name.startswith("control"):
+                # a wrong tree must not read like the right one, or the
+                # controls would report problems that mask the fault
+                return {"rows": ["line 1 de 512 osd 256 first 40 last 288"],
+                        "edge": 129, "drawn": 1, "pass": True, "start": 10,
+                        "lag": 1, "out": ""}
             out = {"rows": ["line 1 de %d osd 256 first 33 last 288" % width],
                    "edge": 129 if width == 512 else 193, "drawn": 1,
-                   "pass": True, "start": 10, "lag": 1, "out": ""}
+                   "pass": True, "start": 11 if name == "late" else 10,
+                   "lag": 1, "out": ""}
             if broken == "stage" and name == "stage" and width == 512:
                 out["rows"] = ["line 1 de 512 osd 256 first 34 last 288"]
             if broken == "edge" and width == 640:
@@ -212,8 +219,8 @@ def main():
             ("edge", "an edge fault", "the edge moved"),
             ("delay", "a delay fault", "the delay moved the first de_out")):
         problems = probe_trace(broken)
-        check("%s is rejected" % said,
-              any(wanted in p for p in problems), problems)
+        check("%s is the one rejection" % said,
+              len(problems) == 1 and wanted in problems[0], problems)
 
     # the gate's numbers come from the module, so a threshold that moves in
     # sys/osd.v must move the expectation -- and the old trace must fail
