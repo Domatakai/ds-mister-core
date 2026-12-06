@@ -2418,8 +2418,9 @@ python tools/check_ascal_stage.py --modes gapped --gap-len 2,3 \
 #     inside it and a band that is hidden by it -- one, two and three
 #     registers on that picture must each move it one column against
 #     the overlay, the overlay's rows must be one centred run in short,
-#     tall and 128/129-line frames, and all eight OSD_COLOR values must
-#     give their own composite
+#     tall, 128/129-line, 319/320-line and 480-line frames and on the
+#     last two frames of a run, and all eight OSD_COLOR values must give
+#     their own composite
 python tools/check_osd_align.py
 ```
 

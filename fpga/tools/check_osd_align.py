@@ -50,11 +50,14 @@ within one bar: what the overlay covers is the composite, what it does not
 is still the bar. A third, at column 200, is wholly inside the overlay and
 must leave no picture pixel at all. The picture's one-column lag is `PIC_LAG`
 in the bench, printed once per run and read here, so the two files cannot
-drift apart. The rows are asked too: the bench runs at 60, 128, 129 and 260
-lines, and the overlay must cover one contiguous centred run, half as many
-rows at two per line in a frame no taller than twice its height and all of
-them one per line above that -- so 128 and 129 together pin the comparison
-itself. The ladder's file draws the same rows at 260 and at 128, and
+drift apart. The rows are asked too: the bench runs at 60, 128, 129, 260,
+319, 320 and 480 lines, and the overlay must cover one contiguous centred
+run, half as many rows at two per line in a frame no taller than twice its
+height and all of them one per line above that -- so 128/129 pin the `half`
+comparison, 319/320 the multiscan one, and 480 the first multiscan step,
+where each row is two lines. The rows depend on `v_cnt`, not on the line
+width, so they run at 320 wide. The drawn frames are asserted too: the last
+two of the bench's `SETTLE + FRAMES`. The ladder's file draws the same rows at 260 and at 128, and
 `OSD_COLOR` is swept over all eight values on a dark level, where each value
 has its own composite, so every colour bit is checked on its own. The
 distance between the bar and the overlay is the claim: it is the same in the
@@ -78,6 +81,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 
 FPGA = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OSD = os.path.join(FPGA, "sys", "osd.v")
@@ -88,6 +92,11 @@ WIDTHS = [512, 640]
 SHIFT = (WIDTHS[1] - WIDTHS[0]) // 2
 LINES = 60            # the frame the bench runs unless a check needs taller
 TALL = 260            # tall enough for one OSD row per line, 64 of them
+WIDE = 480            # tall enough to take the multiscan 1 branch
+ROWS_WIDTH = 320      # the rows do not depend on the line width, and 320
+                      # wide is a third less simulation than 512
+SETTLE = 1            # frames before the menu is enabled, in the bench
+FRAMES = 4            # frames the menu registers run for, in the bench
 
 
 VIDEO = 0xFFFFFF      # the bar the video runs drive into din
@@ -133,6 +142,11 @@ def osd_height():
     if not found:
         sys.exit("check_osd_align: no OSD_HEIGHT in %s" % OSD)
     return int(found.group(1))
+
+
+def osd_thresholds():
+    """The module's `v_cnt` comparison points, which pick the multiscan."""
+    return [int(x) for x in re.findall(r"\bv_cnt\s*<\s*(\d+)", read(OSD))]
 
 
 def composite(video, colour):
@@ -268,7 +282,7 @@ def osd_rows(result, lines, what, problems):
     read as a line index, and no line outside a run carries the overlay.
     """
     rows = []
-    for line in result["out"].splitlines():
+    for line in result["rows"]:
         m = ROW.match(line.strip())
         if m:
             rows.append((int(m.group(1)), int(m.group(3)),
@@ -279,7 +293,13 @@ def osd_rows(result, lines, what, problems):
         say("FAIL %s: no line carried the overlay" % what)
         return
     rows_h = osd_height()
-    height = rows_h if lines > 2 * rows_h else rows_h // 2
+    if lines <= 2 * rows_h:
+        # the `half` branch: two OSD rows per line, so half as many lines
+        height = rows_h // 2
+    else:
+        # multiscan k repeats each OSD row over k+1 lines
+        step = len([t for t in osd_thresholds() if t <= lines])
+        height = rows_h * (step + 1)
     start = (lines - height) // 2
     runs, begin, prev = [], drawn[0][0], drawn[0][0]
     for li, _, _, _ in drawn[1:]:
@@ -296,6 +316,15 @@ def osd_rows(result, lines, what, problems):
         problems.append("%s: a run is not %d rows from line %d of the frame"
                         % (what, height, start))
         say("FAIL %s: runs %r" % (what, bad[:2]))
+        return
+    # the bench enables the OSD one frame before its last FRAMES, and the
+    # enable shifts through two flops, so the last two frames are drawn
+    drawn_frames = [((r[0] - 1) // lines) + 1 for r in runs]
+    want = [SETTLE + FRAMES - 1, SETTLE + FRAMES]
+    if drawn_frames != want:
+        problems.append("%s: the overlay is drawn on frames %r, not %r"
+                        % (what, drawn_frames, want))
+        say("FAIL %s: frames %r, expected %r" % (what, drawn_frames, want))
         return
     shapes = {(r[1], r[2], r[3]) for r in drawn}
     if len(shapes) != 1 or list(shapes)[0][0] != 256:
@@ -391,6 +420,8 @@ def run(work, name, src, width, delay=0, video=0, taps=0, fill=0,
                              mark_at, fill))
     params = ["-Ptb_osd_align.LINE=%d" % width,
               "-Ptb_osd_align.LINES=%d" % lines,
+              "-Ptb_osd_align.SETTLE=%d" % SETTLE,
+              "-Ptb_osd_align.FRAMES=%d" % FRAMES,
               "-Ptb_osd_align.DELAY=%d" % delay]
     if video:
         params += ["-Ptb_osd_align.MARK=%d" % video,
@@ -448,9 +479,12 @@ def main():
         stage_src = build(work, "stage", hunks)
 
         edges = {}
+        head512 = None
         for width in WIDTHS:
             head = run(work, "head", head_src, width)
             stage = run(work, "stage", stage_src, width)
+            if width == WIDTHS[0]:
+                head512 = head
 
             if not head["pass"]:
                 problems.append("head, %d wide: the bench itself fails" % width)
@@ -497,7 +531,7 @@ def main():
                 say("FAIL the edge moved %d between %d and %d, not %d"
                     % (moved, WIDTHS[0], WIDTHS[1], SHIFT))
 
-        head = run(work, "head", head_src, WIDTHS[0])
+        head = head512       # the width loop already ran this source here
         late = run(work, "late", head_src, WIDTHS[0], delay=1)
         # the late trace is byte-identical to the tree's once the columns are
         # equal, so it has to be shown to be late: the first de_out rise is
@@ -526,20 +560,17 @@ def main():
         # 128 is the last frame that takes the module's `half` branch and 129
         # the first that does not, so the pair pins the comparison itself and
         # not only the two states on either side of it.
-        for lines in (LINES, TALL, 128, 129):
-            if lines == LINES:
-                frame = head
-            else:
-                frame = run(work, "rows-%d" % lines, head_src, WIDTHS[0],
-                            lines=lines)
-                bench_ok(frame, "a %d-line frame" % lines, problems)
+        for lines in (LINES, 128, 129, TALL, 319, 320, WIDE):
+            frame = run(work, "rows-%d" % lines, head_src, ROWS_WIDTH,
+                        lines=lines)
+            bench_ok(frame, "a %d-line frame" % lines, problems)
             osd_rows(frame, lines, "a %d-line frame" % lines, problems)
         # the same rows on the ladder's file, where the cut adds one flop:
         # the tall frame and the last frame that doubles the OSD up
         for lines in (TALL, 2 * osd_height()):
             what = "the ladder's rows at %d" % lines
             stage_rows = run(work, "stage-rows-%d" % lines, stage_src,
-                             WIDTHS[0], lines=lines)
+                             ROWS_WIDTH, lines=lines)
             bench_ok(stage_rows, what, problems)
             osd_rows(stage_rows, lines, what, problems)
 
@@ -643,12 +674,16 @@ def main():
         # eight values must give a dark picture eight different composites.
         # A white picture cannot tell 7 from no overlay at all -- all three
         # bits set makes the composite the picture -- so the sweep uses `DIM`.
-        for n in range(8):
+        def sweep(n):
             src = build(work, "colour-%d" % n, None,
                         [("parameter  OSD_COLOR    =  3'd%d;" % colour,
                           "parameter  OSD_COLOR    =  3'd%d;" % n)])
-            row = run(work, "colour-%d" % n, src, WIDTHS[0], video=DIM,
-                      fill=1)
+            return run(work, "colour-%d" % n, src, WIDTHS[0], video=DIM,
+                       fill=1)
+
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            swept = list(pool.map(sweep, range(8)))
+        for n, row in enumerate(swept):
             what = "OSD_COLOR %d" % n
             bench_ok(row, what, problems)
             picture_fill(row, composite(DIM, n), what, problems, level=DIM)
@@ -657,12 +692,16 @@ def main():
         # of setup, so one register is one column and the second and third
         # must each be one more. Before that setup the first register moved
         # the bar two columns and there was nothing to check but "changed".
+        def tap(taps):
+            return run(work, "video-taps-%d" % taps, head_src, WIDTHS[0],
+                       video=VIDEO, taps=taps)
+
         ladder = {}
-        for taps in (1, 2, 3):
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            tapped = list(pool.map(tap, (1, 2, 3)))
+        for taps, row in zip((1, 2, 3), tapped):
             what = ("the picture %d register%s late"
                     % (taps, "" if taps == 1 else "s"))
-            row = run(work, "video-taps-%d" % taps, head_src, WIDTHS[0],
-                      video=VIDEO, taps=taps)
             bench_ok(row, what, problems)
             moved = picture_bar(row, wanted, what, problems, taps=taps)
             if moved is not None:

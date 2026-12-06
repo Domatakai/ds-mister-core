@@ -51,6 +51,10 @@ module tb_osd_align;
 
 parameter LINE    = 512;      // active clocks per line, so dsp_width
 parameter LINES   = 60;       // active lines per frame
+parameter SETTLE  = 1;        // frames before the menu is enabled: one
+                              // learns dsp_width and starts the enable
+                              // shift; the overlay is drawn on the last two
+                              // of SETTLE + FRAMES frames either way
 parameter FRAMES  = 4;        // the menu registers update every other frame
 parameter OSD_W   = 256;
 parameter DELAY   = 0;        // one clk_video on every input at once: what
@@ -346,7 +350,7 @@ initial begin
 	repeat (4) @(posedge clk_sys);
 
 	vline(LINE);                             // pixsz is X until a line ends
-	frame_run(3);                            // settles v_cnt and osd_en
+	frame_run(SETTLE);                       // settles v_cnt and osd_en
 
 	io_osd = 1;
 	repeat (2) @(posedge clk_sys);

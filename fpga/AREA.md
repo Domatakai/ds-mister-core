@@ -6027,16 +6027,34 @@ the top two. So the bench checks:
 
 Which lines the overlay covers is asked as well. Each drawn frame
 must carry one contiguous run starting at `(lines - height) >> 1`,
-where `height` is the module's `OSD_HEIGHT` (64) or half of it in a
+where `height` is the module's `OSD_HEIGHT` (64), half of it in a
 frame no taller than twice that -- the `half` branch, where
-`osd_vcnt` steps by two. So the runs are 32 rows from line 14 in a
-60-line frame, 32 from line 48 at 128, 64 from line 32 at 129, and
-64 from line 98 at 260, which is the module's own
-`(v_cnt - osd_h) >> 1` read as a line index. The 128/129 pair is
-there because the branch turns on `v_cnt <= OSD_HEIGHT << 1`: the
-pair pins the boundary, not only the two states either side of it.
-The ladder's file draws the same rows at 260 and at 128, and no line
-outside a run carries the overlay.
+`osd_vcnt` steps by two -- and `multiscan + 1` times it in a taller
+one, where each OSD row is repeated over that many lines. So the
+runs are 32 rows from line 14 in a 60-line frame, 32 from line 48
+at 128, 64 from line 32 at 129, 64 from line 98 at 260, 64 from line
+127 at 319, 128 from line 96 at 320, and 128 from line 176 at 480,
+which is the module's own
+`(v_cnt - osd_h) >> 1` read as a line index. The 128/129 pair pins
+`v_cnt <= OSD_HEIGHT << 1` and the 319/320 pair pins the next one,
+`v_cnt < 320`; 480 is inside that branch (`v_cnt < 640`), where each
+OSD row is two lines. So the frames pin the comparisons, not only
+the states either side.
+
+The rows depend on `v_cnt`, not on `dsp_width`, so the row runs use
+a 320-pixel line: at 480 lines that is 25 s of simulation against
+37 at 512, and the columns it draws (33..288) are not what the row
+check asserts. The ladder's file draws the same rows at 260
+and at 128, and no line outside a run carries the overlay.
+
+Which frames draw is asserted too. The bench enables the OSD one
+frame before its last four, the enable shifts through two flops,
+and the overlay is drawn on the last two of the five frames -- 4
+and 5 at every geometry measured. Making that a check is what let
+the settle frames drop from three to one: three was the old
+number, one plus the four menu frames draws the same two frames in
+5/7 of the simulation time, and the frame check would say so if it
+stopped being true.
 
 `OSD_COLOR` is swept too. Its three bits are one per channel, so all
 eight values are built and asked for on a dark level (`080808`),
