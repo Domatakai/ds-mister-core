@@ -517,16 +517,14 @@ def check_picture_fill(work, head_src, stage_src, colour, problems):
 def check_picture_taps(work, head_src, wanted, gap, problems):
     """What a delay and a mask do to the picture.
 
-    The control is a ladder, not a single step: `din` has half a clock
-    of setup, so one register is one column and the second and third
-    must each be one more. The mask is the second control: zeroing the
-    picture's low bits must be rejected, or the check is not looking at
-    the pixels.
+    The control is a ladder, not a single step: `din` has half a clock of
+    setup, so one register is one column and the second and third must each
+    be one more. Before that setup the first register moved the bar two
+    columns and there was nothing to check but "changed". The mask is the
+    second control: zeroing the picture's low bits must be rejected, or the
+    check is not looking at the pixels. It runs whatever the ladder says,
+    since it does not depend on the ladder's reference.
     """
-    # the control is a ladder, not a single step: `din` has half a clock
-    # of setup, so one register is one column and the second and third
-    # must each be one more. Before that setup the first register moved
-    # the bar two columns and there was nothing to check but "changed".
     def tap(taps):
         return run(work, "video-taps-%d" % taps, head_src, WIDTHS[0],
                    video=VIDEO, taps=taps)
@@ -543,22 +541,24 @@ def check_picture_taps(work, head_src, wanted, gap, problems):
             ladder[taps] = moved
     if ladder and gap is None:
         # the taps moved the bar consistently, but the tree's own bar has no
-        # distance to compare them against: say that instead of subtracting
+        # distance to compare them against: say that instead of subtracting.
+        # The mask below still runs -- it is the other control, and a tree
+        # that misbehaved here is exactly when it should be asked.
         problems.append("control: the taps ladder has no distance to read;"
                         " the tree's own bar did not report one")
         say("FAIL control: the taps ladder has no distance to read")
-        return
-    for taps in sorted(ladder):
-        moved = gap - ladder[taps]
-        if moved == taps:
-            say("ok   control: %d register(s) on the picture put the bar"
-                " %d column(s) further from the overlay (%d -> %d)"
-                % (taps, taps, gap, ladder[taps]))
-        else:
-            problems.append("control: %d register(s) on the picture"
-                            " moved the bar %d column(s), not %d"
-                            % (taps, moved, taps))
-            say("FAIL control: the taps ladder")
+    else:
+        for taps in sorted(ladder):
+            moved = gap - ladder[taps]
+            if moved == taps:
+                say("ok   control: %d register(s) on the picture put the"
+                    " bar %d column(s) further from the overlay (%d -> %d)"
+                    % (taps, taps, gap, ladder[taps]))
+            else:
+                problems.append("control: %d register(s) on the picture"
+                                " moved the bar %d column(s), not %d"
+                                % (taps, moved, taps))
+                say("FAIL control: the taps ladder")
 
     masked = build(work, "control-mask", None,
                    [("\tnrdout1 <= din;",

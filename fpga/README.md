@@ -2448,6 +2448,12 @@ the claims made about them -- the row model, the picture checks and the
 record of the shipped design; `check_osd_align.py` builds the trees, runs
 the simulations and prints the verdict.
 
+The rows' release gate is the full `--rows`: twelve frame heights, the
+ladder's own file at two of them, and the parity control -- sixteen ok
+lines, four minutes on this machine, measured green at the tooling of
+this tree. `--quick` is the three-height sample the guards run, not that
+gate.
+
 The benches are compile-clean with **Icarus Verilog 14**, which enforces
 declaration before use — the fabric and engines are written accordingly,
 so no bench depends on implicit-net tolerance.

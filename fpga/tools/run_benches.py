@@ -97,7 +97,10 @@ def main():
                     help="optional physical floor (MB); 0 = guard on commit alone")
     ap.add_argument("--min-commit", type=int, default=600,
                     help="kill a step when commit headroom drops below this (MB)")
-    ap.add_argument("--max-seconds", type=int, default=300)
+    # the OSD bench is the long one now: the rows, the pictures and the
+    # trace comparison are one step, about five and a half minutes, and a
+    # 300 s cap killed it rather than failing it
+    ap.add_argument("--max-seconds", type=int, default=600)
     ap.add_argument("--verbose", action="store_true", help="print every log")
     a = ap.parse_args()
 
