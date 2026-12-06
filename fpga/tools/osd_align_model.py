@@ -399,8 +399,6 @@ def write(path, text):
         f.write(text)
 
 
-
-
 def say(line):
     sys.stdout.write(line + "\n")
     sys.stdout.flush()

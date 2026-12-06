@@ -131,6 +131,14 @@ def main():
     check("finish with nothing is 0", quiet(C.finish, []) == 0)
     check("finish with a problem is 1", quiet(C.finish, ["x"]) == 1)
 
+    # a failed tree has no columns; comparing anyway would report "the
+    # overlay moved" on top of the failure the trace check already recorded
+    problems = []
+    quiet(C.check_pictures, None, {"pass": False, "drawn": 0}, None, None,
+          None, problems)
+    check("a failed tree skips the pictures rather than inventing a move",
+          len(problems) == 1 and "own run failed" in problems[0], problems)
+
     # the picture half: a band wholly inside the overlay must leave no MARK
     # pixel, and the fill check reads the run's own lag as a position. These
     # cases prove the checker's model of the bench's trace, not the bench's

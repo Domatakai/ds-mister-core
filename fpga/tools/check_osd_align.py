@@ -65,11 +65,11 @@ row frames and the enable's parity and nothing else; `--pictures` asks the
 picture runs and their controls and nothing else. Neither mode is the
 release gate: a release needs the whole file, since the two halves share
 the tree they are asked of. Asking for both modes runs both, on one build.
-The module's height and its `v_cnt` ladder are recorded here as the shipped
-design, so a change to either is a failure and not a quiet move of every
-expectation with it -- that check runs before the first build, and the run
-stops if it fails. The
-drawn frames are asserted too: the last two of the bench's
+The module's height, width, colour and `v_cnt` ladder are recorded as the
+shipped design, so a change to any of them is a failure and not a quiet
+move of every expectation with it -- that check runs before the first
+build, and the run stops if it fails. The drawn frames are asserted too:
+the last two of the bench's
 `SETTLE + FRAMES`, and with one settle frame more exactly one, at
 `SETTLE + FRAMES + 1` in that run's numbering -- `f1`'s parity showing
 itself, since the enable only shifts on
@@ -261,8 +261,6 @@ def finish(problems):
     return 0
 
 
-
-
 def check_pictures(work, head, head_src, stage_src, hunks, problems):
     """The picture under the overlay: its place, colour, taps, and fill.
 
@@ -275,9 +273,13 @@ def check_pictures(work, head, head_src, stage_src, hunks, problems):
     low bits masked, and a compare a pixel early -- without them the
     comparisons would pass a tree that agreed with itself.
     """
-    # the picture under the overlay: every run above drives din at zero,
-    # which cannot tell an overlay drawn over video from one drawn over
-    # nothing the harness supplied.
+    if not head["pass"] or head["drawn"] < 1:
+        # the tree's own run has no columns to compare a picture against;
+        # going on would report "the overlay moved" on top of the failure
+        # the trace check already recorded
+        problems.append("the picture runs: the tree's own run failed")
+        say("FAIL the picture runs: the tree's own run failed")
+        return
     colour = osd_colour()
     wanted = composite(GROUND, colour)
     still = run(work, "video", head_src, WIDTHS[0], video=VIDEO)
@@ -468,8 +470,6 @@ def check_pictures(work, head, head_src, stage_src, hunks, problems):
     else:
         say("ok   control (a masked picture): the pixels outside the"
             " overlay are checked")
-
-
 
 
 def check_trace(work, head_src, stage_src, hunks, problems):
