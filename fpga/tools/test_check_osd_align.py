@@ -179,6 +179,42 @@ def main():
     check("a level whose lag does not match is rejected", bool(problems),
           problems)
 
+    # the trace check's failure branches, with the simulator replaced: a
+    # stage whose rows differ, an edge that does not follow the width, and a
+    # delay of two clocks. Passing paths are the runs' job; these are the
+    # branches no passing run can reach.
+    def probe_trace(broken):
+        def fake_run(work, name, src, width, delay=0, video=0, taps=0,
+                     fill=0, mark_at=M.MARK_AT, settle=None, lines=None):
+            out = {"rows": ["line 1 de %d osd 256 first 33 last 288" % width],
+                   "edge": 129 if width == 512 else 193, "drawn": 1,
+                   "pass": True, "start": 10, "lag": 1, "out": ""}
+            if broken == "stage" and name == "stage" and width == 512:
+                out["rows"] = ["line 1 de 512 osd 256 first 34 last 288"]
+            if broken == "edge" and width == 640:
+                out["edge"] = 200
+            if broken == "delay" and name == "late":
+                out["start"] = 12
+            return out
+
+        was_run, was_build = C.run, C.build
+        C.run = fake_run
+        C.build = lambda *a, **kw: "a source"
+        try:
+            problems = []
+            quiet(C.check_trace, "/tmp/none", "head", "stage", [], problems)
+        finally:
+            C.run, C.build = was_run, was_build
+        return problems
+
+    for broken, said, wanted in (
+            ("stage", "a stage fault", "the cut moves the picture"),
+            ("edge", "an edge fault", "the edge moved"),
+            ("delay", "a delay fault", "the delay moved the first de_out")):
+        problems = probe_trace(broken)
+        check("%s is rejected" % said,
+              any(wanted in p for p in problems), problems)
+
     # the gate's numbers come from the module, so a threshold that moves in
     # sys/osd.v must move the expectation -- and the old trace must fail
     old_start, old_height = M.rows_model(319)

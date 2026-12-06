@@ -5,8 +5,10 @@ The constants a run is driven with, the parsing of `sys/osd.v` and of the
 bench's own lines, and the claims made about them: the row model, the
 picture under the overlay, and the record of the shipped design that
 check_osd_align.py compares the module against before it builds. Nothing
-here starts a simulator -- the runner imports this and adds the build,
-the simulations and the prose that ties the two halves together.
+here starts a simulator and nothing here edits the module -- the runner
+owns the mutations it applies, the build, the simulations and the prose
+that ties the two halves together. The one thing this file does besides
+read is talk: each claim prints its own ok line as it holds.
 """
 
 import functools
@@ -44,17 +46,6 @@ GROUND = 0x000000     # what the overlay is drawn over in the bar runs
 DIM = 0x080808        # a dark level for the colour sweep: every OSD_COLOR
                       # value gives it a different composite
 
-POWER_UP = [
-    ("\treg  [1:0] osd_en;", "\treg  [1:0] osd_en = 2'b00;"),
-    ("\treg        f1;", "\treg        f1 = 1'b0;"),
-    ("\treg        osd_start;", "\treg        osd_start = 1'b0;"),
-    ("reg  [2:0] osd_de;", "reg  [2:0] osd_de = 3'b000;"),
-]
-
-CONTROL = [
-    ("one pixel late", ("- 1'd1;", "- 1'd0;")),
-    ("one pixel early", ("- 1'd1;", "- 2'd2;")),
-]
 
 ROW = re.compile(r"^line (\d+) de (\d+) osd (\d+) first (-?\d+) last (-?\d+)$")
 EDGE = re.compile(r"^left_edge (-?\d+) width (\d+) drawn (\d+)$")
@@ -392,11 +383,6 @@ def columns(trace):
 def read(path):
     with io.open(path, "r", newline="") as f:
         return f.read()
-
-
-def write(path, text):
-    with io.open(path, "w", newline="") as f:
-        f.write(text)
 
 
 def say(line):

@@ -105,11 +105,30 @@ from concurrent.futures import ThreadPoolExecutor
 # Named rather than starred, so a name the model stops exporting is an error
 # here instead of a NameError somewhere inside a check.
 from osd_align_model import (
-    BAND_AT, CONTROL, DIM, EDGE, EDGE_AT, FRAMES, GROUND, LINES, MARK_AT,
-    MARK_W, OSD, PATCH, POWER_UP, QUICK_ROWS, ROW, ROWS, ROWS_WIDTH, SETTLE,
-    SHIFT, TALL, TB, VIDEO, WIDTHS, bench_ok, check_shipped, columns,
-    composite, frames_of, osd_colour, osd_height, osd_rows, osd_width,
-    picture, picture_bar, picture_fill, read, row_list, say, write)
+    BAND_AT, DIM, EDGE, EDGE_AT, FRAMES, GROUND, LINES, MARK_AT, MARK_W, OSD,
+    PATCH, QUICK_ROWS, ROW, ROWS, ROWS_WIDTH, SETTLE, SHIFT, TALL, TB,
+    VIDEO, WIDTHS, bench_ok, check_shipped, columns, composite, frames_of,
+    osd_colour, osd_height, osd_rows, osd_width, picture, picture_bar,
+    picture_fill, read, row_list, say)
+
+# the mutations the build applies: stimulus, not a fact about the trace, so
+# they live with the runner that writes them into its own copies
+POWER_UP = [
+    ("\treg  [1:0] osd_en;", "\treg  [1:0] osd_en = 2'b00;"),
+    ("\treg        f1;", "\treg        f1 = 1'b0;"),
+    ("\treg        osd_start;", "\treg        osd_start = 1'b0;"),
+    ("reg  [2:0] osd_de;", "reg  [2:0] osd_de = 3'b000;"),
+]
+
+CONTROL = [
+    ("one pixel late", ("- 1'd1;", "- 1'd0;")),
+    ("one pixel early", ("- 1'd1;", "- 2'd2;")),
+]
+
+
+def write(path, text):
+    with open(path, "w", newline="") as f:
+        f.write(text)
 
 
 def cut_hunks():
@@ -262,24 +281,41 @@ def finish(problems):
 
 
 def check_pictures(work, head, head_src, stage_src, hunks, problems):
-    """The picture under the overlay: its place, colour, taps, and fill.
+    """The picture under the overlay: where it sits, and what it
+    keeps of the video.
 
     Every run above drives `din` at zero, which cannot tell an overlay
-    drawn over video from one drawn over nothing. These runs supply a
-    picture; the checks read the bench's own counts back and compare the
-    distance each keeps from the overlay across sources, since that is
-    the one number here that the cut must not move. The controls at the
-    end reject a stage that must fail the comparison, a picture with its
-    low bits masked, and a compare a pixel early -- without them the
-    comparisons would pass a tree that agreed with itself.
+    drawn over video from one drawn over nothing. The three claims
+    here supply a picture: where it sits against the overlay and how
+    far the cut must not move it, what the overlay keeps of it, and
+    what a delay or a mask does to it. Each has its own function.
     """
     if not head["pass"] or head["drawn"] < 1:
-        # the tree's own run has no columns to compare a picture against;
-        # going on would report "the overlay moved" on top of the failure
-        # the trace check already recorded
+        # the tree's own run has no columns to compare a picture
+        # against; going on would report "the overlay moved" on top
+        # of the failure the trace check already recorded
         problems.append("the picture runs: the tree's own run failed")
         say("FAIL the picture runs: the tree's own run failed")
         return
+    colour, wanted, gap = check_picture_place(work, head, head_src,
+                                              stage_src, hunks,
+                                              problems)
+    check_picture_fill(work, head_src, stage_src, colour, problems)
+    check_picture_taps(work, head_src, wanted, gap, problems)
+
+
+def check_picture_place(work, head, head_src, stage_src, hunks,
+                        problems):
+    """Where the picture sits, and how far from the overlay it stays.
+
+    The bar under the overlay and the same bar one clock late -- the
+    ladder's shape -- must keep the same distance from it, as must the
+    cut's own file, and a bar that starts inside the overlay and a band
+    wholly inside it must both read back as the composite, with the band
+    leaving no MARK pixel at all. The control is a stage that must fail
+    it: the compare a pixel early, whose overlay starts at 128 rather
+    than 129. Returns what the other two claims need.
+    """
     colour = osd_colour()
     wanted = composite(GROUND, colour)
     still = run(work, "video", head_src, WIDTHS[0], video=VIDEO)
@@ -398,6 +434,18 @@ def check_pictures(work, head, head_src, stage_src, hunks, problems):
             " at column %d, not %d"
             % (early_rows[0]["first"], start_edge))
 
+    return colour, wanted, gap
+
+
+def check_picture_fill(work, head_src, stage_src, colour, problems):
+    """What the overlay keeps of a picture level, and of its colour.
+
+    A level under the whole overlay: the low five bits of the picture
+    survive inside it and every pixel outside it is still the level.
+    Then `OSD_COLOR` is three bits, one per channel, so all eight values
+    must give a dark picture eight different composites; the sweep uses
+    `DIM` because a white picture cannot tell 7 from no overlay at all.
+    """
     # a picture level under the whole overlay, on the tree and on the
     # ladder's file: the low five bits of the picture survive inside the
     # overlay and every pixel outside it is still the level
@@ -428,6 +476,17 @@ def check_pictures(work, head, head_src, stage_src, hunks, problems):
         bench_ok(row, what, problems)
         picture_fill(row, composite(DIM, n), what, problems, level=DIM)
 
+
+
+def check_picture_taps(work, head_src, wanted, gap, problems):
+    """What a delay and a mask do to the picture.
+
+    The control is a ladder, not a single step: `din` has half a clock
+    of setup, so one register is one column and the second and third
+    must each be one more. The mask is the second control: zeroing the
+    picture's low bits must be rejected, or the check is not looking at
+    the pixels.
+    """
     # the control is a ladder, not a single step: `din` has half a clock
     # of setup, so one register is one column and the second and third
     # must each be one more. Before that setup the first register moved
@@ -470,7 +529,6 @@ def check_pictures(work, head, head_src, stage_src, hunks, problems):
     else:
         say("ok   control (a masked picture): the pixels outside the"
             " overlay are checked")
-
 
 def check_trace(work, head_src, stage_src, hunks, problems):
     """The trace against the cut's, and the controls that must reject.
