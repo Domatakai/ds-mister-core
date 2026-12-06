@@ -2442,6 +2442,12 @@ python tools/check_osd_align.py --rows    # the rows and the enable's parity
 python tools/check_osd_align.py --pictures  # the picture runs and their controls
 ```
 
+The bench is two files: `osd_align_model.py` holds the constants a run is
+driven with, the parsing of `sys/osd.v` and of the bench's own lines, and
+the claims made about them -- the row model, the picture checks and the
+record of the shipped design; `check_osd_align.py` builds the trees, runs
+the simulations and prints the verdict.
+
 The benches are compile-clean with **Icarus Verilog 14**, which enforces
 declaration before use — the fabric and engines are written accordingly,
 so no bench depends on implicit-net tolerance.

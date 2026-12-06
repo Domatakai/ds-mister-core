@@ -25,6 +25,7 @@ import tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import check_osd_align as C
+import osd_align_model as M
 
 failures = []
 count = 0
@@ -44,7 +45,7 @@ def quiet(fn, *args, **kw):
         return fn(*args, **kw)
 
 
-def trace(lines, start, height, frames=(4, 5), lit=256):
+def trace(lines, start, height, frames=(4, 5), lit=M.WIDTH):
     """A result whose `frames` carry `height` drawn lines from line `start`."""
     rows = []
     for f in frames:
@@ -56,7 +57,7 @@ def trace(lines, start, height, frames=(4, 5), lit=256):
 
 def fixture(lines, frames=(4, 5)):
     """A trace of what the checker's model says the frame should carry."""
-    start, height = C.rows_model(lines)
+    start, height = M.rows_model(lines)
     return trace(lines, start + 1, height, frames)
 
 
@@ -77,31 +78,31 @@ def main():
     # rather than restating the numbers, and check_shipped compares the
     # module against both at once
     problems = []
-    quiet(C.check_shipped, problems)
+    quiet(M.check_shipped, problems)
     check("the module is the recorded design", not problems, problems)
 
     # every fixture below is the model's own answer, so what these cases pin
     # is the interface -- a run of `height` lines from `start`, on the
     # bench's last two frames -- rather than a hand-copied row count. A
     # module constant that moves shows up in the threshold case at the end.
-    start, height = C.rows_model(320)
+    start, height = M.rows_model(320)
     problems = []
-    quiet(C.osd_rows, fixture(320), 320, "a 320-line frame", problems)
+    quiet(M.osd_rows, fixture(320), 320, "a 320-line frame", problems)
     check("a correct 320-line frame passes", not problems, problems)
 
     problems = []
-    quiet(C.osd_rows, trace(320, start + 1, height // 2), 320,
+    quiet(M.osd_rows, trace(320, start + 1, height // 2), 320,
           "half the rows", problems)
     check("%d rows where %d are due are rejected" % (height // 2, height),
           any("not %d rows" % height in p for p in problems), problems)
 
     problems = []
-    quiet(C.osd_rows, fixture(320, frames=(5, 6)), 320, "the wrong frames",
+    quiet(M.osd_rows, fixture(320, frames=(5, 6)), 320, "the wrong frames",
           problems)
     check("the wrong frames are rejected", bool(problems), problems)
 
     problems = []
-    quiet(C.osd_rows, trace(320, start + 1, height, lit=0), 320,
+    quiet(M.osd_rows, trace(320, start + 1, height, lit=0), 320,
           "no pixels", problems)
     check("a run of empty lines is rejected", bool(problems), problems)
 
@@ -114,69 +115,73 @@ def main():
     # printed numbers: the columns and the lag are the bench's (129..384,
     # 1) and are supplied here rather than measured, so a bench change would
     # have to be caught by the bench, not by this file.
-    colour = C.osd_colour()
-    wanted = C.composite(C.VIDEO, colour)
+    colour = M.osd_colour()
+    wanted = M.composite(M.VIDEO, colour)
     first, last = 129, 384
-    band = video([vrow(2, 512, 0, 256, 256, -1, -1, first, last, wanted,
-                       C.MARK_W)])
+    wide = M.osd_width()
+    band = video([vrow(2, 512, 0, 512 - wide, wide, -1, -1, first, last,
+                       wanted, M.MARK_W)])
     problems = []
-    gap = quiet(C.picture_bar, band, wanted, "a band inside", problems,
-                C.BAND_AT)
+    gap = quiet(M.picture_bar, band, wanted, "a band inside", problems,
+                M.BAND_AT)
     check("a band wholly inside the overlay passes", not problems, problems)
     check("and it reports the overlay's start as its gap",
           gap == first + 1, gap)
 
-    survives = video([vrow(2, 512, 1, 256, 256, -1, -1, first, last, wanted,
-                           C.MARK_W - 1)])
+    survives = video([vrow(2, 512, 1, 512 - wide, wide, -1, -1, first, last,
+                           wanted, M.MARK_W - 1)])
     problems = []
-    quiet(C.picture_bar, survives, wanted, "a band with a survivor",
-          problems, C.BAND_AT)
+    quiet(M.picture_bar, survives, wanted, "a band with a survivor",
+          problems, M.BAND_AT)
     check("a pixel of the band surviving is rejected", bool(problems),
           problems)
 
-    level = video([vrow(2, 512, 512 - 256 - 1, 1, 256, 1, 511, first, last,
-                        wanted, 0)])
+    level = video([vrow(2, 512, 512 - wide - 1, 1, wide, 1, 511, first,
+                        last, wanted, 0)])
     problems = []
-    quiet(C.picture_fill, level, wanted, "a level", problems)
+    quiet(M.picture_fill, level, wanted, "a level", problems)
     check("a level under the overlay passes", not problems, problems)
 
-    early = video([vrow(2, 512, 512 - 256, 0, 256, 0, 511, first, last,
+    early = video([vrow(2, 512, 512 - wide, 0, wide, 0, 511, first, last,
                         wanted, 0)])
     problems = []
-    quiet(C.picture_fill, early, wanted, "a level one clock early", problems)
+    quiet(M.picture_fill, early, wanted, "a level one clock early", problems)
     check("a level whose lag does not match is rejected", bool(problems),
           problems)
 
     # the gate's numbers come from the module, so a threshold that moves in
     # sys/osd.v must move the expectation -- and the old trace must fail
-    old_start, old_height = C.rows_model(319)
-    source = io.open(C.OSD, "r", newline="").read()
-    moved = source.replace("v_cnt < %d" % C.LADDER[0], "v_cnt < 300", 1)
+    old_start, old_height = M.rows_model(319)
+    source = io.open(M.OSD, "r", newline="").read()
+    moved = source.replace("v_cnt < %d" % M.LADDER[0], "v_cnt < 300", 1)
     check("the module has the 320 threshold to move", moved != source)
     root = tempfile.mkdtemp(prefix="osdgate")
     path = os.path.join(root, "osd.v")
     io.open(path, "w", newline="").write(moved)
-    was = C.OSD
-    C.OSD = path
-    C.osd_source.cache_clear()
+    # the module is parsed in osd_align_model, so the path to redirect is
+    # that module's, not the name this file imports
+    model = sys.modules[M.osd_source.__module__]
+    was = model.OSD
+    model.OSD = path
+    M.osd_source.cache_clear()
     try:
-        check("a moved threshold is read", C.osd_thresholds()[0] == 300,
-              C.osd_thresholds())
+        check("a moved threshold is read", M.osd_thresholds()[0] == 300,
+              M.osd_thresholds())
         problems = []
-        quiet(C.check_shipped, problems)
+        quiet(M.check_shipped, problems)
         check("and the checker itself rejects it", bool(problems), problems)
         problems = []
-        quiet(C.osd_rows, trace(319, old_start + 1, old_height), 319,
+        quiet(M.osd_rows, trace(319, old_start + 1, old_height), 319,
               "a 319-line frame", problems)
         check("and the 319-line expectation moves with it", bool(problems),
               problems)
         problems = []
-        quiet(C.osd_rows, fixture(319), 319, "a 319-line frame", problems)
+        quiet(M.osd_rows, fixture(319), 319, "a 319-line frame", problems)
         check("the moved threshold's own frame passes", not problems,
               problems)
     finally:
-        C.OSD = was
-        C.osd_source.cache_clear()
+        model.OSD = was
+        M.osd_source.cache_clear()
         shutil.rmtree(root, ignore_errors=True)
 
     if failures:
