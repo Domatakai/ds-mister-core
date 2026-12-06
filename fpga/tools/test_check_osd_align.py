@@ -73,10 +73,12 @@ def vrow(line, de, mk, bg, osd, mfirst, mlast, first, last, oval, vary):
 
 
 def main():
-    check("OSD_HEIGHT is the module's 64", C.osd_height() == 64,
-          C.osd_height())
-    check("the four thresholds are the module's",
-          C.osd_thresholds() == [320, 640, 960, 1280], C.osd_thresholds())
+    # the checker is the one record of the shipped design: this case asks it
+    # rather than restating the numbers, and check_shipped compares the
+    # module against both at once
+    problems = []
+    quiet(C.check_shipped, problems)
+    check("the module is the recorded design", not problems, problems)
 
     # every fixture below is the model's own answer, so what these cases pin
     # is the interface -- a run of `height` lines from `start`, on the
@@ -149,7 +151,7 @@ def main():
     # sys/osd.v must move the expectation -- and the old trace must fail
     old_start, old_height = C.rows_model(319)
     source = io.open(C.OSD, "r", newline="").read()
-    moved = source.replace("v_cnt < 320", "v_cnt < 300", 1)
+    moved = source.replace("v_cnt < %d" % C.LADDER[0], "v_cnt < 300", 1)
     check("the module has the 320 threshold to move", moved != source)
     root = tempfile.mkdtemp(prefix="osdgate")
     path = os.path.join(root, "osd.v")
@@ -160,6 +162,9 @@ def main():
     try:
         check("a moved threshold is read", C.osd_thresholds()[0] == 300,
               C.osd_thresholds())
+        problems = []
+        quiet(C.check_shipped, problems)
+        check("and the checker itself rejects it", bool(problems), problems)
         problems = []
         quiet(C.osd_rows, trace(319, old_start + 1, old_height), 319,
               "a 319-line frame", problems)

@@ -1442,10 +1442,13 @@ the overlay's edge, the band inside it, the fill pair, the colour sweep,
 the taps ladder and the controls -- so a picture that moves against the
 overlay fails the push even when nobody runs the whole bench. The two
 halves are one entry because they are asked of the same two trees. The
-step reads its own expectations out of `sys/osd.v`, so a threshold that
-moves there keeps it green by construction; `test_check_osd_align.py`
-is what fails then, since its cases pin the literals they move, and it
-does so without starting a simulator.
+step reads its expectations out of `sys/osd.v` and records that file's
+shipped design besides -- 64 rows, the ladder at 320/640/960/1280 -- so
+a threshold that moves fails it rather than quietly moving every
+expectation with it -- the check runs before the first build, so such a
+change costs a second rather than a simulation. Its cases read that
+record rather than restating it, without starting a simulator, and the
+gate's own failure report has cases of its own.
 Installed as the repository's pre-push hook, with
 `exec python fpga/tools/preflight.py --fast`, it fails the push rather
 than letting a stale figure or an unwired bench through.

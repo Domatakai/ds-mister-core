@@ -62,9 +62,13 @@ rows depend on `v_cnt`, not on the line width, so they run at 320 wide.
 `v_cnt < 320` -- and cannot see 129, 260, 480, 639/640, 960, 1279/1280 or
 any step above the first, so it is not the release gate. `--rows` asks the
 row frames and the enable's parity and nothing else; `--pictures` asks the
-picture runs and their controls and nothing else. Neither is the release
-gate: a release needs the whole file, since the two halves share the tree
-they are asked of. Asking for both modes runs both, on one build. The
+picture runs and their controls and nothing else. Neither mode is the
+release gate: a release needs the whole file, since the two halves share
+the tree they are asked of. Asking for both modes runs both, on one build.
+The module's height and its `v_cnt` ladder are recorded here as the shipped
+design, so a change to either is a failure and not a quiet move of every
+expectation with it -- that check runs before the first build, and the run
+stops if it fails. The
 drawn frames are asserted too: the last two of the bench's
 `SETTLE + FRAMES`, and with one settle frame more exactly one, at
 `SETTLE + FRAMES + 1` in that run's numbering -- `f1`'s parity showing
@@ -176,6 +180,35 @@ def osd_height():
 def osd_thresholds():
     """The module's `v_cnt` comparison points, which pick the multiscan."""
     return [int(x) for x in re.findall(r"\bv_cnt\s*<\s*(\d+)", osd_source())]
+
+
+# The shipped design's own numbers: `OSD_HEIGHT` and the four `v_cnt`
+# comparisons in sys/osd.v. Every height these rows are checked against is
+# derived from them, so moving one moves the expectation with it and nothing
+# would fail. They are recorded here as well: the shipped ladder is a claim
+# of the design, and a change to it has to be made twice, once in the module
+# and once in this file.
+HEIGHT = 64
+LADDER = [320, 640, 960, 1280]
+
+
+def check_shipped(problems):
+    """The module is the shipped design: its overlay height and its ladder.
+
+    Called before the first build. Every height below is derived from these
+    same two values, so a threshold that moves would move the expectations
+    with it and pass; asking here means the run stops before it spends a
+    minute simulating a design it already knows is not the shipped one.
+    """
+    height, ladder = osd_height(), osd_thresholds()
+    if (height, ladder) != (HEIGHT, LADDER):
+        problems.append("the module's overlay is %d rows on the ladder %r,"
+                        " not the shipped %d on %r"
+                        % (height, ladder, HEIGHT, LADDER))
+        return False
+    say("ok   the module is the shipped design: %d rows, `v_cnt` at %s"
+        % (height, "/".join(str(t) for t in ladder)))
+    return True
 
 
 def composite(video, colour):
@@ -797,6 +830,8 @@ def main():
     problems = []
     try:
         hunks = cut_hunks()
+        if not check_shipped(problems):
+            return finish(problems)
         head_src = build(work, "head")
         stage_src = build(work, "stage", hunks)
 

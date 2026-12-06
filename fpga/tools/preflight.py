@@ -35,15 +35,16 @@ GUARDS = [
     ("area_audit.py", ["--check-shipped"]),
     ("test_bump_build_id.py", []),
     ("test_check_osd_align.py", []),
+    ("test_check_preflight.py", []),
     # the OSD bench is the one bench cheap enough to sit in the guards, and
     # both halves of it are asked in one step: three frame heights and the
     # enable's parity, then the picture runs -- the bar across the edge, the
     # band inside it, the fill pair, the colour sweep, the taps ladder and
     # the controls that must reject. One step, because the two halves are
     # asked of the same two trees and a second entry would build them again.
-    # The model is read from sys/osd.v, so a threshold that moves keeps this
-    # green by construction: what fails then is test_check_osd_align.py,
-    # whose cases pin the literal they move
+    # The checker records the shipped height and ladder and compares
+    # sys/osd.v against them before it builds anything, so a threshold that
+    # moves fails in under a second instead of after the simulations
     ("check_osd_align.py", ["--rows", "--quick", "--pictures"]),
 ]
 
@@ -69,7 +70,7 @@ def detail(lines):
     # the lines above it count as carrying a cause
     if any("fail" in l.lower() for l in tail[:-1]):
         return tail
-    cause = next((l for l in lines if "fail" in l.lower()), None)
+    cause = next((l for l in lines[:-1] if "fail" in l.lower()), None)
     return [cause, lines[-1]] if cause else lines[-2:]
 
 

@@ -1,0 +1,86 @@
+#!/usr/bin/env python3
+"""Self-test for preflight's own report.
+
+The gate's value on a failure is the two lines it prints under the step, so
+those lines have their own cases: a cause in the tail is kept, a cause
+further back is found, and nothing is invented when the output carries none.
+
+  python fpga/tools/test_check_preflight.py
+
+One line per case; exits 1 if any of them fails. Nothing is run: every case
+calls `detail()` or `report()` on a list of lines.
+"""
+
+import contextlib
+import io
+import os
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import preflight
+
+failures = []
+count = 0
+
+
+def check(name, good, detail=""):
+    global count
+    count += 1
+    print("%-58s %s" % (name, "ok" if good else "FAIL"))
+    if not good:
+        failures.append((name, detail))
+
+
+def printed(fn, *args):
+    """The lines a function prints."""
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        fn(*args)
+    return buf.getvalue().splitlines()
+
+
+def main():
+    # the verdict is the last line and names a failure by itself, so the
+    # lines above it are the only ones that can carry a cause
+    check("a cause in the tail is kept",
+          preflight.detail(["ok", "FAIL one", "FAIL two", "step: FAIL"])
+          == ["FAIL one", "FAIL two", "step: FAIL"],
+          preflight.detail(["ok", "FAIL one", "FAIL two", "step: FAIL"]))
+
+    check("a cause further back is found",
+          preflight.detail(["FAIL top", "ok", "ok", "ok", "step: FAIL"])
+          == ["FAIL top", "step: FAIL"],
+          preflight.detail(["FAIL top", "ok", "ok", "ok", "step: FAIL"]))
+
+    check("no cause at all falls back to the lines above the verdict",
+          preflight.detail(["a", "b", "c", "d", "step: FAIL"])
+          == ["d", "step: FAIL"],
+          preflight.detail(["a", "b", "c", "d", "step: FAIL"]))
+
+    failed = []
+    out = printed(preflight.report, "step",
+                  (False, ["ok", "FAIL one", "FAIL two", "step: FAIL"]),
+                  failed)
+    check("a failing step ends its line with the verdict",
+          out[0].endswith("step: FAIL"), out)
+    check("and prints the cause under it", out[1].strip() == "FAIL one", out)
+    check("and is recorded", failed == ["step"], failed)
+
+    failed = []
+    out = printed(preflight.report, "step", (True, ["ok", "step: PASS"]),
+                  failed)
+    check("a passing step prints one line", len(out) == 1, out)
+    check("and records nothing", not failed, failed)
+
+    if failures:
+        for name, detail in failures:
+            print("FAIL %s: %r" % (name, detail))
+        print("\ntest_check_preflight: FAIL")
+        return 1
+    print("\ntest_check_preflight: PASS (%d cases)" % count)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
