@@ -128,18 +128,18 @@ def main(argv=None):
     for stage, path in list(logs.items()) + list(reports.items()):
         text[stage], present[stage] = read(path)
 
+    # a failed fitter or assembler is a verdict of its own: it is reported
+    # even when nothing in the log starts with "Error", and a log that says
+    # the fit failed must not be read as clean
     verdict = None
     fits = r"Fitter was successful\. (\d+) errors, (\d+) warnings"
     asms = r"Assembler was successful\. (\d+) errors, (\d+) warnings"
-    for stage, name, pattern in (("fit", "fitter", fits),
-                                 ("asm", "assembler", asms)):
+    for stage, pattern in (("fit", fits), ("asm", asms)):
         body = text.get(stage, "")
-        match = find(pattern, body)
-        if match:
-            verdict = ("clean", "%s: %s errors, %s warnings"
-                       % (name, match.group(1), match.group(2)))
+        if find(pattern, body):
+            verdict = "clean"
         elif find(r"was unsuccessful", body):
-            verdict = ("failed", "%s failed" % stage)
+            verdict = "failed"
             break
 
     print("project : %s" % os.path.abspath(args.dir))
@@ -176,11 +176,9 @@ def main(argv=None):
     if interconnect:
         print("interconn: %s" % interconnect.group(1).strip())
 
-    size = None
     rbf = reports["rbf"]
     if os.path.exists(rbf):
-        size = os.path.getsize(rbf)
-        print("rbf     : %d bytes" % size)
+        print("rbf     : %d bytes" % os.path.getsize(rbf))
 
     problems = []
     for stage in ("map", "fit", "asm"):
@@ -192,9 +190,9 @@ def main(argv=None):
     else:
         print("errors  : none found")
 
-    if problems:
+    if problems or verdict == "failed":
         code = 1
-    elif verdict and timing:
+    elif verdict == "clean" and timing:
         code = 0
     else:
         code = 2

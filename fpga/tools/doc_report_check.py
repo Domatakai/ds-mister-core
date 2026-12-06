@@ -51,7 +51,7 @@ def format_like(original, value):
         fmt = "{:,.3f}" if "," in original else "{:.3f}"
         body = fmt.format(abs(value))
     else:
-        whole = int(round(value))
+        whole = abs(int(round(value)))
         body = "{:,}".format(whole) if "," in original else str(whole)
     return ("-" if value < 0 else "+") + body if original[:1] in "+-" else body
 

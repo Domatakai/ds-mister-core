@@ -1441,6 +1441,33 @@ gone is reported too. `--list` prints each listed file with the
 count it has and the number it may have, which is the shape of the
 work left. Its cases live in `test_check_style.py`.
 
+`python fpga/tools/check_generated.py` produces each generated file again
+in a temporary folder and compares it with what was committed -- the
+firmware settings module and the two ARM program fragments. A hand edit,
+or a script changed without re-running it, shows up as drift instead of
+as a bench that quietly measures the old thing. The comparison is against
+the committed blob, because a checkout on Windows carries CRLF where the
+generators write LF; the two ARM scripts need keystone and capstone, and
+without them that comparison is reported as a skip rather than a failure.
+
+`python fpga/tools/check_generated.py` produces each generated file again
+in a temporary folder and compares it with what was committed -- the
+firmware settings module and the two ARM program fragments. A hand edit,
+or a script changed without re-running it, shows up as drift instead of
+as a bench that quietly measures the old thing. The comparison is against
+the committed blob, because a checkout on Windows carries CRLF where the
+generators write LF; the two ARM scripts need keystone and capstone, and
+without them that comparison is reported as a skip rather than a failure.
+
+`python fpga/tools/check_generated.py` produces each generated file again
+in a temporary folder and compares it with what was committed -- the
+firmware settings module and the two ARM program fragments. A hand edit,
+or a script changed without re-running it, shows up as drift instead of
+as a bench that quietly measures the old thing. The comparison is against
+the committed blob, because a checkout on Windows carries CRLF where the
+generators write LF; the two ARM scripts need keystone and capstone, and
+without them that comparison is reported as a skip rather than a failure.
+
 `python fpga/tools/preflight.py` is the gate in front of a push. It runs
 the checkers and each one's cases, and without `--fast` the whole bench
 suite behind them -- twelve minutes or so on this machine, and no Quartus
@@ -2167,6 +2194,24 @@ python tools/test_check_benches.py
 # test_check_benches: PASS (4 cases)
 python tools/test_check_style.py
 # test_check_style: PASS (12 cases)
+python tools/test_check_generated.py
+# test_check_generated: PASS (11 cases)
+python tools/test_quartus_status.py
+# test_quartus_status: PASS (16 cases)
+python tools/test_doc_report_check.py
+# test_doc_report_check: PASS (17 cases)
+python tools/test_check_generated.py
+# test_check_generated: PASS (11 cases)
+python tools/test_quartus_status.py
+# test_quartus_status: PASS (16 cases)
+python tools/test_doc_report_check.py
+# test_doc_report_check: PASS (17 cases)
+python tools/test_check_generated.py
+# test_check_generated: PASS (11 cases)
+python tools/test_quartus_status.py
+# test_quartus_status: PASS (16 cases)
+python tools/test_doc_report_check.py
+# test_doc_report_check: PASS (17 cases)
 
 # every bench in tb/ is compiled and run by this snippet, and each step runs
 # the binary it just built -- the shape that keeps a bench from going unrun
@@ -2177,6 +2222,24 @@ python tools/check_benches.py
 # predate the rule and carry their count; a stale count is reported
 python tools/check_style.py
 # check_style: PASS
+
+# the generated files are what their generators write, byte for byte --
+# the comparison is against the committed blob, since a checkout on
+# Windows carries CRLF and the generators write LF
+python tools/check_generated.py
+# check_generated: PASS
+
+# the generated files are what their generators write, byte for byte --
+# the comparison is against the committed blob, since a checkout on
+# Windows carries CRLF and the generators write LF
+python tools/check_generated.py
+# check_generated: PASS
+
+# the generated files are what their generators write, byte for byte --
+# the comparison is against the committed blob, since a checkout on
+# Windows carries CRLF and the generators write LF
+python tools/check_generated.py
+# check_generated: PASS
 
 # the build-stamp tool: its cases run against throwaway trees
 python tools/test_bump_build_id.py

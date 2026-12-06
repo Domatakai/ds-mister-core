@@ -7,12 +7,13 @@ followed that rule by hand; this is the checker that holds them to it:
   python fpga/tools/check_style.py            # one verdict for the folder
   python fpga/tools/check_style.py --list     # each file's count and limit
 
-Some files here predate the rule and carry their count in `LIMITS`. The
-number may only go down: a file with fewer wide lines than its number asks
-for the lower number, so a stale number cannot hide a new wide line. A file
-that is not listed has none, and a limit for a file that has gone is
-reported too. `--list` prints every listed file with the count it has and
-the number it is allowed, which is the shape of the work left.
+The table below carried the files that predated the rule, and is empty
+now that every tool fits. The number may only go down: a file with fewer
+wide lines than its number asks for the lower number, so a stale number
+cannot hide a new wide line. A file that is not listed has none, and a
+limit for a file that has gone is reported too. `--list` prints every
+listed file with the count it has and the number it is allowed, which is
+the shape of the work left.
 
 It prints each offender's `file: line (columns)` and exits 1 when it finds
 any. Its cases, `test_check_style.py`, work in temporary folders.
@@ -27,9 +28,9 @@ LIMIT = 79
 
 # Files that predate the rule, with the wide lines each has today. Fixing
 # one means lowering its number: the checker says so when it is stale.
-LIMITS = {
-    "memreport.py": 11,
-}
+# Empty now that every tool here fits; the table stays for the next one
+# that does not.
+LIMITS = {}
 
 
 def here():
