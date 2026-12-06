@@ -541,17 +541,23 @@ def check_picture_taps(work, head_src, wanted, gap, problems):
         moved = picture_bar(row, wanted, what, problems, taps=taps)
         if moved is not None:
             ladder[taps] = moved
+    if ladder and gap is None:
+        # the taps moved the bar consistently, but the tree's own bar has no
+        # distance to compare them against: say that instead of subtracting
+        problems.append("control: the taps ladder has no distance to read;"
+                        " the tree's own bar did not report one")
+        say("FAIL control: the taps ladder has no distance to read")
+        return
     for taps in sorted(ladder):
-        moved = None if gap is None else gap - ladder[taps]
+        moved = gap - ladder[taps]
         if moved == taps:
             say("ok   control: %d register(s) on the picture put the bar"
                 " %d column(s) further from the overlay (%d -> %d)"
                 % (taps, taps, gap, ladder[taps]))
         else:
             problems.append("control: %d register(s) on the picture"
-                            " moved the bar %s column(s), not %d"
-                            % (taps, "no" if moved is None else moved,
-                               taps))
+                            " moved the bar %d column(s), not %d"
+                            % (taps, moved, taps))
             say("FAIL control: the taps ladder")
 
     masked = build(work, "control-mask", None,

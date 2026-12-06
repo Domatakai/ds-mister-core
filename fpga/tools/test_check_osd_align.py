@@ -222,6 +222,27 @@ def main():
         check("%s is the one rejection" % said,
               len(problems) == 1 and wanted in problems[0], problems)
 
+    # the taps ladder against a tree whose own bar reported no distance:
+    # the taps are consistent, so the ladder fills, and there is nothing to
+    # subtract them from. Saying so beats subtracting None.
+    def fake_bar(work, name, src, width, delay=0, video=0, taps=0, fill=0,
+                 mark_at=M.MARK_AT, settle=None, lines=None):
+        return {"pass": True, "drawn": 1, "edge": 129, "start": 10,
+                "lag": 1, "rows": [],
+                "out": "video line 2 de 512 mk 32 bg 224 osd 256 mfirst 42"
+                       " mlast 73 first 129 last 384 oval 000000 vary 0"}
+
+    was_run, was_build = C.run, C.build
+    C.run = fake_bar
+    C.build = lambda *a, **kw: "a source"
+    try:
+        problems = []
+        quiet(C.check_picture_taps, "/tmp/none", "head", 0, None, problems)
+    finally:
+        C.run, C.build = was_run, was_build
+    check("a ladder with no distance to read is a problem, not a crash",
+          any("no distance to read" in p for p in problems), problems)
+
     # the gate's numbers come from the module, so a threshold that moves in
     # sys/osd.v must move the expectation -- and the old trace must fail
     old_start, old_height = M.rows_model(319)
