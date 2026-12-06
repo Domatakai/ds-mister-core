@@ -18,6 +18,7 @@ the checker's model rather than the bench's arithmetic.
 import contextlib
 import io
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -59,6 +60,27 @@ def fixture(lines, frames=(4, 5)):
     """A trace of what the checker's model says the frame should carry."""
     start, height = M.rows_model(lines)
     return trace(lines, start + 1, height, frames)
+
+
+def with_module(text, fn):
+    """Run `fn` with sys/osd.v's contents replaced by `text`.
+
+    The module is parsed in osd_align_model, so the path to redirect is that
+    module's, not the name this file imports.
+    """
+    root = tempfile.mkdtemp(prefix="osdgate")
+    path = os.path.join(root, "osd.v")
+    io.open(path, "w", newline="").write(text)
+    model = sys.modules[M.osd_source.__module__]
+    was = model.OSD
+    model.OSD = path
+    M.osd_source.cache_clear()
+    try:
+        return fn()
+    finally:
+        model.OSD = was
+        M.osd_source.cache_clear()
+        shutil.rmtree(root, ignore_errors=True)
 
 
 def video(rows):
@@ -155,16 +177,7 @@ def main():
     source = io.open(M.OSD, "r", newline="").read()
     moved = source.replace("v_cnt < %d" % M.LADDER[0], "v_cnt < 300", 1)
     check("the module has the 320 threshold to move", moved != source)
-    root = tempfile.mkdtemp(prefix="osdgate")
-    path = os.path.join(root, "osd.v")
-    io.open(path, "w", newline="").write(moved)
-    # the module is parsed in osd_align_model, so the path to redirect is
-    # that module's, not the name this file imports
-    model = sys.modules[M.osd_source.__module__]
-    was = model.OSD
-    model.OSD = path
-    M.osd_source.cache_clear()
-    try:
+    def moved_module():
         check("a moved threshold is read", M.osd_thresholds()[0] == 300,
               M.osd_thresholds())
         problems = []
@@ -179,10 +192,26 @@ def main():
         quiet(M.osd_rows, fixture(319), 319, "a 319-line frame", problems)
         check("the moved threshold's own frame passes", not problems,
               problems)
-    finally:
-        model.OSD = was
-        M.osd_source.cache_clear()
-        shutil.rmtree(root, ignore_errors=True)
+
+    with_module(moved, moved_module)
+
+    # the record pins the overlay's width and its colour as well as the
+    # ladder: a module that covers more pixels, or mixes them with another
+    # OSD_COLOR, is a different design and not a different run
+    for label, pattern, value in (
+            ("width", r"(OSD_WIDTH\s*=\s*12'd)\d+", "320"),
+            ("colour", r"(OSD_COLOR\s*=\s*3'd)\d+", "7")):
+        text, found = re.subn(pattern, r"\g<1>" + value, source, count=1)
+        check("the module has its %s to move" % label, found == 1,
+              found)
+        problems = []
+
+        def ask(problems=problems):
+            quiet(M.check_shipped, problems)
+
+        with_module(text, ask)
+        check("the record rejects a moved %s" % label, bool(problems),
+              problems)
 
     if failures:
         for name, detail in failures:

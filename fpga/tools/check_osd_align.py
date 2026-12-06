@@ -470,6 +470,129 @@ def check_pictures(work, head, head_src, stage_src, hunks, problems):
             " overlay are checked")
 
 
+
+
+def check_trace(work, head_src, stage_src, hunks, problems):
+    """The trace against the cut's, and the controls that must reject.
+
+    Every run here drives the tree and the ladder's file at both widths
+    and compares the rows they print, then does it again with the whole
+    stream one clock late -- the ladder's shape -- and asks whether the
+    first de_out moved by one clock and whether the overlay's columns
+    followed it. The controls at the end are the reason those
+    comparisons are evidence: a shifted picture and a border one pixel
+    out must both be rejected, or a tree would agree with itself.
+
+    Returns the tree's first run, which `check_pictures` asks about
+    again at the same width.
+    """
+    edges = {}
+    head512 = None
+    for width in WIDTHS:
+        head = run(work, "head", head_src, width)
+        stage = run(work, "stage", stage_src, width)
+        if width == WIDTHS[0]:
+            head512 = head
+
+        if not head["pass"]:
+            problems.append("head, %d wide: the bench itself fails"
+                            % width)
+            say("FAIL head, %d wide: the bench itself fails" % width)
+            continue
+        if head["drawn"] < 1:
+            problems.append("head, %d wide: no line drew the OSD" % width)
+            say("FAIL head, %d wide: no line drew the OSD" % width)
+            continue
+
+        # only a run that drew something contributes an edge: a failed
+        # bench's left_edge is -1, and -1 moving to -1 is not the width
+        # check finding what it looks for
+        edges[width] = head["edge"]
+        if not stage["pass"]:
+            problems.append("stage, %d wide: the bench itself fails"
+                            % width)
+            say("FAIL stage, %d wide: the cut does not draw the OSD"
+                % width)
+        elif stage["rows"] != head["rows"]:
+            first = next((i for i, (a, b) in
+                          enumerate(zip(head["rows"], stage["rows"]))
+                          if a != b), None)
+            detail = ""
+            if first is not None:
+                detail = ("\n  first at %d: head=%r stage=%r"
+                          % (first, head["rows"][first],
+                             stage["rows"][first]))
+            problems.append("%d wide: the cut moves the picture" % width)
+            say("FAIL %d wide: the cut moves the picture%s"
+                % (width, detail))
+        else:
+            say("ok   %d wide: the cut prints the same %d rows, edge %d"
+                % (width, len(head["rows"]), head["edge"]))
+
+    if len(edges) == len(WIDTHS):
+        moved = edges[WIDTHS[1]] - edges[WIDTHS[0]]
+        if moved == SHIFT:
+            say("ok   the edge follows the line width: %d -> %d as %d more"
+                " pixels halve" % (edges[WIDTHS[0]], edges[WIDTHS[1]],
+                                   WIDTHS[1] - WIDTHS[0]))
+        else:
+            problems.append("the edge moved %d, not %d" % (moved, SHIFT))
+            say("FAIL the edge moved %d between %d and %d, not %d"
+                % (moved, WIDTHS[0], WIDTHS[1], SHIFT))
+
+    head = head512       # the width loop already ran this source here
+    late = run(work, "late", head_src, WIDTHS[0], delay=1)
+    # the late trace is byte-identical to the tree's once the columns are
+    # equal, so it has to be shown to be late: the first de_out rise is
+    # one clk_video later, measured in clocks, and a DELAY that did
+    # nothing would fail here.
+    if head["start"] is not None and late["start"] is not None:
+        shift = late["start"] - head["start"]
+        if shift == 1:
+            say("ok   the delay is real: the first de_out rises one clock"
+                " later (%d -> %d)" % (head["start"], late["start"]))
+        else:
+            problems.append("the delay moved the first de_out by %d"
+                            " clocks, not one" % shift)
+            say("FAIL the delay is not in the trace")
+    if not late["pass"]:
+        problems.append("a one-clock-late stream: the bench itself fails")
+        say("FAIL one-clock-late stream: the bench itself fails")
+    elif columns(late["rows"]) != columns(head["rows"]):
+        problems.append("the overlay moved when the whole stream was late")
+        say("FAIL one-clock-late stream: the overlay moved")
+    else:
+        say("ok   one-clock-late stream: the same %d rows, the same"
+            " columns" % len(columns(head["rows"])))
+
+
+    for what, mutation in CONTROL:
+        bad_src = build(work, "control-" + what.split()[-1], hunks,
+                        [mutation])
+        bad = run(work, "control", bad_src, WIDTHS[0])
+        if bad["rows"] == head["rows"]:
+            problems.append("control (%s) was not rejected" % what)
+            say("FAIL control (%s) passed the comparison" % what)
+            continue
+        say("ok   control (%s): the trace differs from the tree's"
+            % what)
+
+        # the same wrong tree behind the same one-clock delay: if the
+        # delay made the comparison blind, this run would match. It is
+        # the reason the late run above is evidence and not a tautology.
+        bad_late = run(work, "control-late", bad_src, WIDTHS[0], delay=1)
+        if columns(bad_late["rows"]) == columns(late["rows"]):
+            problems.append("control (%s) under the delay: not rejected"
+                            % what)
+            say("FAIL control (%s), one clock late: the columns did not"
+                " move" % what)
+        else:
+            say("ok   control (%s), one clock late: still rejected"
+                % what)
+
+    return head
+
+
 def main():
     keep = "--keep" in sys.argv
     rows_only = "--rows" in sys.argv
@@ -499,84 +622,7 @@ def main():
                                problems)
             return finish(problems)
 
-        edges = {}
-        head512 = None
-        for width in WIDTHS:
-            head = run(work, "head", head_src, width)
-            stage = run(work, "stage", stage_src, width)
-            if width == WIDTHS[0]:
-                head512 = head
-
-            if not head["pass"]:
-                problems.append("head, %d wide: the bench itself fails"
-                                % width)
-                say("FAIL head, %d wide: the bench itself fails" % width)
-                continue
-            if head["drawn"] < 1:
-                problems.append("head, %d wide: no line drew the OSD" % width)
-                say("FAIL head, %d wide: no line drew the OSD" % width)
-                continue
-
-            # only a run that drew something contributes an edge: a failed
-            # bench's left_edge is -1, and -1 moving to -1 is not the width
-            # check finding what it looks for
-            edges[width] = head["edge"]
-            if not stage["pass"]:
-                problems.append("stage, %d wide: the bench itself fails"
-                                % width)
-                say("FAIL stage, %d wide: the cut does not draw the OSD"
-                    % width)
-            elif stage["rows"] != head["rows"]:
-                first = next((i for i, (a, b) in
-                              enumerate(zip(head["rows"], stage["rows"]))
-                              if a != b), None)
-                detail = ""
-                if first is not None:
-                    detail = ("\n  first at %d: head=%r stage=%r"
-                              % (first, head["rows"][first],
-                                 stage["rows"][first]))
-                problems.append("%d wide: the cut moves the picture" % width)
-                say("FAIL %d wide: the cut moves the picture%s"
-                    % (width, detail))
-            else:
-                say("ok   %d wide: the cut prints the same %d rows, edge %d"
-                    % (width, len(head["rows"]), head["edge"]))
-
-        if len(edges) == len(WIDTHS):
-            moved = edges[WIDTHS[1]] - edges[WIDTHS[0]]
-            if moved == SHIFT:
-                say("ok   the edge follows the line width: %d -> %d as %d more"
-                    " pixels halve" % (edges[WIDTHS[0]], edges[WIDTHS[1]],
-                                       WIDTHS[1] - WIDTHS[0]))
-            else:
-                problems.append("the edge moved %d, not %d" % (moved, SHIFT))
-                say("FAIL the edge moved %d between %d and %d, not %d"
-                    % (moved, WIDTHS[0], WIDTHS[1], SHIFT))
-
-        head = head512       # the width loop already ran this source here
-        late = run(work, "late", head_src, WIDTHS[0], delay=1)
-        # the late trace is byte-identical to the tree's once the columns are
-        # equal, so it has to be shown to be late: the first de_out rise is
-        # one clk_video later, measured in clocks, and a DELAY that did
-        # nothing would fail here.
-        if head["start"] is not None and late["start"] is not None:
-            shift = late["start"] - head["start"]
-            if shift == 1:
-                say("ok   the delay is real: the first de_out rises one clock"
-                    " later (%d -> %d)" % (head["start"], late["start"]))
-            else:
-                problems.append("the delay moved the first de_out by %d"
-                                " clocks, not one" % shift)
-                say("FAIL the delay is not in the trace")
-        if not late["pass"]:
-            problems.append("a one-clock-late stream: the bench itself fails")
-            say("FAIL one-clock-late stream: the bench itself fails")
-        elif columns(late["rows"]) != columns(head["rows"]):
-            problems.append("the overlay moved when the whole stream was late")
-            say("FAIL one-clock-late stream: the overlay moved")
-        else:
-            say("ok   one-clock-late stream: the same %d rows, the same"
-                " columns" % len(columns(head["rows"])))
+        head = check_trace(work, head_src, stage_src, hunks, problems)
 
         # the overlay's height: nothing above asks which lines it covers.
         # 128 is the last frame that takes the module's `half` branch and 129
@@ -587,29 +633,6 @@ def main():
 
         check_pictures(work, head, head_src, stage_src, hunks,
                         problems)
-        for what, mutation in CONTROL:
-            bad_src = build(work, "control-" + what.split()[-1], hunks,
-                            [mutation])
-            bad = run(work, "control", bad_src, WIDTHS[0])
-            if bad["rows"] == head["rows"]:
-                problems.append("control (%s) was not rejected" % what)
-                say("FAIL control (%s) passed the comparison" % what)
-                continue
-            say("ok   control (%s): the trace differs from the tree's"
-                % what)
-
-            # the same wrong tree behind the same one-clock delay: if the
-            # delay made the comparison blind, this run would match. It is
-            # the reason the late run above is evidence and not a tautology.
-            bad_late = run(work, "control-late", bad_src, WIDTHS[0], delay=1)
-            if columns(bad_late["rows"]) == columns(late["rows"]):
-                problems.append("control (%s) under the delay: not rejected"
-                                % what)
-                say("FAIL control (%s), one clock late: the columns did not"
-                    " move" % what)
-            else:
-                say("ok   control (%s), one clock late: still rejected"
-                    % what)
     finally:
         if not keep:
             shutil.rmtree(work, ignore_errors=True)
