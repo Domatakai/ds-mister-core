@@ -2429,7 +2429,8 @@ python tools/check_ascal_stage.py --modes gapped --gap-len 2,3 \
 #     values must give their own composite
 python tools/check_osd_align.py
 python tools/check_osd_align.py --quick   # three of the twelve row frames
-python tools/check_osd_align.py --rows    # the row frames and nothing else
+python tools/check_osd_align.py --rows    # the rows and the enable's parity
+python tools/check_osd_align.py --pictures  # the picture runs and their controls
 ```
 
 The benches are compile-clean with **Icarus Verilog 14**, which enforces

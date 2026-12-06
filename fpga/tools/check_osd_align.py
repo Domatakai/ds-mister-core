@@ -60,7 +60,11 @@ five lines per row. 480 and 960 sit inside the ladder at two and four. The
 rows depend on `v_cnt`, not on the line width, so they run at 320 wide.
 `--quick` asks only 60, 319 and 320 -- the `half` branch and both sides of
 `v_cnt < 320` -- and cannot see 129, 260, 480, 639/640, 960, 1279/1280 or
-any step above the first, so it is not the release gate. The drawn frames
+any step above the first, so it is not the release gate. `--rows` asks the
+row frames and the enable's parity and nothing else; `--pictures` asks the
+picture runs and their controls and nothing else. Neither is the release
+gate: a release needs the whole file, since the two halves share the tree
+they are asked of. The drawn frames
 are asserted too: the last two of the bench's `SETTLE + FRAMES`, and with
 one settle frame more exactly one, at `SETTLE + FRAMES + 1` in that run's
 numbering -- `f1`'s parity showing itself, since the enable only shifts on
@@ -81,7 +85,8 @@ rejected, or the check is not looking at the pixels.
   python tools/check_osd_align.py
   python tools/check_osd_align.py --keep      # leave the build tree behind
   python tools/check_osd_align.py --quick     # three row frames, not twelve
-  python tools/check_osd_align.py --rows      # only the row frames
+  python tools/check_osd_align.py --rows      # the rows and the parity
+  python tools/check_osd_align.py --pictures  # the picture runs only
 """
 
 import functools
@@ -145,7 +150,8 @@ VROW = re.compile(
 
 def osd_colour():
     """The module's OSD_COLOR, as the number the mixing rule uses."""
-    found = re.search(r"parameter\s+OSD_COLOR\s*=\s*3'd(\d+)", read(OSD))
+    found = re.search(r"parameter\s+OSD_COLOR\s*=\s*3'd(\d+)",
+                      osd_source())
     if not found:
         sys.exit("check_osd_align: no OSD_COLOR in %s" % OSD)
     return int(found.group(1))
@@ -293,6 +299,24 @@ def picture_bar(result, expected, what, problems, mark_at=MARK_AT, taps=0):
     return gaps[0]
 
 
+def rows_model(lines):
+    """How many lines the overlay covers and where its run starts.
+
+    `half` makes `osd_vcnt` step by two, so a frame no taller than twice
+    `OSD_HEIGHT` carries half as many lines; above that, multiscan k repeats
+    each OSD row over k+1 lines. The start is the module's own
+    `(v_cnt - osd_h) >> 1` read as a line index. Both come from the module:
+    `osd_height()` and `osd_thresholds()` parse it.
+    """
+    rows_h = osd_height()
+    if lines <= 2 * rows_h:
+        height = rows_h // 2
+    else:
+        step = len([t for t in osd_thresholds() if t <= lines])
+        height = rows_h * (step + 1)
+    return (lines - height) // 2, height
+
+
 def osd_rows(result, lines, what, problems):
     """Which output lines the overlay covers: one centred contiguous run.
 
@@ -309,15 +333,7 @@ def osd_rows(result, lines, what, problems):
         problems.append("%s: no line carried the overlay" % what)
         say("FAIL %s: no line carried the overlay" % what)
         return
-    rows_h = osd_height()
-    if lines <= 2 * rows_h:
-        # the `half` branch: two OSD rows per line, so half as many lines
-        height = rows_h // 2
-    else:
-        # multiscan k repeats each OSD row over k+1 lines
-        step = len([t for t in osd_thresholds() if t <= lines])
-        height = rows_h * (step + 1)
-    start = (lines - height) // 2
+    start, height = rows_model(lines)
     runs, begin, prev = [], drawn[0][0], drawn[0][0]
     for li, _, _, _ in drawn[1:]:
         if li != prev + 1:
@@ -515,12 +531,27 @@ def check_rows(work, head_src, stage_src, rows, problems):
                     lines=lines)
         bench_ok(frame, "a %d-line frame" % lines, problems)
         osd_rows(frame, lines, "a %d-line frame" % lines, problems)
-    # why two drawn frames and not one: `f1` flips at every frame end and the
-    # module shifts the enable only on the frames where the old `f1` is low,
-    # so an enable can reach the pixels on every other frame at most. One
-    # settle frame puts the command on the qualifying parity and two put it
-    # on the other, so the same bench with one settle frame more must draw
-    # exactly one frame. The parity is the claim; the count is its symptom.
+    # the same rows on the ladder's file, where the cut adds one flop: the
+    # tall frame and the last frame that doubles the OSD up
+    for lines in (TALL, 2 * osd_height()):
+        what = "the ladder's rows at %d" % lines
+        stage_rows = run(work, "stage-rows-%d" % lines, stage_src,
+                         ROWS_WIDTH, lines=lines)
+        bench_ok(stage_rows, what, problems)
+        osd_rows(stage_rows, lines, what, problems)
+
+
+def check_enable_parity(work, head_src, problems):
+    """Why the last two frames draw: `f1` gives the enable every other frame.
+
+    `f1` flips at every frame end and the module shifts the enable only on
+    the frames where the old `f1` is low, so an enable can reach the pixels
+    on every other frame at most. One settle frame puts the command on the
+    qualifying parity and two put it on the other, so the same bench with
+    one settle frame more must draw exactly one frame, and that frame is
+    named rather than counted. The parity is the claim; the count is its
+    symptom -- which is why this is not part of the height model.
+    """
     odd = run(work, "rows-settle2", head_src, ROWS_WIDTH, lines=LINES,
               settle=SETTLE + 1)
     bench_ok(odd, "one frame of settle more", problems)
@@ -534,14 +565,6 @@ def check_rows(work, head_src, stage_src, rows, problems):
     else:
         say("ok   one frame of settle more draws only frame %d, because the"
             " enable only shifts on every other frame" % drawn[0])
-    # the same rows on the ladder's file, where the cut adds one flop: the
-    # tall frame and the last frame that doubles the OSD up
-    for lines in (TALL, 2 * osd_height()):
-        what = "the ladder's rows at %d" % lines
-        stage_rows = run(work, "stage-rows-%d" % lines, stage_src,
-                         ROWS_WIDTH, lines=lines)
-        bench_ok(stage_rows, what, problems)
-        osd_rows(stage_rows, lines, what, problems)
 
 
 def finish(problems):
@@ -555,9 +578,218 @@ def finish(problems):
     return 0
 
 
+
+
+def check_pictures(work, head, head_src, stage_src, hunks, problems):
+    """The picture under the overlay: its place, colour, taps, and fill.
+
+    Every run above drives `din` at zero, which cannot tell an overlay
+    drawn over video from one drawn over nothing. These runs supply a
+    picture; the checks read the bench's own counts back and compare the
+    distance each keeps from the overlay across sources, since that is
+    the one number here that the cut must not move. The controls at the
+    end reject a stage that must fail the comparison, a picture with its
+    low bits masked, and a compare a pixel early -- without them the
+    comparisons would pass a tree that agreed with itself.
+    """
+    # the picture under the overlay: every run above drives din at zero,
+    # which cannot tell an overlay drawn over video from one drawn over
+    # nothing the harness supplied.
+    colour = osd_colour()
+    wanted = composite(GROUND, colour)
+    still = run(work, "video", head_src, WIDTHS[0], video=VIDEO)
+    bench_ok(still, "the picture under the overlay", problems)
+    gap = picture_bar(still, wanted, "the picture under the overlay",
+                      problems)
+    if gap is not None:
+        grid = [(r["osd"], r["first"], r["last"])
+                for r in picture(still["out"]) if r["osd"]]
+        zeros = [row for row in columns(head["rows"]) if row[0] == 256]
+        if grid != zeros:
+            problems.append("the overlay moved when the picture was not"
+                            " zero")
+            say("FAIL the picture moved the overlay")
+        else:
+            say("ok   the picture sits under the overlay: a %d-wide bar,"
+                " the same %d drawn lines, %06x per overlay pixel"
+                % (MARK_W, len(grid), wanted))
+
+    late_video = run(work, "video-late", head_src, WIDTHS[0], delay=1,
+                     video=VIDEO)
+    bench_ok(late_video, "the whole stream late", problems)
+    gap_late = picture_bar(late_video, wanted, "the whole stream late",
+                           problems)
+    stage_video = run(work, "stage-video", stage_src, WIDTHS[0],
+                      video=VIDEO)
+    bench_ok(stage_video, "the ladder's tree", problems)
+    gap_stage = picture_bar(stage_video, wanted, "the ladder's tree",
+                            problems)
+    if None not in (gap, gap_late):
+        # The whole stream one clock late is the ladder's shape: the
+        # picture and `de_out` move together, so the distance between the
+        # bar and the overlay is the one the tree has. That is a claim the
+        # bench could not make while `din` was driven on the sampling
+        # edge, when the delay also moved the picture's index by one.
+        if gap_late == gap:
+            say("ok   one clock late: the picture holds its %d-pixel"
+                " distance from the overlay" % gap)
+        else:
+            problems.append("the whole-stream delay moved the picture"
+                            " %d columns against the overlay"
+                            % (gap - gap_late))
+            say("FAIL the picture's distance under a whole-stream"
+                " delay")
+    if None not in (gap, gap_stage):
+        if gap_stage == gap:
+            say("ok   the cut leaves the picture where it was: %d pixels"
+                " from the overlay" % gap_stage)
+        else:
+            problems.append("the cut moved the picture relative to the"
+                            " overlay: %d, was %d" % (gap_stage, gap))
+            say("FAIL the cut moved the picture relative to the overlay")
+
+    # a bar that starts inside the overlay and a band wholly inside it:
+    # what the overlay covers is the composite, what it does not is still
+    # video, and the band leaves no video at all -- which is the one case
+    # where the bench must report no MARK pixel rather than a bar
+    # narrower than MARK_W. Both are asked of the tree and of the ladder's
+    # file, and the distance each keeps from the overlay is the one number
+    # here that crosses sources, so the cut must not move it.
+    pictures = {}
+    start_edge = None
+    for src, prefix, owner in ((head_src, "video", "a "),
+                               (stage_src, "stage", "the ladder's ")):
+        for tag, at, what in (
+                ("edge", EDGE_AT, "bar across the overlay's right edge"),
+                ("band", BAND_AT, "band inside the overlay")):
+            label = owner + what
+            row = run(work, "%s-%s" % (prefix, tag), src, WIDTHS[0],
+                      video=VIDEO, mark_at=at)
+            bench_ok(row, label, problems)
+            got = picture_bar(row, wanted, label, problems, mark_at=at)
+            if got is None:
+                continue
+            if tag in pictures and got != pictures[tag]:
+                problems.append("%s: the cut moved the picture %d columns"
+                                " against the overlay; the tree has %d"
+                                % (label, got - pictures[tag],
+                                   pictures[tag]))
+                say("FAIL %s: the cut moved the picture against the"
+                    " overlay" % label)
+                continue
+            pictures[tag] = got
+            drawn = [r for r in picture(row["out"]) if r["osd"]]
+            if tag == "edge":
+                start_edge = drawn[0]["first"]
+            lo = at + row["lag"]
+            over = max(0, min(lo + MARK_W - 1, drawn[0]["last"])
+                       - max(lo, drawn[0]["first"]) + 1)
+            if over == MARK_W:
+                say("ok   %s: all %d of its pixels are %06x and none"
+                    " survives as video" % (label, MARK_W, wanted))
+            else:
+                say("ok   %s: %d of its %d pixels are %06x under the"
+                    " overlay, the other %d are still %06x"
+                    % (label, over, MARK_W, wanted, MARK_W - over,
+                       VIDEO))
+
+    # the comparison above is an assertion, so it needs a stage that must
+    # fail it: the cut with the compare a pixel early. One that compared a
+    # run with itself would pass both this and the line above.
+    early = [m for what, m in CONTROL if what == "one pixel early"][0]
+    early_src = build(work, "stage-early", hunks, [early])
+    early_edge = run(work, "stage-early", early_src, WIDTHS[0],
+                     video=VIDEO, mark_at=EDGE_AT)
+    early_rows = [r for r in picture(early_edge["out"]) if r["osd"]]
+    if not early_rows or early_rows[0]["first"] == start_edge:
+        problems.append("control (the stage a pixel early): its overlay"
+                        " starts where the tree's does, so the comparison"
+                        " has no bite")
+        say("FAIL control (the stage one pixel early): the gap did not"
+            " move")
+    else:
+        say("ok   control (the stage one pixel early): its overlay starts"
+            " at column %d, not %d"
+            % (early_rows[0]["first"], start_edge))
+
+    # a picture level under the whole overlay, on the tree and on the
+    # ladder's file: the low five bits of the picture survive inside the
+    # overlay and every pixel outside it is still the level
+    for src, name, what in (
+            (head_src, "video-fill",
+             "a picture level under the whole overlay"),
+            (stage_src, "stage-fill",
+             "the same level under the ladder's overlay")):
+        filled = run(work, name, src, WIDTHS[0], video=VIDEO, fill=1)
+        bench_ok(filled, what, problems)
+        picture_fill(filled, composite(VIDEO, colour), what, problems)
+
+    # the colour bits: `OSD_COLOR` is three bits, one per channel, so all
+    # eight values must give a dark picture eight different composites.
+    # A white picture cannot tell 7 from no overlay at all -- all three
+    # bits set makes the composite the picture -- so the sweep uses `DIM`.
+    def sweep(n):
+        src = build(work, "colour-%d" % n, None,
+                    [("parameter  OSD_COLOR    =  3'd%d;" % colour,
+                      "parameter  OSD_COLOR    =  3'd%d;" % n)])
+        return run(work, "colour-%d" % n, src, WIDTHS[0], video=DIM,
+                   fill=1)
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        swept = list(pool.map(sweep, range(8)))
+    for n, row in enumerate(swept):
+        what = "OSD_COLOR %d" % n
+        bench_ok(row, what, problems)
+        picture_fill(row, composite(DIM, n), what, problems, level=DIM)
+
+    # the control is a ladder, not a single step: `din` has half a clock
+    # of setup, so one register is one column and the second and third
+    # must each be one more. Before that setup the first register moved
+    # the bar two columns and there was nothing to check but "changed".
+    def tap(taps):
+        return run(work, "video-taps-%d" % taps, head_src, WIDTHS[0],
+                   video=VIDEO, taps=taps)
+
+    ladder = {}
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        tapped = list(pool.map(tap, (1, 2, 3)))
+    for taps, row in zip((1, 2, 3), tapped):
+        what = ("the picture %d register%s late"
+                % (taps, "" if taps == 1 else "s"))
+        bench_ok(row, what, problems)
+        moved = picture_bar(row, wanted, what, problems, taps=taps)
+        if moved is not None:
+            ladder[taps] = moved
+    for taps in sorted(ladder):
+        moved = None if gap is None else gap - ladder[taps]
+        if moved == taps:
+            say("ok   control: %d register(s) on the picture put the bar"
+                " %d column(s) further from the overlay (%d -> %d)"
+                % (taps, taps, gap, ladder[taps]))
+        else:
+            problems.append("control: %d register(s) on the picture"
+                            " moved the bar %s column(s), not %d"
+                            % (taps, "no" if moved is None else moved,
+                               taps))
+            say("FAIL control: the taps ladder")
+
+    masked = build(work, "control-mask", None,
+                   [("\tnrdout1 <= din;",
+                     "\tnrdout1 <= {din[23:4], 4'b0000};")])
+    masked_rows = picture(run(work, "control-mask", masked, WIDTHS[0],
+                              video=VIDEO)["out"])
+    if any(r["mk"] == MARK_W for r in masked_rows if r["osd"]):
+        problems.append("control (a masked picture) was not rejected")
+        say("FAIL control (a masked picture) passed the comparison")
+    else:
+        say("ok   control (a masked picture): the pixels outside the"
+            " overlay are checked")
+
+
 def main():
     keep = "--keep" in sys.argv
     rows_only = "--rows" in sys.argv
+    pictures_only = "--pictures" in sys.argv
     rows = QUICK_ROWS if "--quick" in sys.argv else ROWS
     work = tempfile.mkdtemp(prefix="osd-align-")
     say("work: %s" % work)
@@ -567,8 +799,15 @@ def main():
         head_src = build(work, "head")
         stage_src = build(work, "stage", hunks)
 
+        if pictures_only:
+            head = run(work, "head", head_src, WIDTHS[0])
+            bench_ok(head, "the tree at the picture's width", problems)
+            check_pictures(work, head, head_src, stage_src, hunks, problems)
+            return finish(problems)
+
         if rows_only:
             check_rows(work, head_src, stage_src, rows, problems)
+            check_enable_parity(work, head_src, problems)
             return finish(problems)
 
         edges = {}
@@ -654,199 +893,10 @@ def main():
         # the first that does not, so the pair pins the comparison itself and
         # not only the two states on either side of it.
         check_rows(work, head_src, stage_src, rows, problems)
+        check_enable_parity(work, head_src, problems)
 
-        # the picture under the overlay: every run above drives din at zero,
-        # which cannot tell an overlay drawn over video from one drawn over
-        # nothing the harness supplied.
-        colour = osd_colour()
-        wanted = composite(GROUND, colour)
-        still = run(work, "video", head_src, WIDTHS[0], video=VIDEO)
-        bench_ok(still, "the picture under the overlay", problems)
-        gap = picture_bar(still, wanted, "the picture under the overlay",
-                          problems)
-        if gap is not None:
-            grid = [(r["osd"], r["first"], r["last"])
-                    for r in picture(still["out"]) if r["osd"]]
-            zeros = [row for row in columns(head["rows"]) if row[0] == 256]
-            if grid != zeros:
-                problems.append("the overlay moved when the picture was not"
-                                " zero")
-                say("FAIL the picture moved the overlay")
-            else:
-                say("ok   the picture sits under the overlay: a %d-wide bar,"
-                    " the same %d drawn lines, %06x per overlay pixel"
-                    % (MARK_W, len(grid), wanted))
-
-        late_video = run(work, "video-late", head_src, WIDTHS[0], delay=1,
-                         video=VIDEO)
-        bench_ok(late_video, "the whole stream late", problems)
-        gap_late = picture_bar(late_video, wanted, "the whole stream late",
-                               problems)
-        stage_video = run(work, "stage-video", stage_src, WIDTHS[0],
-                          video=VIDEO)
-        bench_ok(stage_video, "the ladder's tree", problems)
-        gap_stage = picture_bar(stage_video, wanted, "the ladder's tree",
-                                problems)
-        if None not in (gap, gap_late):
-            # The whole stream one clock late is the ladder's shape: the
-            # picture and `de_out` move together, so the distance between the
-            # bar and the overlay is the one the tree has. That is a claim the
-            # bench could not make while `din` was driven on the sampling
-            # edge, when the delay also moved the picture's index by one.
-            if gap_late == gap:
-                say("ok   one clock late: the picture holds its %d-pixel"
-                    " distance from the overlay" % gap)
-            else:
-                problems.append("the whole-stream delay moved the picture"
-                                " %d columns against the overlay"
-                                % (gap - gap_late))
-                say("FAIL the picture's distance under a whole-stream"
-                    " delay")
-        if None not in (gap, gap_stage):
-            if gap_stage == gap:
-                say("ok   the cut leaves the picture where it was: %d pixels"
-                    " from the overlay" % gap_stage)
-            else:
-                problems.append("the cut moved the picture relative to the"
-                                " overlay: %d, was %d" % (gap_stage, gap))
-                say("FAIL the cut moved the picture relative to the overlay")
-
-        # a bar that starts inside the overlay and a band wholly inside it:
-        # what the overlay covers is the composite, what it does not is still
-        # video, and the band leaves no video at all -- which is the one case
-        # where the bench must report no MARK pixel rather than a bar
-        # narrower than MARK_W. Both are asked of the tree and of the ladder's
-        # file, and the distance each keeps from the overlay is the one number
-        # here that crosses sources, so the cut must not move it.
-        pictures = {}
-        starts = {}
-        for src, prefix, owner in ((head_src, "video", "a "),
-                                   (stage_src, "stage", "the ladder's ")):
-            for tag, at, what in (
-                    ("edge", EDGE_AT, "bar across the overlay's right edge"),
-                    ("band", BAND_AT, "band inside the overlay")):
-                label = owner + what
-                row = run(work, "%s-%s" % (prefix, tag), src, WIDTHS[0],
-                          video=VIDEO, mark_at=at)
-                bench_ok(row, label, problems)
-                got = picture_bar(row, wanted, label, problems, mark_at=at)
-                if got is None:
-                    continue
-                if tag in pictures and got != pictures[tag]:
-                    problems.append("%s: the cut moved the picture %d columns"
-                                    " against the overlay; the tree has %d"
-                                    % (label, got - pictures[tag],
-                                       pictures[tag]))
-                    say("FAIL %s: the cut moved the picture against the"
-                        " overlay" % label)
-                    continue
-                pictures[tag] = got
-                drawn = [r for r in picture(row["out"]) if r["osd"]]
-                starts[tag] = drawn[0]["first"]
-                lo = at + row["lag"]
-                over = max(0, min(lo + MARK_W - 1, drawn[0]["last"])
-                           - max(lo, drawn[0]["first"]) + 1)
-                if over == MARK_W:
-                    say("ok   %s: all %d of its pixels are %06x and none"
-                        " survives as video" % (label, MARK_W, wanted))
-                else:
-                    say("ok   %s: %d of its %d pixels are %06x under the"
-                        " overlay, the other %d are still %06x"
-                        % (label, over, MARK_W, wanted, MARK_W - over,
-                           VIDEO))
-
-        # the comparison above is an assertion, so it needs a stage that must
-        # fail it: the cut with the compare a pixel early. One that compared a
-        # run with itself would pass both this and the line above.
-        early = [m for what, m in CONTROL if what == "one pixel early"][0]
-        early_src = build(work, "stage-early", hunks, [early])
-        early_edge = run(work, "stage-early", early_src, WIDTHS[0],
-                         video=VIDEO, mark_at=EDGE_AT)
-        early_rows = [r for r in picture(early_edge["out"]) if r["osd"]]
-        if not early_rows or early_rows[0]["first"] == starts["edge"]:
-            problems.append("control (the stage a pixel early): its overlay"
-                            " starts where the tree's does, so the comparison"
-                            " has no bite")
-            say("FAIL control (the stage one pixel early): the gap did not"
-                " move")
-        else:
-            say("ok   control (the stage one pixel early): its overlay starts"
-                " at column %d, not %d"
-                % (early_rows[0]["first"], starts["edge"]))
-
-        # a picture level under the whole overlay, on the tree and on the
-        # ladder's file: the low five bits of the picture survive inside the
-        # overlay and every pixel outside it is still the level
-        for src, name, what in (
-                (head_src, "video-fill",
-                 "a picture level under the whole overlay"),
-                (stage_src, "stage-fill",
-                 "the same level under the ladder's overlay")):
-            filled = run(work, name, src, WIDTHS[0], video=VIDEO, fill=1)
-            bench_ok(filled, what, problems)
-            picture_fill(filled, composite(VIDEO, colour), what, problems)
-
-        # the colour bits: `OSD_COLOR` is three bits, one per channel, so all
-        # eight values must give a dark picture eight different composites.
-        # A white picture cannot tell 7 from no overlay at all -- all three
-        # bits set makes the composite the picture -- so the sweep uses `DIM`.
-        def sweep(n):
-            src = build(work, "colour-%d" % n, None,
-                        [("parameter  OSD_COLOR    =  3'd%d;" % colour,
-                          "parameter  OSD_COLOR    =  3'd%d;" % n)])
-            return run(work, "colour-%d" % n, src, WIDTHS[0], video=DIM,
-                       fill=1)
-
-        with ThreadPoolExecutor(max_workers=4) as pool:
-            swept = list(pool.map(sweep, range(8)))
-        for n, row in enumerate(swept):
-            what = "OSD_COLOR %d" % n
-            bench_ok(row, what, problems)
-            picture_fill(row, composite(DIM, n), what, problems, level=DIM)
-
-        # the control is a ladder, not a single step: `din` has half a clock
-        # of setup, so one register is one column and the second and third
-        # must each be one more. Before that setup the first register moved
-        # the bar two columns and there was nothing to check but "changed".
-        def tap(taps):
-            return run(work, "video-taps-%d" % taps, head_src, WIDTHS[0],
-                       video=VIDEO, taps=taps)
-
-        ladder = {}
-        with ThreadPoolExecutor(max_workers=3) as pool:
-            tapped = list(pool.map(tap, (1, 2, 3)))
-        for taps, row in zip((1, 2, 3), tapped):
-            what = ("the picture %d register%s late"
-                    % (taps, "" if taps == 1 else "s"))
-            bench_ok(row, what, problems)
-            moved = picture_bar(row, wanted, what, problems, taps=taps)
-            if moved is not None:
-                ladder[taps] = moved
-        for taps in sorted(ladder):
-            moved = None if gap is None else gap - ladder[taps]
-            if moved == taps:
-                say("ok   control: %d register(s) on the picture put the bar"
-                    " %d column(s) further from the overlay (%d -> %d)"
-                    % (taps, taps, gap, ladder[taps]))
-            else:
-                problems.append("control: %d register(s) on the picture"
-                                " moved the bar %s column(s), not %d"
-                                % (taps, "no" if moved is None else moved,
-                                   taps))
-                say("FAIL control: the taps ladder")
-
-        masked = build(work, "control-mask", None,
-                       [("\tnrdout1 <= din;",
-                         "\tnrdout1 <= {din[23:4], 4'b0000};")])
-        masked_rows = picture(run(work, "control-mask", masked, WIDTHS[0],
-                                  video=VIDEO)["out"])
-        if any(r["mk"] == MARK_W for r in masked_rows if r["osd"]):
-            problems.append("control (a masked picture) was not rejected")
-            say("FAIL control (a masked picture) passed the comparison")
-        else:
-            say("ok   control (a masked picture): the pixels outside the"
-                " overlay are checked")
-
+        check_pictures(work, head, head_src, stage_src, hunks,
+                        problems)
         for what, mutation in CONTROL:
             bad_src = build(work, "control-" + what.split()[-1], hunks,
                             [mutation])
