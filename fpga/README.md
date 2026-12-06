@@ -2164,7 +2164,7 @@ python tools/check_benches.py
 
 # the build-stamp tool: its cases run against throwaway trees
 python tools/test_bump_build_id.py
-# test_bump_build_id: PASS
+# test_bump_build_id: PASS (75 cases)
 
 # 6. cheat engine — GBATEK type table, guard block, lockout, reload
 iverilog -g2012 -o /tmp/tb_cheat tb/tb_cheat_engine.sv rtl/cart/cheat_engine.sv

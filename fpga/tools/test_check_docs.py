@@ -19,20 +19,14 @@ import subprocess
 import sys
 import tempfile
 
+import selftest
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOOL = os.path.join(HERE, "check_docs.py")
 EOL = chr(13) + chr(10)
 
-failures = []
-count = 0
-
-
-def check(name, good, detail=""):
-    global count
-    count += 1
-    print("%-52s %s" % (name, "ok" if good else "FAIL"))
-    if not good:
-        failures.append((name, detail))
+cases = selftest.Cases()
+check = cases.check
 
 
 def new():
@@ -271,17 +265,7 @@ def main():
     check("the real documents pass", not bad, "".join(report))
     print("\n".join(report))
     print()
-    if failures:
-        print("%d of %d cases failed" % (len(failures), count))
-        print("test_check_docs: FAIL")
-        for name, detail in failures:
-            print("FAILED: %s" % name)
-            if detail:
-                print(detail)
-        return 1
-    print("%d cases passed" % count)
-    print("test_check_docs: PASS")
-    return 0
+    return cases.finish("test_check_docs")
 
 
 if __name__ == "__main__":

@@ -27,17 +27,10 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import check_osd_align as C
 import osd_align_model as M
+import selftest
 
-failures = []
-count = 0
-
-
-def check(name, good, detail=""):
-    global count
-    count += 1
-    print("%-58s %s" % (name, "ok" if good else "FAIL"))
-    if not good:
-        failures.append((name, detail))
+cases = selftest.Cases()
+check = cases.check
 
 
 def quiet(fn, *args, **kw):
@@ -299,13 +292,7 @@ def main():
         check("the record rejects a moved %s" % label, bool(problems),
               problems)
 
-    if failures:
-        for name, detail in failures:
-            print("FAIL %s: %r" % (name, detail))
-        print("\ntest_check_osd_align: FAIL")
-        return 1
-    print("\ntest_check_osd_align: PASS (%d cases)" % count)
-    return 0
+    return cases.finish("test_check_osd_align")
 
 
 if __name__ == "__main__":

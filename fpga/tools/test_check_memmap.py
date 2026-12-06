@@ -19,17 +19,10 @@ ROOT = HERE.parent
 FILES = ["rtl/video/vram_arbiter.sv", "rtl/bus/main_bus.sv",
          "rtl/mem/exp_ddr.sv", "rtl/cart/cart_slot.sv"]
 
-passed = failed = 0
+import selftest
 
-
-def check(name, cond):
-    global passed, failed
-    if cond:
-        passed += 1
-        print("ok   %s" % name)
-    else:
-        failed += 1
-        print("FAIL %s" % name)
+cases = selftest.Cases()
+check = cases.check
 
 
 def tree_with(edit=None, old=None, new=None):
@@ -78,7 +71,5 @@ d = tree_with("rtl/cart/cart_slot.sv",
 rc, out = run(d)
 check("a cart widened into the pak's lines is refused", rc == 1)
 
-print("\n%d passed, %d failed" % (passed, failed))
 # a verdict line the bench runner can read, like the checkers print
-print("test_check_memmap: %s" % ("FAIL" if failed else "PASS"))
-sys.exit(1 if failed else 0)
+sys.exit(cases.finish("test_check_memmap"))

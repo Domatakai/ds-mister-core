@@ -19,17 +19,10 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import preflight
+import selftest
 
-failures = []
-count = 0
-
-
-def check(name, good, detail=""):
-    global count
-    count += 1
-    print("%-58s %s" % (name, "ok" if good else "FAIL"))
-    if not good:
-        failures.append((name, detail))
+cases = selftest.Cases()
+check = cases.check
 
 
 def printed(fn, *args):
@@ -83,13 +76,7 @@ def main():
     check("a passing step prints one line", len(out) == 1, out)
     check("and records nothing", not failed, failed)
 
-    if failures:
-        for name, detail in failures:
-            print("FAIL %s: %r" % (name, detail))
-        print("\ntest_check_preflight: FAIL")
-        return 1
-    print("\ntest_check_preflight: PASS (%d cases)" % count)
-    return 0
+    return cases.finish("test_check_preflight")
 
 
 if __name__ == "__main__":

@@ -83,7 +83,13 @@ def steps(readme):
     return named
 
 
-MAX_CAP = 900
+DEFAULT_SECONDS = 300     # what a bench is expected to take
+
+# A step may take four times that: twice the longest bench the record holds
+# (the OSD one, 600 s), and a step that wants more is not a bench. The
+# ceiling is derived so that raising the default raises it too, and the
+# suite's own cases check both relations against the snippet.
+MAX_CAP = 4 * DEFAULT_SECONDS
 
 
 def cap_of(command):
@@ -123,21 +129,29 @@ def check_caps(named):
 def verdicts(text):
     found = re.findall(r"^\s*TB\s+(\S+).*?\b(PASS|FAIL)\s*$", text, re.M)
     found += re.findall(r"^\s*(tb_\S+?):\s*(PASS|FAIL)", text, re.M)
-    found += re.findall(r"^\s*([A-Za-z0-9_.\-]+):\s*(PASS|FAIL)\s*$", text, re.M)
+    # the verdict may carry a count: `test_x: PASS (12 cases)` is one
+    found = re.findall(
+        r"^\s*([A-Za-z0-9_.\-]+):\s*(PASS|FAIL)(?:\s*\(.*\))?\s*$",
+        text, re.M)
     return found
 
 
-def main():
+def parser():
+    """The command line, built where its default can be checked."""
     ap = argparse.ArgumentParser()
     ap.add_argument("--only", default="", help="substring of a step name")
     ap.add_argument("--min-free", type=int, default=0,
-                    help="optional physical floor (MB); 0 = guard on commit alone")
+                    help="optional physical floor (MB); 0 = commit only")
     ap.add_argument("--min-commit", type=int, default=600,
-                    help="kill a step when commit headroom drops below this (MB)")
-    ap.add_argument("--max-seconds", type=int, default=300,
+                    help="kill a step below this commit headroom (MB)")
+    ap.add_argument("--max-seconds", type=int, default=DEFAULT_SECONDS,
                     help="per-step cap; a step may say '# cap N' to raise it")
     ap.add_argument("--verbose", action="store_true", help="print every log")
-    a = ap.parse_args()
+    return ap
+
+
+def main():
+    a = parser().parse_args()
 
     logs = os.path.join(tempfile.gettempdir(), "benchlogs")
     os.makedirs(logs, exist_ok=True)
@@ -160,24 +174,29 @@ def main():
             r = bench_guard.run(run, os.path.join(logs, name + ".run.log"),
                                 a.min_free, left, min_commit_mb=a.min_commit)
         text = ""
-        for f in (os.path.join(logs, name + ".cc.log"), os.path.join(logs, name + ".run.log")):
+        for f in (os.path.join(logs, name + ".cc.log"),
+                  os.path.join(logs, name + ".run.log")):
             if os.path.exists(f):
                 text += open(f, encoding="utf-8", errors="replace").read()
 
         vs = verdicts(text)
-        if c.ok and (r is None or r.ok) and vs and all(v == "PASS" for _, v in vs):
+        good = (c.ok and (r is None or r.ok) and vs
+                and all(v == "PASS" for _, v in vs))
+        if good:
             passed += 1
             status = "ok  "
         else:
             failed += 1
             status = "FAIL"
 
-        cost = c.line() if r is None else "compile %s | run %s" % (c.line(), r.line())
+        cost = (c.line() if r is None else
+                "compile %s | run %s" % (c.line(), r.line()))
         print("%s %-22s %s" % (status, name, cost))
         for vname, v in vs:
             print("     %s %s" % (vname, v))
         if status != "ok  " or a.verbose:
-            tail = [l for l in text.splitlines() if l.startswith(("FAIL", "error", "Error"))][:6]
+            tail = [l for l in text.splitlines()
+                    if l.startswith(("FAIL", "error", "Error"))][:6]
             for l in tail:
                 print("     " + l.strip())
             if not text:

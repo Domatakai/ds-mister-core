@@ -18,6 +18,8 @@ import os
 import shutil
 import subprocess
 import sys
+
+import selftest
 import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -25,16 +27,8 @@ TOOL = os.path.join(HERE, "area_audit.py")
 EOL = chr(13) + chr(10)
 LOST = chr(0x2020)   # the document's "my report is gone" mark
 
-failures = []
-count = 0
-
-
-def check(name, good, detail=""):
-    global count
-    count += 1
-    print("%-56s %s" % (name, "ok" if good else "FAIL"))
-    if not good:
-        failures.append((name, detail))
+cases = selftest.Cases()
+check = cases.check
 
 
 def new():
@@ -572,17 +566,7 @@ def main():
     check("--paths on a directory with no fit is an error",
           rc == 2 and "no finished fit" in out, out)
 
-    if failures:
-        print("%d of %d cases failed" % (len(failures), count))
-        print("test_area_audit: FAIL")
-        for name, detail in failures:
-            print("FAILED: %s" % name)
-            if detail:
-                print(detail)
-        return 1
-    print("%d cases passed" % count)
-    print("test_area_audit: PASS")
-    return 0
+    return cases.finish("test_area_audit")
 
 
 if __name__ == "__main__":

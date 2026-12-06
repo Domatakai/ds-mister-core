@@ -11,18 +11,10 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import check_benches
+import selftest
 
-passed = failed = 0
-
-
-def check(name, cond):
-    global passed, failed
-    if cond:
-        passed += 1
-        print("ok   %s" % name)
-    else:
-        failed += 1
-        print("FAIL %s" % name)
+cases = selftest.Cases()
+check = cases.check
 
 
 def step(name, cc, run):
@@ -46,15 +38,15 @@ check("an unrun bench is reported",
 drift = [step("tb_a", "iverilog -g2012 -o /tmp/tb_a tb/tb_a.sv rtl/a.sv",
               "vvp /tmp/tb_old")]
 check("a step running another binary is reported",
-      any("runs /tmp/tb_old" in p for p in check_benches.audit(drift, ["tb_a"])))
+      any("runs /tmp/tb_old" in p
+          for p in check_benches.audit(drift, ["tb_a"])))
 
 # a compile with no run at all
-norun = [step("tb_a", "iverilog -g2012 -o /tmp/tb_a tb/tb_a.sv rtl/a.sv", None)]
+norun = [step("tb_a",
+              "iverilog -g2012 -o /tmp/tb_a tb/tb_a.sv rtl/a.sv", None)]
 check("a compile that is never run is reported",
       any("never runs it" in p for p in check_benches.audit(norun, ["tb_a"])))
 
 # and the real tree
 os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-print("\n%d passed, %d failed" % (passed, failed))
-print("test_check_benches: %s" % ("FAIL" if failed else "PASS"))
-sys.exit(1 if failed else 0)
+sys.exit(cases.finish("test_check_benches"))

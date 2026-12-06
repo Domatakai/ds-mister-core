@@ -17,17 +17,10 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import run_benches
+import selftest
 
-failures = []
-count = 0
-
-
-def check(name, good, detail=""):
-    global count
-    count += 1
-    print("%-58s %s" % (name, "ok" if good else "FAIL"))
-    if not good:
-        failures.append((name, detail))
+cases = selftest.Cases()
+check = cases.check
 
 
 def main():
@@ -89,21 +82,38 @@ def main():
     run_benches.check_caps([steps[0]])
     check("a clean step list passes the up-front read", True)
 
+    # the ceiling has to leave room for the longest step the record holds,
+    # and it is derived rather than picked: three times the default
+    readme = os.path.join(HERE, "..", "README.md")
+    steps = run_benches.steps(readme)
+    biggest = max([run_benches.cap_of(cc) or 0 for _, cc, _ in steps] or [0])
+    check("the ceiling leaves room for the longest step",
+          run_benches.MAX_CAP >= 2 * biggest,
+          (run_benches.MAX_CAP, biggest))
+    check("the ceiling is four times the default",
+          run_benches.MAX_CAP == 4 * run_benches.DEFAULT_SECONDS,
+          (run_benches.MAX_CAP, run_benches.DEFAULT_SECONDS))
+
+    # the default is one number, not two: the parser has to use the constant
+    check("the parser's default is DEFAULT_SECONDS",
+          run_benches.parser().parse_args([]).max_seconds
+          == run_benches.DEFAULT_SECONDS,
+          run_benches.parser().parse_args([]).max_seconds)
+
+    # a verdict may carry a count, which the guard steps print
+    check("a counted verdict is read",
+          run_benches.verdicts("test_x: PASS (12 cases)\n")
+          == [("test_x", "PASS")],
+          run_benches.verdicts("test_x: PASS (12 cases)\n"))
+
     # the snippet is the record: the OSD step keeps the number it needs
-    osd = [(name, cc) for name, cc, _ in
-           run_benches.steps(os.path.join(HERE, "..", "README.md"))
+    osd = [(name, cc) for name, cc, _ in steps
            if name == "check_osd_align"]
     check("the snippet has one OSD step", len(osd) == 1, osd)
     check("and it carries its own cap",
           len(osd) == 1 and run_benches.cap_of(osd[0][1]) == 600, osd)
 
-    if failures:
-        for name, detail in failures:
-            print("FAIL %s: %r" % (name, detail))
-        print("\ntest_run_benches: FAIL")
-        return 1
-    print("\ntest_run_benches: PASS (%d cases)" % count)
-    return 0
+    return cases.finish("test_run_benches")
 
 
 if __name__ == "__main__":

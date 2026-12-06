@@ -22,6 +22,8 @@ import sys
 import tempfile
 import time
 
+import selftest
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOOL = os.path.join(HERE, "bump_build_id.py")
 AUDIT_TOOL = os.path.join(HERE, "area_audit.py")
@@ -29,16 +31,8 @@ DOCS_TOOL = os.path.join(HERE, "check_docs.py")
 BUILD_BAT = os.path.join(HERE, os.pardir, "build.bat")
 RBF = bytes(range(256))
 
-failures = []
-count = 0
-
-
-def check(name, good, detail=""):
-    global count
-    count += 1
-    print("%-48s %s" % (name, "ok" if good else "FAIL"))
-    if not good:
-        failures.append((name, detail))
+cases = selftest.Cases()
+check = cases.check
 
 
 def write(path, data):
@@ -746,17 +740,7 @@ def main():
             shutil.rmtree(root, ignore_errors=True)
 
     print()
-    if failures:
-        for name, detail in failures:
-            print("FAILED: %s" % name)
-            if detail:
-                print(detail.rstrip())
-        print("%d of %d cases failed" % (len(failures), count))
-        print("test_bump_build_id: FAIL")
-        return 1
-    print("%d cases passed" % count)
-    print("test_bump_build_id: PASS")
-    return 0
+    return cases.finish("test_bump_build_id")
 
 
 if __name__ == "__main__":
