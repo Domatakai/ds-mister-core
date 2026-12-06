@@ -71,7 +71,9 @@ def all_matching(pattern, text, flags=0):
 def slacks(text):
     out = {}
     for line in rows(text):
-        match = re.search(r"Worst-case (setup|hold|recovery|removal|minimum pulse width) slack is (-?[\d.]+)", line, re.I)
+        match = re.search(
+            r"Worst-case (setup|hold|recovery|removal|minimum pulse width)"
+            r" slack is (-?[\d.]+)", line, re.I)
         if match:
             out[match.group(1).lower()] = match.group(2)
     return out
@@ -81,13 +83,14 @@ def error_lines(text):
     out = []
     for line in rows(text):
         low = line.lower()
-        if low.startswith("error") or low.startswith("critical warning (188026)"):
+        if (low.startswith("error")
+                or low.startswith("critical warning (188026)")):
             out.append(line)
     return out
 
 
 class _Parser(argparse.ArgumentParser):
-    """Usage errors get their own exit code: 2 already means "no verdict yet"."""
+    """Usage errors exit 3: 2 already means "no verdict yet"."""
 
     def error(self, message):
         self.print_usage(sys.stderr)
@@ -96,13 +99,16 @@ class _Parser(argparse.ArgumentParser):
 
 
 def main(argv=None):
-    parser = _Parser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--dir", default=".", help="project directory (default: .)")
+    parser = _Parser(description=__doc__,
+                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--dir", default=".",
+                        help="project directory (default: .)")
     parser.add_argument("--map-log", default=None)
     parser.add_argument("--fit-log", default=None)
     parser.add_argument("--asm-log", default=None)
     parser.add_argument("--sta-log", default=None)
-    parser.add_argument("--errors", type=int, default=5, help="how many error lines to print")
+    parser.add_argument("--errors", type=int, default=5,
+                        help="how many error lines to print")
     args = parser.parse_args(argv)
 
     outputs = os.path.join(args.dir, "output_files")
@@ -123,14 +129,15 @@ def main(argv=None):
         text[stage], present[stage] = read(path)
 
     verdict = None
-    for stage in ("fit", "asm"):
+    fits = r"Fitter was successful\. (\d+) errors, (\d+) warnings"
+    asms = r"Assembler was successful\. (\d+) errors, (\d+) warnings"
+    for stage, name, pattern in (("fit", "fitter", fits),
+                                 ("asm", "assembler", asms)):
         body = text.get(stage, "")
-        if find(r"Fitter was successful\. (\d+) errors, (\d+) warnings", body):
-            match = find(r"Fitter was successful\. (\d+) errors, (\d+) warnings", body)
-            verdict = ("clean", "fitter: %s errors, %s warnings" % (match.group(1), match.group(2)))
-        elif find(r"Assembler was successful\. (\d+) errors, (\d+) warnings", body):
-            match = find(r"Assembler was successful\. (\d+) errors, (\d+) warnings", body)
-            verdict = ("clean", "assembler: %s errors, %s warnings" % (match.group(1), match.group(2)))
+        match = find(pattern, body)
+        if match:
+            verdict = ("clean", "%s: %s errors, %s warnings"
+                       % (name, match.group(1), match.group(2)))
         elif find(r"was unsuccessful", body):
             verdict = ("failed", "%s failed" % stage)
             break
@@ -146,13 +153,18 @@ def main(argv=None):
             status = "not given"
         print("%-8s: %s" % (stage, status))
 
-    stages = [needle for needle in STAGE_NEEDLES if find(re.escape(needle), text.get("fit", ""))]
+    fit_text = text.get("fit", "")
+    stages = [needle for needle in STAGE_NEEDLES
+              if find(re.escape(needle), fit_text)]
     print("stages  : %s" % (", ".join(stages) if stages else "none recorded"))
 
     timing = slacks(text.get("sta", ""))
     if timing:
-        print("slacks  : " + "  ".join("%s %s ns" % (key, timing[key]) for key in
-                                       ("setup", "hold", "recovery", "removal", "minimum pulse width") if key in timing))
+        order = ("setup", "hold", "recovery", "removal",
+                 "minimum pulse width")
+        print("slacks  : " + "  ".join(
+            "%s %s ns" % (key, timing[key])
+            for key in order if key in timing))
     else:
         print("slacks  : none reported")
 
@@ -186,7 +198,9 @@ def main(argv=None):
         code = 0
     else:
         code = 2
-    print("verdict : %s" % ("clean" if code == 0 else "errors" if code == 1 else "no verdict yet (still building, or not started)"))
+    words = {0: "clean", 1: "errors"}
+    print("verdict : %s" % words.get(
+        code, "no verdict yet (still building, or not started)"))
     return code
 
 

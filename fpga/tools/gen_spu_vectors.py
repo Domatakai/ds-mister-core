@@ -156,7 +156,8 @@ def show(name, vals):
     print("// %s: %s" % (name, ", ".join(str(v) for v in vals)))
     coll = collapse(vals)
     if len(coll) != len(vals):
-        print("// %s (collapsed): %s" % (name, ", ".join(str(v) for v in coll)))
+        joined = ", ".join(str(v) for v in coll)
+        print("// %s (collapsed): %s" % (name, joined))
 
 
 def words(data):
@@ -182,7 +183,8 @@ def main():
     pcm8_data = [0x40, 0x41, 0xC0, 0x80, 0x7F, 0x81, 0x01, 0xFF,
                  0x20, 0xE0, 0x55, 0xAB, 0x10, 0xF0, 0x05, 0x33]
     print("// PCM8  : " + ", ".join(str(pcm8(v)) for v in pcm8_data))
-    print("// out    : " + ", ".join(str(chain(pcm8(v))[0]) for v in pcm8_data))
+    print("// out    : " +
+          ", ".join(str(chain(pcm8(v))[0]) for v in pcm8_data))
     print()
     emit("PCM8 one-shot", pcm8_data, 0)
 
@@ -190,9 +192,11 @@ def main():
     pcm16_data = [0x0100, 0xFF00, 0x7FFF, 0x8000,
                   0x0001, 0xFFFF, 0x1234, 0xEDCC]
     print("// PCM16  : " + ", ".join(str(s16(v)) for v in pcm16_data))
-    print("// out    : " + ", ".join(str(chain(s16(v))[0]) for v in pcm16_data))
+    print("// out    : " +
+          ", ".join(str(chain(s16(v))[0]) for v in pcm16_data))
     print()
-    emit("PCM16 one-shot", [b for w in pcm16_data for b in (w & 0xFF, w >> 8)], 8)
+    emit("PCM16 one-shot",
+         [b for w in pcm16_data for b in (w & 0xFF, w >> 8)], 8)
 
     # ---- ADPCM A: one-shot, header (predictor 0x0100, index 5) + 16 data
     data_a = [0x12, 0x34, 0x87, 0x65, 0x0F, 0xF0, 0x9C, 0x3A,
@@ -212,7 +216,8 @@ def main():
     stream_c = [0x00, 0x00, 0x00, 0x00, 0x13, 0x57, 0x9B, 0xDF,
                 0x00, 0x02, 0x00, 0x00, 0x18, 0x42, 0xA6, 0xE1]
     samples_c = adpcm_play((0x0000, 0), stream_c[4:], 2, 2, 1)
-    print("// ADPCM C: %d samples (first pass 24, loop body 16)" % len(samples_c))
+    print("// ADPCM C: %d samples (first pass 24, loop body 16)"
+          % len(samples_c))
     print("// decoded: " + ", ".join(str(v) for v in samples_c))
     show("ADPCM C out", [chain(v)[0] for v in samples_c])
     print()
@@ -222,7 +227,8 @@ def main():
     data_b = [0x00] * 12
     dec_b = adpcm_segment(0x0000, 100, data_b)
     stream_b = [0x00, 0x00, 0x64, 0x00] + data_b
-    print("// ADPCM B (index 100 -> 88): " + ", ".join(str(v) for v in dec_b[:8]))
+    print("// ADPCM B (index 100 -> 88): " +
+          ", ".join(str(v) for v in dec_b[:8]))
     print("// out                      : " +
           ", ".join(str(chain(v)[0]) for v in dec_b[:8]))
     print()

@@ -3,23 +3,25 @@
 
 Two failures kept recurring while fitting this design:
 
-  * a figure copied into a document, then a rebuild changes it, and the document
-    keeps the old value until somebody notices by hand -- `ascal` was quoted at
-    8,344 ALUTs, then 2,883, while every report on disk said 2,826;
+  * a figure copied into a document, then a rebuild changes it, and the
+    document keeps the old value until somebody notices by hand -- `ascal` was
+    quoted at 8,344 ALUTs, then 2,883, while every report on disk said 2,826;
   * checks that compared strings instead of numbers, so "45,936.820" in a
     document "failed" against "-45936.820" in a report, and a correct document
     looked broken.
 
 So each claim below pairs a pattern in the document with the report field that
-produces it, compares them as numbers or as clock stamps, and with --fix rewrites
-only the digits of a claim that genuinely drifted, keeping the document's own
-digit grouping.
+produces it, compares them as numbers or as clock stamps, and with --fix
+rewrites only the digits of a claim that genuinely drifted, keeping the
+document's own digit grouping.
 
 Report inputs (all optional, defaults try --dir/output_files and --dir/*.log):
-  --sta-log  captured quartus_sta output   --fit-log  captured quartus_fit output
-  --map-rpt  output_files/NDS.map.rpt      --fit-rpt  output_files/NDS.fit.rpt
-  --rbf      output_files/NDS.rbf          --map-t6   the t6 map report, for the
-                                          entity figures the docs attribute to t6
+  --sta-log  captured quartus_sta output
+  --fit-log  captured quartus_fit output
+  --map-rpt  output_files/NDS.map.rpt
+  --fit-rpt  output_files/NDS.fit.rpt
+  --rbf      output_files/NDS.rbf
+  --map-t6   the t6 map report (the entity figures the docs credit to t6)
 
 Exit codes: 0 every claim matches, 1 drift found (or corrected with --fix),
 2 no evidence to compare against, 3 bad usage.
@@ -44,9 +46,10 @@ def as_number(text):
 
 
 def format_like(original, value):
-    """Write value using the grouping and sign style of the text being replaced."""
+    """Write `value` in the grouping and sign style of `original`."""
     if "." in original:
-        body = "{:,.3f}".format(abs(value)) if "," in original else "{:.3f}".format(abs(value))
+        fmt = "{:,.3f}" if "," in original else "{:.3f}"
+        body = fmt.format(abs(value))
     else:
         whole = int(round(value))
         body = "{:,}".format(whole) if "," in original else str(whole)
@@ -54,13 +57,16 @@ def format_like(original, value):
 
 
 def parse_sta(path):
-    """Per-clock slacks and the worst-case summaries, with clock blocks kept apart."""
+    """Per-clock slacks and worst-case summaries, clock blocks kept apart."""
     text = read(path)
     found = {"clocks": {}}
     for match in re.finditer(
-            r"Worst-case (setup|hold|recovery|removal|minimum pulse width) slack is (-?\d+\.\d+)",
+            r"Worst-case (setup|hold|recovery|removal|minimum pulse width)"
+            r" slack is (-?\d+\.\d+)",
             text):
-        key = "pulse" if match.group(1) == "minimum pulse width" else match.group(1)
+        key = match.group(1)
+        if key == "minimum pulse width":
+            key = "pulse"
         found[key] = as_number(match.group(2))
 
     blocks = []
@@ -92,7 +98,8 @@ def parse_sta(path):
 def parse_fit(path):
     text = read(path)
     found = {}
-    match = re.search(r"Fitter was successful\.\s*(\d+) errors,\s*(\d+) warnings", text)
+    match = re.search(
+        r"Fitter was successful\.\s*(\d+) errors,\s*(\d+) warnings", text)
     if match:
         found["errors"] = as_number(match.group(1))
         found["warnings"] = as_number(match.group(2))
@@ -114,7 +121,8 @@ def parse_fit_rpt(path):
     if match:
         found["labs"] = as_number(match.group(1))
         found["labs_total"] = as_number(match.group(2))
-    match = re.search(r"Logic utilization \(in ALMs\)\s*;\s*([\d,]+)\s*/", text)
+    match = re.search(r"Logic utilization \(in ALMs\)\s*;\s*([\d,]+)\s*/",
+                      text)
     if match:
         found["alms"] = as_number(match.group(1))
     match = re.search(r"; Total registers\s*;\s*([\d,]+)", text)
@@ -125,10 +133,13 @@ def parse_fit_rpt(path):
 
 def parse_map(path):
     text = read(path)
-    match = re.search(r"\|\s*ascal:ascal\s*\|\s*;\s*([\d,]+)\s*\([^)]*\)\s*;\s*([\d,]+)", text)
+    match = re.search(
+        r"\|\s*ascal:ascal\s*\|\s*;\s*([\d,]+)\s*\([^)]*\)\s*;\s*([\d,]+)",
+        text)
     if not match:
         return {}
-    return {"ascal_aluts": as_number(match.group(1)), "ascal_regs": as_number(match.group(2))}
+    return {"ascal_aluts": as_number(match.group(1)),
+            "ascal_regs": as_number(match.group(2))}
 
 
 # label, document pattern, {group: evidence key}, evidence source
@@ -190,7 +201,8 @@ def main(argv=None):
     parser.add_argument("--rbf")
     parser.add_argument("--map-t6")
     parser.add_argument("--fix", action="store_true",
-                        help="rewrite drifted numbers in the document instead of only reporting")
+                        help="rewrite drifted numbers in the document "
+                             "instead of only reporting")
     args = parser.parse_args(argv)
 
     outputs = os.path.join(args.dir, "output_files")
@@ -213,10 +225,12 @@ def main(argv=None):
         "fit-rpt": pick(args.fit_rpt, os.path.join(outputs, "NDS.fit.rpt")),
         "rbf": pick(args.rbf, os.path.join(outputs, "NDS.rbf")),
     }
-    missing = [name for name, path in sources.items() if not os.path.exists(path)]
+    missing = [name for name, path in sources.items()
+               if not os.path.exists(path)]
     if missing:
         sys.stderr.write("no evidence for: %s\n" % ", ".join(missing))
-        sys.stderr.write("pass --sta-log/--fit-log/--map-rpt/--fit-rpt/--rbf\n")
+        sys.stderr.write(
+            "pass --sta-log/--fit-log/--map-rpt/--fit-rpt/--rbf\n")
         return 2
     if not os.path.exists(args.doc):
         sys.stderr.write("document not found: %s\n" % args.doc)
@@ -241,7 +255,8 @@ def main(argv=None):
     drifted, checked, absent = [], 0, []
     for label, pattern, groups, source in CLAIMS:
         if source == "map_t6" and not args.map_t6:
-            print("SKIP %-16s needs --map-t6 (the report the docs cite for this figure)" % label)
+            print("SKIP %-16s needs --map-t6 (the report the docs cite"
+                  " for this figure)" % label)
             continue
         match = re.search(pattern, text)
         if not match:
@@ -259,12 +274,16 @@ def main(argv=None):
             if same_value(quoted, actual):
                 print("PASS %-16s %s" % (label, quoted))
             else:
-                print("DRIFT %-15s document says %s, report says %s" % (label, quoted, actual))
+                print("DRIFT %-15s document says %s, report says %s"
+                      % (label, quoted, actual))
                 drifted.append((label, pattern, index, actual, quoted))
 
     if args.fix and drifted:
         for label, pattern, index, actual, quoted in drifted:
-            replacement = actual if isinstance(actual, str) else format_like(quoted, actual)
+            if isinstance(actual, str):
+                replacement = actual
+            else:
+                replacement = format_like(quoted, actual)
             match = re.search(pattern, text)
             begin, end = match.start(index), match.end(index)
             text = text[:begin] + replacement + text[end:]

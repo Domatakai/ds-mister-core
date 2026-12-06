@@ -28,13 +28,7 @@ LIMIT = 79
 # Files that predate the rule, with the wide lines each has today. Fixing
 # one means lowering its number: the checker says so when it is stale.
 LIMITS = {
-    "doc_report_check.py": 20,
-    "quartus_status.py": 15,
-    "gen_fw_default.py": 12,
     "memreport.py": 11,
-    "gen_clk_program.py": 10,
-    "gen_arm9_programs.py": 7,
-    "gen_spu_vectors.py": 6,
 }
 
 
