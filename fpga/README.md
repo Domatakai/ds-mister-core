@@ -1432,6 +1432,13 @@ which silently re-runs an older build. Its cases live in
 `test_check_benches.py`: an unrun bench, a drifted binary name, and a
 compile that is never run.
 
+`python fpga/tools/check_style.py` holds the tools to the width the
+documents keep: no line past 79 columns, counted in characters. Files
+that predate the rule carry the count they have today, and the number
+may only go down -- a file below its number is reported, so a stale
+one cannot hide a new long line -- and a limit for a file that has
+gone is reported too. Its cases live in `test_check_style.py`.
+
 `python fpga/tools/preflight.py` is the gate in front of a push. It runs
 the checkers and each one's cases, and without `--fast` the whole bench
 suite behind them -- twelve minutes or so on this machine, and no Quartus
@@ -2151,16 +2158,23 @@ python tools/check_memmap.py
 # the guards test themselves: each one is handed a broken map and must
 # refuse it, or it has not been shown to catch anything
 python tools/test_check_memmap.py
-# test_check_memmap: PASS
+# test_check_memmap: PASS (6 cases)
 python tools/test_check_docs.py
-# test_check_docs: PASS
+# test_check_docs: PASS (25 cases)
 python tools/test_check_benches.py
-# test_check_benches: PASS
+# test_check_benches: PASS (4 cases)
+python tools/test_check_style.py
+# test_check_style: PASS (8 cases)
 
 # every bench in tb/ is compiled and run by this snippet, and each step runs
 # the binary it just built -- the shape that keeps a bench from going unrun
 python tools/check_benches.py
 # check_benches: PASS
+
+# every tool here stays inside 79 columns, bar the files that
+# predate the rule and carry their count; a stale count is reported
+python tools/check_style.py
+# check_style: PASS
 
 # the build-stamp tool: its cases run against throwaway trees
 python tools/test_bump_build_id.py
