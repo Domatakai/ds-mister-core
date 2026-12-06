@@ -4,18 +4,21 @@
 A line past 79 columns is hard to read in a diff, and the bench tools have
 followed that rule by hand; this is the checker that holds them to it:
 
-  python fpga/tools/check_style.py
+  python fpga/tools/check_style.py            # one verdict for the folder
+  python fpga/tools/check_style.py --list     # each file's count and limit
 
 Some files here predate the rule and carry their count in `LIMITS`. The
 number may only go down: a file with fewer wide lines than its number asks
 for the lower number, so a stale number cannot hide a new wide line. A file
 that is not listed has none, and a limit for a file that has gone is
-reported too. Columns are counted as characters, so a tab counts as one.
+reported too. `--list` prints every listed file with the count it has and
+the number it is allowed, which is the shape of the work left.
 
 It prints each offender's `file: line (columns)` and exits 1 when it finds
 any. Its cases, `test_check_style.py`, work in temporary folders.
 """
 
+import argparse
 import io
 import os
 import sys
@@ -25,19 +28,13 @@ LIMIT = 79
 # Files that predate the rule, with the wide lines each has today. Fixing
 # one means lowering its number: the checker says so when it is stale.
 LIMITS = {
-    "area_audit.py": 25,
-    "bench_guard.py": 1,
-    "check_ascal_stage.py": 2,
-    "check_memmap.py": 3,
     "doc_report_check.py": 20,
-    "gen_arm9_programs.py": 7,
-    "gen_clk_program.py": 10,
-    "gen_cp15_program.py": 1,
-    "gen_fw_default.py": 12,
-    "gen_spu_vectors.py": 6,
-    "gen_tcm_program.py": 2,
-    "memreport.py": 11,
     "quartus_status.py": 15,
+    "gen_fw_default.py": 12,
+    "memreport.py": 11,
+    "gen_clk_program.py": 10,
+    "gen_arm9_programs.py": 7,
+    "gen_spu_vectors.py": 6,
 }
 
 
@@ -54,6 +51,16 @@ def wide(path, limit=LIMIT):
             if len(text) > limit:
                 found.append((number, len(text)))
     return found
+
+
+def listing(folder, limits=LIMITS):
+    """Each listed file with its count today and the number it may have."""
+    rows = []
+    for name in sorted(limits):
+        path = os.path.join(folder, name)
+        count = len(wide(path)) if os.path.isfile(path) else 0
+        rows.append((name, count, limits[name]))
+    return rows
 
 
 def audit(folder, limits=LIMITS):
@@ -79,7 +86,21 @@ def audit(folder, limits=LIMITS):
 
 
 def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--list", action="store_true",
+                    help="each listed file's count and its limit")
+    a = ap.parse_args()
+
     folder = here()
+    if a.list:
+        rows = listing(folder)
+        for name, count, limit in rows:
+            print("%-24s %3d wide line(s), limit %d"
+                  % (name, count, limit))
+        print("%d file(s) listed, %d wide line(s) between them"
+              % (len(rows), sum(row[1] for row in rows)))
+        return 0
+
     problems = audit(folder)
     for problem in problems:
         print(problem)

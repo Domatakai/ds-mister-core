@@ -98,7 +98,8 @@ PATCH = os.path.join(FPGA, "docs", "ladder.patch")
 
 # the one thing hardware does that GHDL's range check will not
 SIM_ONLY = [
-    # o_pshift is a natural 0..15 and hardware wraps -1 to 15; the value is read
+    # o_pshift is a natural 0..15 and hardware wraps -1 to 15;
+    # the value is read
     # only in sSHIFT, which is entered only when o_off(0)>0.
     ("o_pshift<=o_off(0) -1;",
      "IF o_off(0)>0 THEN o_pshift<=o_off(0)-1; END IF; -- sim-only"),
@@ -454,7 +455,8 @@ def main():
                                         % label)
                         say("FAIL %s" % label)
         for gapped in [m == "gapped" for m in modes]:
-            # the gap length is a claim about a run of disabled clocks, so it is
+            # the gap length is a claim about a run of disabled clocks,
+            # so it is
             # run as a list: a guard that only ever sees three would be a guard
             # tuned to three
             for gap in (gaps if gapped else [1]):

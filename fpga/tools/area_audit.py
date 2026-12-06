@@ -105,7 +105,8 @@ LEDGER_HEADER = (["label", "tree", "seed", "tds", "effort", "procs",
 
 def number(text):
     """The value of a table cell or ledger field, or None if not a number."""
-    token = text.strip().replace(",", "").replace("`", "").split()[0] if text.strip() else ""
+    token = (text.strip().replace(",", "").replace("`", "")
+             .split()[0] if text.strip() else "")
     return float(token) if re.match(r"^[+-]?\d+(?:\.\d+)?$", token) else None
 
 
@@ -123,9 +124,11 @@ def sta_summary(path):
             match = re.match(r"Type  : (Setup|Hold) '([^']+)'", line)
             current = (match.group(1), match.group(2)) if match else None
         elif current and line.startswith("Slack :"):
-            found.setdefault(current, {})["slack"] = number(line.split(":", 1)[1])
+            found.setdefault(current, {})["slack"] = number(
+                line.split(":", 1)[1])
         elif current and line.startswith("TNS"):
-            found.setdefault(current, {})["tns"] = number(line.split(":", 1)[1])
+            found.setdefault(current, {})["tns"] = number(
+                line.split(":", 1)[1])
     return found
 
 
@@ -364,7 +367,8 @@ def qsf_value(qsf, name):
         return ""
     for line in read(qsf).splitlines():
         parts = line.split()
-        if len(parts) >= 4 and parts[0] == "set_global_assignment" and parts[2] == name:
+        if (len(parts) >= 4 and parts[0] == "set_global_assignment"
+                and parts[2] == name):
             return parts[3]
     return ""
 
@@ -398,13 +402,16 @@ def record(directory, ledger, label, allow_duplicate=False):
     """Append one finished fit to the ledger, replacing any earlier line."""
     metrics = build_metrics(directory)
     if metrics is None:
-        sys.stderr.write("no finished fit in %s: needs output_files/NDS.fit.rpt\n"
+        sys.stderr.write("no finished fit in %s:"
+              " needs output_files/NDS.fit.rpt\n"
                          "and output_files/NDS.sta.summary\n" % directory)
         return 2
     qsf = os.path.join(directory, "NDS.qsf")
     entry = {"label": label or os.path.basename(os.path.abspath(directory)),
              "seed": qsf_value(qsf, "SEED"),
-             "tds": "on" if qsf_value(qsf, "SYNTH_TIMING_DRIVEN_SYNTHESIS").lower() == "on" else "off",
+             "tds": ("on" if qsf_value(
+                 qsf, "SYNTH_TIMING_DRIVEN_SYNTHESIS").lower() == "on"
+                 else "off"),
              "effort": qsf_value(qsf, "PLACEMENT_EFFORT_MULTIPLIER"),
              "procs": qsf_value(qsf, "NUM_PARALLEL_PROCESSORS"),
              "retiming": qsf_retiming(qsf)}
@@ -419,7 +426,8 @@ def record(directory, ledger, label, allow_duplicate=False):
     for key in PATHS:
         entry[key] = found.get(key, "")
 
-    rows = [row for row in ledger_rows(ledger) if row["label"] != entry["label"]]
+    rows = [row for row in ledger_rows(ledger)
+            if row["label"] != entry["label"]]
     if not allow_duplicate:
         twin = same_capture(entry, rows)
         if twin is not None:
@@ -446,7 +454,8 @@ def agrees(row, metrics):
     """Is this directory still the fit the row describes?"""
     for key in ("labs", "regs", "rbf"):
         value = number(row[key]) if row[key] else None
-        if value is not None and metrics.get(key) is not None and value != metrics[key]:
+        if (value is not None and metrics.get(key) is not None
+                and value != metrics[key]):
             return False
     for key in ("setup", "hdmi", "hold"):
         value = number(row[key]) if row[key] else None
@@ -479,7 +488,8 @@ def bind_tree(root, ledger):
     bound, unbound, moved, reports = [], [], [], []
     for row in rows:
         directory = os.path.join(root, row["label"])
-        metrics = build_metrics(directory) if os.path.isdir(directory) else None
+        metrics = (build_metrics(directory)
+                   if os.path.isdir(directory) else None)
         if metrics is None:
             if not row["tree"]:
                 unbound.append(row["label"])
@@ -566,7 +576,8 @@ def seed_confirmation(ledger, tree):
 
 
 def check_shipped(document, ledger, folder):
-    """Does the row the document calls shipped agree with a build it shipped?"""
+    """Does the row the document calls shipped agree with a
+    build it shipped?"""
     settings = shipped_settings(folder)
     qsf = os.path.join(folder, "NDS.qsf")
     if not settings["seed"]:
@@ -578,7 +589,8 @@ def check_shipped(document, ledger, folder):
             found = (lineno, header, cells)
             break
     if found is None:
-        sys.stderr.write("no 'both bank writes captured' row in %s\n" % document)
+        sys.stderr.write("no 'both bank writes captured'"
+              " row in %s\n" % document)
         return 1
     lineno, header, cells = found
     values = claimed(header, cells)
@@ -589,7 +601,8 @@ def check_shipped(document, ledger, folder):
                 and row["procs"] == settings["procs"]
                 and row["retiming"] == settings["retiming"]]
     if not matching:
-        sys.stderr.write("no archived fit with seed %s, timing-driven synthesis "
+        sys.stderr.write("no archived fit with seed %s, timing-driven"
+              " synthesis "
                          "%s, effort %s, processors %s, retiming %s: record "
                          "one, or fix %s\n"
                          % (settings["seed"], settings["tds"],
@@ -604,15 +617,19 @@ def check_shipped(document, ledger, folder):
     if not same:
         unbound = [row["label"] for row in matching if not row["tree"]]
         if unbound:
-            sys.stderr.write("the fit(s) with these settings are unbound (%s): "
-                             "recorded before rows carried a tree, so they are "
+            sys.stderr.write("the fit(s) with these settings"
+                  " are unbound (%s): "
+                             "recorded before rows carried a tree,"
+                                   " so they are "
                              "not evidence for this one -- bind them with "
                              "--bind-tree, or record a fit of this tree\n"
                              % ", ".join(unbound))
         else:
-            sys.stderr.write("the fit(s) with these settings are from tree %s; "
+            sys.stderr.write("the fit(s) with these settings"
+                  " are from tree %s; "
                              "this tree is %s -- record a fit of this tree\n"
-                             % (", ".join(sorted({row["tree"] for row in matching})),
+                             % (", ".join(sorted(
+                                 {row["tree"] for row in matching})),
                                 current))
         return 1
     closest = None
@@ -637,10 +654,10 @@ PATHS_SCRIPT = """project_open NDS -revision NDS
 create_timing_netlist
 read_sdc
 update_timing_netlist
-report_timing -setup -npaths %d -to_clock [get_clocks *pll_hdmi*] -detail summary -file %s
-delete_timing_netlist
-project_close
-"""
+report_timing -setup -npaths %d -to_clock [get_clocks *pll_hdmi*]"""
+PATHS_SCRIPT += " -detail summary -file %s"
+PATHS_SCRIPT += "\ndelete_timing_netlist\nproject_close\n"
+
 
 
 def quartus_sta(given=None):
@@ -691,7 +708,8 @@ def make_paths_report(directory, quartus=None, depth=1):
 def paths(directory, ledger, label, quartus=None, depth=100):
     """Fill one ledger row's path columns from its timing report."""
     if build_metrics(directory) is None:
-        sys.stderr.write("no finished fit in %s: needs output_files/NDS.fit.rpt\n"
+        sys.stderr.write("no finished fit in %s:"
+              " needs output_files/NDS.fit.rpt\n"
                          "and output_files/NDS.sta.summary\n" % directory)
         return 2
     name = label or os.path.basename(os.path.abspath(directory))
@@ -743,7 +761,8 @@ def rows(document):
             header = None
             continue
         cells = [cell.strip() for cell in text.strip("|").split("|")]
-        if cells and all(re.match(r"^:?-{2,}:?$", cell) for cell in cells if cell):
+        if cells and all(re.match(r"^:?-{2,}:?$", cell)
+                         for cell in cells if cell):
             continue
         if header is None:
             header = cells
@@ -809,7 +828,8 @@ def disagrees(metrics, values):
     bad = []
     for key, value in values.items():
         actual = metrics.get(key)
-        if actual is not None and abs(actual - value) > TOLERANCE.get(key, 0.5):
+        if (actual is not None
+                and abs(actual - value) > TOLERANCE.get(key, 0.5)):
             bad.append((key, value, actual))
     return bad
 
@@ -861,7 +881,8 @@ def audit(document, root, ledger, verbose):
         checked += 1
         candidates = [(name, m) for name, m in found.items()
                       if m["labs"] == values["labs"] and
-                      (values.get("alms") is None or m["alms"] == values["alms"])]
+                      (values.get("alms") is None
+                       or m["alms"] == values["alms"])]
         if not candidates:
             (lost if declared_lost(cells) else missing).append(
                 (lineno, cells))
@@ -881,7 +902,8 @@ def audit(document, root, ledger, verbose):
         # do -- the rest are then a real disagreement.
         identity = [key for key in ("labs", "alms", "regs")
                     if key in values and found[name].get(key) is not None]
-        if len(identity) >= 2 and not {key for key, _a, _b in detail} & set(identity):
+        if (len(identity) >= 2
+                and not {key for key, _a, _b in detail} & set(identity)):
             diffs.append((lineno, cells, name, detail))
         else:
             close.append((lineno, cells, name, detail))
@@ -891,7 +913,8 @@ def audit(document, root, ledger, verbose):
              len(shadowed)))
     for lineno, cells, name, bad in close:
         print("close     line %d: %s" % (lineno, " | ".join(cells)))
-        print("          build %s shares the count, disagrees on %s" % (name, bad))
+        print("          build %s shares the count"
+              ", disagrees on %s" % (name, bad))
     for lineno, cells in missing:
         print("no report line %d: %s" % (lineno, " | ".join(cells)))
     if verbose:
@@ -914,14 +937,16 @@ def main(argv=None):
                         help="archived runs, written by --record")
     parser.add_argument("--record", metavar="BUILD_DIR",
                         help="append this build's figures to the ledger")
-    parser.add_argument("--label", help="ledger name (default: directory name)")
+    parser.add_argument("--label",
+                        help="ledger name (default: directory name)")
     parser.add_argument("--allow-duplicate", action="store_true",
                         help="with --record, keep a fit whose figures another "
                              "line already holds")
     parser.add_argument("--check-shipped", action="store_true",
                         help="check the shipped row against the ledger")
     parser.add_argument("--paths", metavar="BUILD_DIR",
-                        help="fill this fit's worst-path columns in the ledger")
+                        help="fill this fit's worst-path columns"
+                              " in the ledger")
     parser.add_argument("--quartus",
                         help="quartus_sta to run when --paths finds no report")
     parser.add_argument("--depth", type=int, default=100, metavar="N",

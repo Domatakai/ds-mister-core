@@ -60,7 +60,8 @@ def check_sdram(root):
               "EXP_SDRAM_BASE")
         return False
     if exp <= top:
-        print("check_memmap: FAIL (SDRAM) -- the expansion pak at 0x%06x overlaps "
+        print("check_memmap: FAIL (SDRAM) -- the expansion pak at 0x%06x"
+              " overlaps "
               "the VRAM banks, which reach 0x%06x" % (exp, top))
         return False
     head = exp - top
@@ -77,11 +78,13 @@ def check_ddr3(root):
     base = constant(root / "rtl/mem/exp_ddr.sv", "EXP_LINE_BASE")
     top = cart_line_range(root / "rtl/cart/cart_slot.sv")
     if base is None or top is None:
-        print("check_memmap: FAIL (DDR3) -- cannot read EXP_LINE_BASE / the cart's "
+        print("check_memmap: FAIL (DDR3) -- cannot read EXP_LINE_BASE /"
+              " the cart's "
               "line mapping")
         return False
     if base <= top:
-        print("check_memmap: FAIL (DDR3) -- the pak's lines start at 0x%07x but the "
+        print("check_memmap: FAIL (DDR3) -- the pak's lines start at 0x%07x"
+              " but the "
               "cart can address up to 0x%07x" % (base, top))
         return False
     gap = base - top - 1

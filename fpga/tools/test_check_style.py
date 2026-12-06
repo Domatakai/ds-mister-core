@@ -75,9 +75,27 @@ def main():
     finally:
         shutil.rmtree(root, ignore_errors=True)
 
+    # the list mode: each file with its count and the number it may have
+    root = folder([long_line])
+    try:
+        rows = check_style.listing(root, {"tool.py": 2})
+        check("a listing carries the count and the limit",
+              rows == [("tool.py", 1, 2)], rows)
+        rows = check_style.listing(root, {"gone.py": 2})
+        check("a listing of a file that is gone says zero",
+              rows == [("gone.py", 0, 2)], rows)
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
     # and the real folder: every tool within its number
     problems = check_style.audit(HERE)
     check("the tools are within their numbers", problems == [], problems)
+    rows = check_style.listing(HERE)
+    check("the listing covers the files that carry a limit",
+          [row[0] for row in rows] == sorted(check_style.LIMITS), rows)
+    check("and the counts in it are the ones the audit uses",
+          all(row[1] == row[2] for row in rows),
+          [row for row in rows if row[1] != row[2]])
 
     return cases.finish("test_check_style")
 

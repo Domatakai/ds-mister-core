@@ -210,7 +210,9 @@ def run(cmd, log, min_free_mb=0, max_seconds=180, poll=0.05, cwd=None,
 if __name__ == "__main__":
     import argparse
     ap = argparse.ArgumentParser(description="run one step under the guard")
-    ap.add_argument("-o", "--log", default=os.path.join(os.environ.get("TEMP", "/tmp"), "guard.log"))
+    ap.add_argument("-o", "--log",
+                    default=os.path.join(os.environ.get("TEMP", "/tmp"),
+                                         "guard.log"))
     ap.add_argument("--min-free", type=int, default=0,
                     help="optional physical floor; 0 = commit only (default)")
     ap.add_argument("--min-commit", type=int, default=600)

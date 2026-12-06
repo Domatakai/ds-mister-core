@@ -1437,7 +1437,9 @@ documents keep: no line past 79 columns, counted in characters. Files
 that predate the rule carry the count they have today, and the number
 may only go down -- a file below its number is reported, so a stale
 one cannot hide a new long line -- and a limit for a file that has
-gone is reported too. Its cases live in `test_check_style.py`.
+gone is reported too. `--list` prints each listed file with the
+count it has and the number it may have, which is the shape of the
+work left. Its cases live in `test_check_style.py`.
 
 `python fpga/tools/preflight.py` is the gate in front of a push. It runs
 the checkers and each one's cases, and without `--fast` the whole bench
@@ -2164,7 +2166,7 @@ python tools/test_check_docs.py
 python tools/test_check_benches.py
 # test_check_benches: PASS (4 cases)
 python tools/test_check_style.py
-# test_check_style: PASS (8 cases)
+# test_check_style: PASS (12 cases)
 
 # every bench in tb/ is compiled and run by this snippet, and each step runs
 # the binary it just built -- the shape that keeps a bench from going unrun
