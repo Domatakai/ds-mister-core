@@ -84,6 +84,7 @@ rejected, or the check is not looking at the pixels.
   python tools/check_osd_align.py --rows      # only the row frames
 """
 
+import functools
 import io
 import os
 import re
@@ -150,9 +151,16 @@ def osd_colour():
     return int(found.group(1))
 
 
+@functools.lru_cache(maxsize=None)
+def osd_source():
+    """`sys/osd.v`, read once: it cannot change while a run is going."""
+    return read(OSD)
+
+
 def osd_height():
     """The module's OSD_HEIGHT, the number of rows the overlay has."""
-    found = re.search(r"localparam\s+OSD_HEIGHT\s*=\s*12'd(\d+)", read(OSD))
+    found = re.search(r"localparam\s+OSD_HEIGHT\s*=\s*12'd(\d+)",
+                      osd_source())
     if not found:
         sys.exit("check_osd_align: no OSD_HEIGHT in %s" % OSD)
     return int(found.group(1))
@@ -160,7 +168,7 @@ def osd_height():
 
 def osd_thresholds():
     """The module's `v_cnt` comparison points, which pick the multiscan."""
-    return [int(x) for x in re.findall(r"\bv_cnt\s*<\s*(\d+)", read(OSD))]
+    return [int(x) for x in re.findall(r"\bv_cnt\s*<\s*(\d+)", osd_source())]
 
 
 def composite(video, colour):
@@ -295,12 +303,7 @@ def osd_rows(result, lines, what, problems):
     `(lines - height) >> 1`, which is the module's own `(v_cnt - osd_h) >> 1`
     read as a line index, and no line outside a run carries the overlay.
     """
-    rows = []
-    for line in result["rows"]:
-        m = ROW.match(line.strip())
-        if m:
-            rows.append((int(m.group(1)), int(m.group(3)),
-                         int(m.group(4)), int(m.group(5))))
+    rows = row_list(result)
     drawn = [r for r in rows if r[1]]
     if not drawn:
         problems.append("%s: no line carried the overlay" % what)
@@ -331,7 +334,7 @@ def osd_rows(result, lines, what, problems):
                         % (what, height, start))
         say("FAIL %s: runs %r" % (what, bad[:2]))
         return
-    drawn_frames = [((r[0] - 1) // lines) + 1 for r in runs]
+    drawn_frames = frames_of(drawn, lines)
     # the bench enables the OSD one frame before its last FRAMES, so the
     # frames above are the bench's own arithmetic as well
     want = [SETTLE + FRAMES - 1, SETTLE + FRAMES]
@@ -360,15 +363,24 @@ def bench_ok(result, what, problems):
     say("FAIL %s: the bench itself fails" % what)
 
 
-def drawn_frames(result, lines):
-    """The frames that carried a drawn line, in order and without repeats."""
+def row_list(result):
+    """The trace's rows as (line, osd, first, last) tuples."""
     out = []
     for line in result["rows"]:
-        found = ROW.match(line)
-        if found and int(found.group(3)):
-            f = ((int(found.group(1)) - 1) // lines) + 1
-            if not out or out[-1] != f:
-                out.append(f)
+        found = ROW.match(line.strip())
+        if found:
+            out.append((int(found.group(1)), int(found.group(3)),
+                        int(found.group(4)), int(found.group(5))))
+    return out
+
+
+def frames_of(rows, lines):
+    """The frame each row belongs to, in order and without repeats."""
+    out = []
+    for r in rows:
+        f = ((r[0] - 1) // lines) + 1
+        if not out or out[-1] != f:
+            out.append(f)
     return out
 
 
@@ -512,7 +524,7 @@ def check_rows(work, head_src, stage_src, rows, problems):
     odd = run(work, "rows-settle2", head_src, ROWS_WIDTH, lines=LINES,
               settle=SETTLE + 1)
     bench_ok(odd, "one frame of settle more", problems)
-    drawn = drawn_frames(odd, LINES)
+    drawn = frames_of([r for r in row_list(odd) if r[1]], LINES)
     want = [SETTLE + 1 + FRAMES]
     if drawn != want:
         problems.append("one frame of settle more draws %r, not the frame"

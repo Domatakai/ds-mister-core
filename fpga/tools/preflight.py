@@ -33,6 +33,7 @@ GUARDS = [
     ("test_area_audit.py", []),
     ("area_audit.py", ["--check-shipped"]),
     ("test_bump_build_id.py", []),
+    ("test_check_osd_align.py", []),
     # the row model is the one bench cheap enough to sit in the guards: three
     # frame heights and the enable's parity, 43 s, and a threshold change in
     # sys/osd.v is what it catches

@@ -1438,9 +1438,11 @@ suite behind them -- twelve minutes or so on this machine, and no Quartus
 anywhere in it. The guards include the OSD bench's row model
 (`check_osd_align.py --rows --quick`: three frame heights and the enable's
 parity, about 45 s), so a `v_cnt` threshold that moves fails the push even
-when nobody runs the whole bench. Installed as the repository's pre-push
-hook, with `exec python fpga/tools/preflight.py --fast`, it fails the push
-rather than letting a stale figure or an unwired bench through.
+when nobody runs the whole bench; `test_check_osd_align.py` runs that
+gate's cases against moved thresholds without starting a simulator.
+Installed as the repository's pre-push hook, with
+`exec python fpga/tools/preflight.py --fast`, it fails the push rather
+than letting a stale figure or an unwired bench through.
 
 `python fpga/tools/doc_report_check.py --dir <build>` is the same idea for
 figures that need Quartus: it reads one finished build's reports and
