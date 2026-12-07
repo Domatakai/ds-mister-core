@@ -40,6 +40,7 @@ GUARDS = [
     ("test_check_benches.py", []),
     ("test_check_readmemh.py", []),
     ("test_check_style.py", []),
+    ("test_selftest.py", []),
     ("test_check_generated.py", []),
     ("test_check_hook.py", []),
     ("test_readme_quotes.py", []),

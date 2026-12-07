@@ -15,12 +15,12 @@ import os
 import shutil
 import sys
 import tempfile
-import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import run_benches
-import selftest
+import bench_guard  # noqa: E402
+import run_benches  # noqa: E402
+import selftest  # noqa: E402
 
 cases = selftest.Cases()
 check = cases.check
@@ -295,6 +295,48 @@ def main():
           == 60 * int((run_benches.HEADROOM
                        * run_benches.measured()[run_benches.key_of(
                            osd[0][1])] + 59) // 60), osd)
+
+    # a substring may name several steps, and a partial refresh writes
+    # every row it ran: the run says which ones before it starts
+    three = [("tb_sc", "cc", "run"), ("tb_sclk", "cc", "run"),
+             ("tb_spu", "cc", "run")]
+    check("a substring names every step it matches",
+          run_benches.matched(three, ["tb_sc"]) == ["tb_sc", "tb_sclk"],
+          run_benches.matched(three, ["tb_sc"]))
+    check("two substrings name the steps either matches",
+          run_benches.matched(three, ["tb_sc", "spu"])
+          == ["tb_sc", "tb_sclk", "tb_spu"],
+          run_benches.matched(three, ["tb_sc", "spu"]))
+    check("a run with no --only matches none of them",
+          run_benches.matched(three, []) == [],
+          run_benches.matched(three, []))
+
+    # a step killed by its clock did not fail: it did not get to finish.
+    # Calling that FAIL sends a reader after a wrong assertion that is not
+    # there, which is what a slow host produced
+    check("a finished step is ok",
+          run_benches.status_of(True, False, [("x", "PASS")]) == "ok  ", "")
+    check("a step that ran out of time is SLOW",
+          run_benches.status_of(False, True, []) == "SLOW",
+          run_benches.status_of(False, True, []))
+    check("a step that failed a check is FAIL, timed out or not",
+          run_benches.status_of(False, True, [("x", "FAIL")]) == "FAIL"
+          and run_benches.status_of(False, False, [("x", "FAIL")]) == "FAIL",
+          "")
+    check("a step killed for memory is FAIL, not SLOW",
+          run_benches.status_of(False, False, []) == "FAIL", "")
+
+    # the guard says which of the two kinds of kill it was, so the suite
+    # does not have to read the reason out of a sentence
+    folder = tempfile.mkdtemp(prefix="ndstime")
+    slow = '"%s" -c "import time; time.sleep(5)"' % sys.executable
+    killed = bench_guard.run(slow, os.path.join(folder, "guard.log"),
+                             max_seconds=1)
+    check("the guard marks a kill by the clock", killed.timed_out,
+          killed.why)
+    check("and says how long it was allowed", "killed after 1 s" in
+          killed.why, killed.why)
+    shutil.rmtree(folder, ignore_errors=True)
 
     return cases.finish("test_run_benches")
 

@@ -145,10 +145,14 @@ def _shell_env():
 
 
 class Result:
-    def __init__(self, rc, seconds, peak, low, low_commit, aborted, why, log):
+    def __init__(self, rc, seconds, peak, low, low_commit, aborted, why, log,
+                 timed_out=False):
         self.rc, self.seconds, self.peak, self.low = rc, seconds, peak, low
         self.low_commit = low_commit
         self.aborted, self.why, self.log = aborted, why, log
+        # a kill by the clock is not a kill by the machine: the step did
+        # not fail, it did not get to finish
+        self.timed_out = timed_out
 
     @property
     def ok(self):
@@ -182,6 +186,7 @@ def run(cmd, log, min_free_mb=0, max_seconds=180, poll=0.05, cwd=None,
                              env=_shell_env())
         t0 = time.time()
         peak, low, low_commit, aborted, why = 0, None, None, False, ""
+        over = False
         while p.poll() is None:
             m = peak_mb(p.pid)
             if m > peak:
@@ -198,13 +203,15 @@ def run(cmd, log, min_free_mb=0, max_seconds=180, poll=0.05, cwd=None,
                     aborted, why = True, "killed at %d MB available" % a
             if not aborted and max_seconds and time.time() - t0 > max_seconds:
                 aborted, why = True, "killed after %d s" % max_seconds
+                over = True
             if aborted:
                 _kill_tree(p.pid)
                 p.wait()
                 break
             time.sleep(poll)
         secs = time.time() - t0
-    return Result(p.returncode, secs, peak, low, low_commit, aborted, why, log)
+    return Result(p.returncode, secs, peak, low, low_commit, aborted, why,
+                  log, timed_out=over)
 
 
 if __name__ == "__main__":

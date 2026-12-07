@@ -1496,6 +1496,11 @@ every bench that failed, with the cause lines each printed under its
 verdict, and the guard list is checked against `tools/`: every checker
 is a guard or named as a suite-only step, and every case file is a
 step, so a new one cannot sit outside the gate.
+
+`python fpga/tools/selftest.py` runs those case files as one pass -- a
+line per file with its own verdict and count, then the run's verdict --
+over the same list the gate holds and without the benches, so a change
+to one tool can be checked without waiting for a push.
 Installed as the repository's pre-push hook, with
 `exec python fpga/tools/preflight.py --fast`, it fails the push rather
 than letting a stale figure or an unwired bench through.
@@ -1869,7 +1874,11 @@ snippet cannot hand its number to another. A cap is twice the time the
 step took on this host, not a round number, and `test_run_benches.py`
 holds every cap to the record, so a bench that outgrew its cap fails a
 case rather than a run. `--only <name> --write-times` refreshes just the
-steps it ran and keeps every other number. A normal run prints `drift`
+steps it ran and keeps every other number, and the run names the steps
+its substrings matched before it starts, since `--only tb_sc` also runs
+`tb_sclk`. A step killed by its own cap prints `SLOW` rather than
+`FAIL`: it did not finish, but nothing in it failed, and the line says
+how long it was allowed. A normal run prints `drift`
 under any step more than a quarter and 5 s off its record, and names them
 again in its summary, so a stale record says so instead of waiting for
 someone to measure again.

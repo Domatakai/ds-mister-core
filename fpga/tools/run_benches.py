@@ -34,7 +34,10 @@ moving a step in the snippet cannot hand its number to another. A cap has
 to leave twice its recorded time, and the cases fail when a cap and the
 record disagree. `--only <name> --write-times` refreshes just the steps
 it ran and keeps every other number, and a normal run prints `drift`
-under a step that is well off its record.
+under a step that is well off its record. A run narrowed with `--only`
+names the steps its substrings matched before it starts, since one
+substring can match several, and a step killed by its own cap says
+`SLOW` rather than `FAIL`: it did not finish, but nothing in it failed.
 """
 import argparse
 import os
@@ -105,6 +108,18 @@ def steps(readme):
             name = "%s#%d" % (name, count)
         named.append((name, st["cc"], st["run"]))
     return named
+
+
+def matched(named, only):
+    """The steps an `--only` run runs, in the snippet's own order.
+
+    `--only` is a substring, and one substring can name more than one
+    step: `--only tb_sc` also runs `tb_sclk`. A partial refresh writes
+    every row it ran, so the run says which steps it matched before the
+    first compile rather than after the record has moved.
+    """
+    return [name for name, _, _ in named
+            if any(pick in name for pick in only)]
 
 
 DEFAULT_SECONDS = 300     # what a bench is expected to take
@@ -283,6 +298,21 @@ def accepted(vs):
         and all(v == "PASS" for _, v in vs)
 
 
+def status_of(good, timed, vs):
+    """A step's status word: passed, over its cap, or failed.
+
+    A step killed by its own time cap did not finish, so it is not a
+    pass; but no check of its own failed, and calling that `FAIL` sends a
+    reader looking for a wrong assertion that is not there. A step that
+    printed a FAIL is a failure whether or not it also ran out of time.
+    """
+    if good:
+        return "ok  "
+    if timed and not any(v == "FAIL" for _, v in vs):
+        return "SLOW"
+    return "FAIL"
+
+
 def move_dumps(folder, into):
     """Move every `.vcd` in `folder` into `into`; how many moved.
 
@@ -348,8 +378,14 @@ def main():
     check_caps(named)
     quotes = readme_quotes.quoted(readme_quotes.snippet())
     recorded = measured()
-    total, failed, passed = 0, 0, 0
+    total, failed, passed, over = 0, 0, 0, 0
     timing, late = {}, []
+    if a.only:
+        # before the first compile: a refresh writes every row it ran
+        names = matched(named, a.only)
+        print("only: %d step(s) match %s: %s"
+              % (len(names), ", ".join(repr(p) for p in a.only),
+                 ", ".join(names) or "(none)"))
     for name, cc, run in named:
         if a.only and not any(p in name for p in a.only):
             continue
@@ -373,17 +409,22 @@ def main():
         moved = move_dumps(os.getcwd(), dumps)
         vs = verdicts(text)
         said = stale(run, text, quotes)
+        timed = [x for x in (c, r) if x is not None and x.timed_out]
         good = (c.ok and (r is None or r.ok) and accepted(vs) and not said)
+        status = status_of(good, bool(timed), vs)
         if good:
             passed += 1
-            status = "ok  "
         else:
             failed += 1
-            status = "FAIL"
+            if status == "SLOW":
+                over += 1
 
         cost = (c.line() if r is None else
                 "compile %s | run %s" % (c.line(), r.line()))
         print("%s %-22s %s" % (status, name, cost))
+        if timed:
+            print("     over cap: %d s allowed, and the step did not"
+                  " finish; rerun it, or raise its cap" % limit)
         secs = c.seconds + (r.seconds if r is not None else 0)
         if a.measure or a.write_times:
             print("time %-22s %7.1f" % (name, secs))
@@ -397,7 +438,9 @@ def main():
                 print("     " + trouble)
         for vname, v in vs:
             print("     %s %s" % (vname, v))
-        if said:
+        if said and not timed:
+            # a killed step prints no verdict, so its missing quote is the
+            # cap talking, not a second problem to chase
             print("     " + said)
         if moved:
             print("     moved %d dump(s) to %s" % (moved, dumps))
@@ -410,7 +453,9 @@ def main():
                 print("     (no output; see %s)" % logs)
         sys.stdout.flush()
 
-    print("\n%d step(s), %d passed, %d failed" % (total, passed, failed))
+    print("\n%d step(s), %d passed, %d failed%s"
+          % (total, passed, failed,
+             ", %d over cap" % over if over else ""))
     if a.only and not total:
         raise SystemExit("run_benches: no step matched %s"
                          % ", ".join(repr(p) for p in a.only))
