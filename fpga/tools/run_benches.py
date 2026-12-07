@@ -14,7 +14,11 @@ commit exhaustion with a freeze and a bugcheck instead of an allocation
 failure, so an unguarded run takes the whole session with it.
 
 Every step writes its own log under %TEMP%/benchlogs (or /tmp/benchlogs), which
-keeps a `$display` loop out of this process's memory.
+keeps a `$display` loop out of this process's memory. A simulation's `.vcd`
+dump is moved into %TEMP%/benchlogs/vcd as soon as its step ends: the dumpers
+name the file without a directory, and the save benches need to run where
+`save_spi.sv` can reach `rtl/cart/save_blank.hex`, so the working directory
+cannot move and the file has to.
 
   python tools/run_benches.py                 # everything
   python tools/run_benches.py --only tb_spu   # one bench
@@ -23,6 +27,7 @@ keeps a `$display` loop out of this process's memory.
 import argparse
 import os
 import re
+import shutil
 import sys
 import tempfile
 
@@ -149,6 +154,26 @@ def verdicts(text):
     return found
 
 
+def move_dumps(folder, into):
+    """Move every `.vcd` in `folder` into `into`; how many moved.
+
+    A `$dumpfile` names its file without a directory, so it lands in the
+    working directory. The simulation cannot be started elsewhere -- the
+    save benches reach `rtl/cart/save_blank.hex` by that same relative
+    path -- so the dump is taken out of the tree once the step is done.
+    """
+    moved = 0
+    for name in sorted(os.listdir(folder)):
+        if not name.endswith(".vcd"):
+            continue
+        target = os.path.join(into, name)
+        if os.path.exists(target):
+            os.remove(target)
+        shutil.move(os.path.join(folder, name), target)
+        moved += 1
+    return moved
+
+
 def stale(run, text, quotes):
     """README's quoted verdict for a bench, when its log no longer prints it.
 
@@ -181,6 +206,8 @@ def main():
 
     logs = os.path.join(tempfile.gettempdir(), "benchlogs")
     os.makedirs(logs, exist_ok=True)
+    dumps = os.path.join(logs, "vcd")
+    os.makedirs(dumps, exist_ok=True)
 
     named = steps("README.md")
     check_caps(named)
@@ -206,6 +233,7 @@ def main():
             if os.path.exists(f):
                 text += open(f, encoding="utf-8", errors="replace").read()
 
+        moved = move_dumps(os.getcwd(), dumps)
         vs = verdicts(text)
         said = stale(run, text, quotes)
         good = (c.ok and (r is None or r.ok) and vs and not said
@@ -224,6 +252,8 @@ def main():
             print("     %s %s" % (vname, v))
         if said:
             print("     " + said)
+        if moved:
+            print("     moved %d dump(s) to %s" % (moved, dumps))
         if status != "ok  " or a.verbose:
             tail = [l for l in text.splitlines()
                     if l.startswith(("FAIL", "error", "Error"))][:6]

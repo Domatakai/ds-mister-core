@@ -143,7 +143,9 @@ def main():
     comparing costs nothing but the line it prints.
     """
     fast = "--fast" in sys.argv[1:]
-    quotes = readme_quotes.quoted(readme_quotes.snippet(ROOT))
+    snippet = readme_quotes.snippet(ROOT)
+    quotes = readme_quotes.quoted(snippet)
+    doubles = readme_quotes.doubled(snippet)
     failed, stale, checked = [], [], 0
     for label, args in plan(fast):
         result = run(args)
@@ -154,12 +156,18 @@ def main():
             trouble = readme_quotes.missing(command, result[1], quotes)
             if trouble:
                 stale.append(trouble)
+    for command in sorted(doubles):
+        print("     %s quotes %d verdicts: %s"
+              % (command, len(doubles[command]),
+                 ", ".join(doubles[command])))
     for trouble in stale:
         print("     " + trouble)
-    print("readme: %d of %d quoted verdict(s) checked, %d stale"
-          % (checked, len(quotes), len(stale)))
+    print("readme: %d of %d quoted verdict(s) checked, %d stale, %d doubled"
+          % (checked, len(quotes), len(stale), len(doubles)))
     if stale:
         failed.append("README.md counts")
+    if doubles:
+        failed.append("README.md double quotes")
     if failed:
         print("\npreflight: FAIL (%s)" % ", ".join(failed))
         return 1

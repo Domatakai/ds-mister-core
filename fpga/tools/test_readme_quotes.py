@@ -79,6 +79,17 @@ def main():
           "(53 checks)" in said and "but this step printed TB SYS IO PASS"
           in said, said)
 
+    # two verdict-shaped comments under one command: only the last is
+    # compared with a run, so the other is a line nothing checks
+    got = readme_quotes.doubled(
+        "vvp /tmp/tb_dup\n# tb_dup: PASS\n# tb_dup: FAIL\n")
+    check("a command quoting two verdicts is reported",
+          got == {"vvp /tmp/tb_dup": ["tb_dup: PASS", "tb_dup: FAIL"]}, got)
+
+    got = readme_quotes.doubled(
+        "vvp /tmp/tb_one\n# 8 units: 112 cycles\n# tb_one: PASS\n")
+    check("numbers above a verdict do not make it doubled", got == {}, got)
+
     # and the real block the suite runs, which is what preflight compares
     real = readme_quotes.quoted(readme_quotes.snippet())
     check("the real README quotes the guards",
@@ -86,6 +97,8 @@ def main():
           sorted(real)[:3])
     check("every quote has a verdict's shape",
           all(readme_quotes.VERDICT.match(v) for v in real.values()), real)
+    check("the real README quotes one verdict per command",
+          readme_quotes.doubled(readme_quotes.snippet()) == {}, real)
 
     return cases.finish("test_readme_quotes")
 

@@ -12,7 +12,9 @@ One line per case; exits 1 if any of them fails. Nothing is run.
 """
 
 import os
+import shutil
 import sys
+import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -21,6 +23,32 @@ import selftest
 
 cases = selftest.Cases()
 check = cases.check
+
+
+def dump_cases():
+    """A dump lands in the tree; the step's end takes it to the temp folder."""
+    folder = tempfile.mkdtemp(prefix="ndsdumps")
+    into = tempfile.mkdtemp(prefix="ndsdumpsv")
+    empty = tempfile.mkdtemp(prefix="ndsdumpse")
+    try:
+        open(os.path.join(folder, "tb_a.vcd"), "w").write("one")
+        open(os.path.join(folder, "tb_a.sv"), "w").write("not a dump")
+        moved = run_benches.move_dumps(folder, into)
+        check("a dump is moved and its bench is not",
+              moved == 1 and not os.path.exists(os.path.join(folder,
+                                                             "tb_a.vcd")),
+              moved)
+        check("the moved dump is in the temp folder",
+              open(os.path.join(into, "tb_a.vcd")).read() == "one", "")
+        open(os.path.join(folder, "tb_a.vcd"), "w").write("two")
+        run_benches.move_dumps(folder, into)
+        check("a second run replaces the older dump",
+              open(os.path.join(into, "tb_a.vcd")).read() == "two", "")
+        check("a folder with no dump moves none",
+              run_benches.move_dumps(empty, into) == 0, "")
+    finally:
+        for path in (folder, into, empty):
+            shutil.rmtree(path, ignore_errors=True)
 
 
 def quote_cases():
@@ -39,6 +67,7 @@ def quote_cases():
 
 def main():
     quote_cases()
+    dump_cases()
     check("a line without a cap has none",
           run_benches.cap_of("python tools/check_memmap.py") is None,
           run_benches.cap_of("python tools/check_memmap.py"))

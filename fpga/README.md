@@ -1492,7 +1492,10 @@ this tree is written down. `preflight.py` reads the same block and
 compares each step's last line with its quote, and `run_benches.py` does
 the same with every bench's log, so a count that moved fails the run that
 produced it instead of waiting for a reader to notice. Nine stale counts
-and two misnamed bench lines fell out of that the first time it ran.
+and two misnamed bench lines fell out of that the first time it ran. A
+command that quotes two verdicts is refused rather than resolved: only
+the last would be compared with a run, and the reader could not tell
+which line the step prints, so the gate names both and fails.
 
 `python fpga/tools/doc_report_check.py --dir <build>` is the same idea for
 figures that need Quartus: it reads one finished build's reports and
@@ -1836,6 +1839,8 @@ step, and prints one line per bench with the verdict, the wall time and the
 peak memory. Every step is split into its own log under `%TEMP%/benchlogs`, so
 a `$display` loop cannot fill memory, and each one is killed if available RAM
 falls below `--min-free` (default 600 MB) or it runs past `--max-seconds`.
+A simulation's `.vcd` dump is moved into `%TEMP%/benchlogs/vcd` when its step
+ends, so the dumps the ARM9 benches write do not pile up in the tree.
 
 That guard is not decoration. On an 8 GB machine with a 1.75 GB pagefile the
 commit limit is under 10 GB, and a step that walks past it does not fail:
@@ -2206,7 +2211,7 @@ python tools/test_check_generated.py
 python tools/test_check_hook.py
 # test_check_hook: PASS (6 cases)
 python tools/test_readme_quotes.py
-# test_readme_quotes: PASS (12 cases)
+# test_readme_quotes: PASS (15 cases)
 python tools/test_quartus_status.py
 # test_quartus_status: PASS (20 cases)
 python tools/test_doc_report_check.py

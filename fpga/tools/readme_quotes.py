@@ -12,6 +12,11 @@ command that quotes a verdict, that line. `missing()` asks whether a step
 still prints it, which is the comparison preflight makes for every step it
 runs at no extra cost: the step has just printed its own output.
 
+`doubled()` names a command that quotes two verdicts. Only the last one is
+what `quoted()` returns, so the other would be a transcript line nothing
+ever compares with a run -- and a reader cannot tell which one is the
+step's output. One command, one verdict.
+
   python fpga/tools/readme_quotes.py     # what the snippet quotes
 
 Only a comment shaped like a verdict counts: `name: PASS` or `name: FAIL`
@@ -40,13 +45,13 @@ def snippet(root=ROOT):
         return run_benches.snippet(handle.read().replace("\r\n", "\n"))
 
 
-def quoted(text):
-    """command -> the verdict line the README quotes under it.
+def reads(text):
+    """command -> every verdict line the README quotes under it, in order.
 
     A command is a line that runs something; the verdict-shaped comments
     after it, before the next command, are what it is documented to print.
-    The last one wins, which is the verdict of a step that also quotes a
-    line of numbers above it.
+    The numbers a step prints above its verdict are comments too, but they
+    are not verdict-shaped and so are not quotes.
     """
     out, command = {}, None
     for line in text.split("\n"):
@@ -56,12 +61,34 @@ def quoted(text):
         if said.startswith("#"):
             quoted_line = said.lstrip("#").strip()
             if command and VERDICT.match(quoted_line):
-                out[command] = quoted_line
+                out.setdefault(command, []).append(quoted_line)
             continue
         if said.startswith(RUNS):
             # a `# cap N` comment belongs to the runner, not to the command
             command = re.sub(r"\s+#.*$", "", said).rstrip("\\").strip()
     return out
+
+
+def quoted(text):
+    """command -> the verdict line the README quotes under it.
+
+    The last one wins, which is the verdict of a step that also quotes a
+    line of numbers above it; `doubled()` reports a command where that
+    rule dropped a second verdict.
+    """
+    return {command: lines[-1] for command, lines in reads(text).items()}
+
+
+def doubled(text):
+    """command -> its quotes when it quotes more than one verdict.
+
+    Only the last is compared with the run, so the other is a transcript
+    line nothing checks and a reader cannot attribute. It is reported
+    rather than silently resolved, because the snippet is the record of
+    what each step prints.
+    """
+    return {command: lines for command, lines in reads(text).items()
+            if len(lines) > 1}
 
 
 def missing(command, lines, quotes):
@@ -82,10 +109,20 @@ def missing(command, lines, quotes):
 
 
 def main():
-    quotes = quoted(snippet())
+    text = snippet()
+    quotes = quoted(text)
+    doubles = doubled(text)
     for command in sorted(quotes):
         print("%-58s %s" % (command, quotes[command]))
-    print("\nreadme_quotes: %d verdict(s) quoted" % len(quotes))
+    for command in sorted(doubles):
+        print("%s quotes %d verdicts: %s"
+              % (command, len(doubles[command]),
+                 ", ".join(doubles[command])))
+    print("\nreadme_quotes: %d verdict(s) quoted, %d command(s) doubled"
+          % (len(quotes), len(doubles)))
+    if doubles:
+        print("readme_quotes: FAIL (a command quotes more than one verdict)")
+        return 1
     return 0
 
 
