@@ -30,14 +30,17 @@ none of the two TCM windows.
 """
 import sys
 
-from keystone import Ks, KS_ARCH_ARM, KS_MODE_ARM
-import capstone
+try:
+    import capstone
+    import keystone
+except ImportError:  # pragma: no cover
+    sys.exit("needs: pip install keystone-engine capstone")
 
 RAM_BASE = 0x02000000
 DATA_BASE = 0x02000500
 SCRATCH = 0x02000400
 
-KS = Ks(KS_ARCH_ARM, KS_MODE_ARM)
+KS = keystone.Ks(keystone.KS_ARCH_ARM, keystone.KS_MODE_ARM)
 MD = capstone.Cs(capstone.CS_ARCH_ARM, capstone.CS_MODE_ARM)
 
 # ARMv6 and later mnemonics: keystone reaches for movw when an ARMv5

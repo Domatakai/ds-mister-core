@@ -32,13 +32,18 @@ import os
 import re
 import sys
 
+from quartus_log import read as read_whole
+
 # The three (332119) blocks in quartus_sta output appear in this order.
 SECTION_ORDER = ["setup", "hold", "recovery", "removal", "pulse"]
 
 
 def read(path):
-    with open(path, "rb") as handle:
-        return handle.read().decode("utf-8", "replace")
+    """Whole file as text, NUL padding stripped like every reader here."""
+    text, present = read_whole(path)
+    if not present:
+        raise OSError("cannot read %s" % path)
+    return text
 
 
 def as_number(text):
@@ -227,6 +232,8 @@ def main(argv=None):
     }
     missing = [name for name, path in sources.items()
                if not os.path.exists(path)]
+    if args.map_t6 and not os.path.exists(args.map_t6):
+        missing.append("map-t6")
     if missing:
         sys.stderr.write("no evidence for: %s\n" % ", ".join(missing))
         sys.stderr.write(

@@ -25,6 +25,7 @@ check = cases.check
 
 REL = os.path.join("out", "made.txt")
 TARGET = ("gen_x.py", [], REL)
+SPAN = ("gen_y.py", [], REL)
 
 
 def writer(data, code=0, output=""):
@@ -46,9 +47,26 @@ def looked(committed, runner, on_disk=None):
             handle.write(on_disk)
     try:
         return check_generated.audit(root, [TARGET], runner,
-                                     lambda rel: committed)
+                                     lambda rel: committed, spans=[])
     finally:
         shutil.rmtree(root, ignore_errors=True)
+
+
+def spanned(committed, runner):
+    """Audit one printed fragment whose committed file is `committed`."""
+    root = tempfile.mkdtemp(prefix="ndsgentest")
+    try:
+        return check_generated.audit(root, [], runner,
+                                     lambda rel: committed, spans=[SPAN])
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
+def printer(text, code=0):
+    """A runner that prints `text` where a fragment generator would."""
+    def runner(script, args, cwd):
+        return code, text
+    return runner
 
 
 def main():
@@ -90,10 +108,48 @@ def main():
     check("a missing assembler is a skip, not a failure",
           problems == [] and len(skipped) == 1, (problems, skipped))
 
+    # the ARM program generators print the fragment their bench carries
+    problems, skipped = spanned(b"header\nblock\nfooter\n",
+                                printer("block\n"))
+    check("a printed fragment still in its file passes", problems == [],
+          problems)
+    problems, skipped = spanned(b"header\nblock\n", printer("blocK\n"))
+    check("a fragment that moved on is drift",
+          bool(problems) and "contains" in problems[0], problems)
+    problems, skipped = spanned(b"header\r\nblock\r\n", printer("block\n"))
+    check("a CRLF paste is not drift", problems == [], problems)
+    problems, skipped = spanned(b"before\nhead\nmid\ntail\nafter\n",
+                                printer("head\nmid\ntail\n"))
+    check("the whole block is what the file must hold", problems == [],
+          problems)
+    problems, skipped = spanned(b"head\nmid\ntail\n", printer(""))
+    check("a generator that prints nothing is drift",
+          bool(problems) and "printed nothing" in problems[0], problems)
+    # a program cut short still leaves a prefix of the bench, so the check
+    # anchors at the block's last line: these generators end with the
+    # address the program ends at, which moves when an instruction goes
+    problems, skipped = spanned(
+        b"head\nmid\ntail\n// ends at 0x40\nmore\n",
+        printer("head\nmid\n// ends at 0x20\n"))
+    check("a fragment cut short is drift",
+          bool(problems) and "no longer contains" in problems[0], problems)
+    # the bench this guard was written against carried the header twice
+    problems, skipped = spanned(b"head\nhead\nmid\ntail\n",
+                                printer("head\nmid\ntail\n"))
+    check("an extra line in the file is drift",
+          bool(problems) and "block it was pasted" in problems[0], problems)
+    problems, skipped = spanned(b"block\n", printer(check_generated.NEEDS, 1))
+    check("a fragment generator without keystone is a skip",
+          problems == [] and len(skipped) == 1, (problems, skipped))
+
     # and the real tree, which is what the guard is for
     problems, skipped = check_generated.audit()
     check("the committed files match their generators", problems == [],
           problems)
+    # a target that quietly dropped out of the lists would leave this green
+    # otherwise
+    total = len(check_generated.TARGETS) + len(check_generated.SPANS)
+    check("and the guard still covers six generators", total == 6, total)
 
     return cases.finish("test_check_generated")
 

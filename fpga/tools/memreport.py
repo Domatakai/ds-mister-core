@@ -24,20 +24,6 @@ class _MEMORYSTATUSEX(ctypes.Structure):
     ]
 
 
-class _PMC(ctypes.Structure):
-    _fields_ = [
-        ("cb", ctypes.c_ulong), ("PageFaultCount", ctypes.c_ulong),
-        ("PeakWorkingSetSize", ctypes.c_size_t),
-        ("WorkingSetSize", ctypes.c_size_t),
-        ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
-        ("QuotaPagedPoolUsage", ctypes.c_size_t),
-        ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
-        ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
-        ("PagefileUsage", ctypes.c_size_t),
-        ("PeakPagefileUsage", ctypes.c_size_t),
-    ]
-
-
 def stats():
     st = _MEMORYSTATUSEX()
     st.dwLength = ctypes.sizeof(_MEMORYSTATUSEX)

@@ -31,12 +31,17 @@ TWO_CLOCKS = (HEADER + "\nInfo (332119): -8.313 -1234.500 emu|u_pll\n"
               + HEADER + "\nInfo (332119): 0.244 0.000 emu|u_pll\n")
 
 
-def parsed(text):
-    """parse_sta over a report written from `text`, then removed again."""
-    handle = tempfile.NamedTemporaryFile(
-        "w", suffix=".rpt", delete=False, encoding="utf-8", newline="")
+def parsed(text, pad=False):
+    """parse_sta over a report written from `text`, then removed again.
+
+    `pad` writes it the way Quartus does: every byte followed by a NUL.
+    """
+    data = text.encode("utf-8")
+    if pad:
+        data = b"".join(bytes([byte]) + b"\x00" for byte in data)
+    handle = tempfile.NamedTemporaryFile("wb", suffix=".rpt", delete=False)
     try:
-        handle.write(text)
+        handle.write(data)
         handle.close()
         return drc.parse_sta(handle.name)
     finally:
@@ -89,6 +94,14 @@ def main():
           len(parsed(six)["clocks"]))
     check("one block is not nothing", len(parsed(ONE_CLOCK)["clocks"]) == 1,
           parsed(ONE_CLOCK)["clocks"])
+
+    # the reader this tool shares with quartus_status strips the NULs Quartus
+    # pads reports with; this tool's own copy did not, and a padded report
+    # parsed as empty
+    padded = parsed(TWO_CLOCKS, pad=True)
+    check("a NUL-padded report still parses",
+          padded["clocks"][("setup", "emu|u_pll")] == (-8.313, -1234.5),
+          padded["clocks"])
 
     blob = {"clocks": {("setup", "emu|u_pll"): (-8.313, -1234.5)}}
     check("a claim finds its clock by name",

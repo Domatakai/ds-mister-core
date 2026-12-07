@@ -33,15 +33,23 @@ TIMING = ("Info: Worst-case setup slack is -8.313\n"
           "Info: Worst-case hold slack is 0.244\n")
 
 
-def build(fit="", asm="", sta="", rbf=None, pad=False, empty=False):
-    """A throwaway build folder; `pad` interleaves the NULs Quartus writes."""
+def build(fit="", asm="", sta="", maprpt=None, rbf=None, pad=False,
+          empty=False):
+    """A throwaway build folder; `pad` interleaves the NULs Quartus writes.
+
+    The map report is written only when one is given: a folder from before
+    analysis is a folder without it.
+    """
     root = tempfile.mkdtemp(prefix="ndsqs")
     if empty:
         return root
     out = os.path.join(root, "output_files")
     os.makedirs(out)
-    for name, text in (("NDS.fit.rpt", fit), ("NDS.asm.rpt", asm),
-                       ("NDS.sta.rpt", sta)):
+    files = [("NDS.fit.rpt", fit), ("NDS.asm.rpt", asm),
+             ("NDS.sta.rpt", sta)]
+    if maprpt is not None:
+        files.append(("NDS.map.rpt", maprpt))
+    for name, text in files:
         data = text.encode()
         if pad:
             data = b"".join(bytes([byte]) + b"\x00" for byte in data)
@@ -102,6 +110,30 @@ def main():
     code, lines = looked(fit=CLEAN_FIT + "Error: padded\n", sta=TIMING,
                          pad=True)
     check("and a NUL-padded error line is found", code == 1, (code, lines))
+
+    # the map report is read without being asked for: its errors used to be
+    # dropped unless --map-log named it, which hid a build error
+    code, lines = looked(maprpt="Error: cannot resolve altpll\n",
+                         fit=CLEAN_FIT, asm=CLEAN_ASM, sta=TIMING)
+    check("a map report error is found without --map-log", code == 1,
+          (code, lines))
+    code, lines = looked(maprpt="Info: Analysis & Synthesis report\n",
+                         fit=CLEAN_FIT, asm=CLEAN_ASM, sta=TIMING)
+    check("and a clean map report leaves the verdict alone",
+          code == 0 and "map     : read" in lines, (code, lines))
+
+    # a failed map is a verdict of its own: a flow that stopped in analysis
+    # never writes the fitter's verdict, and the map's own line says so
+    failed_map = ("Info: Quartus Prime Analysis & Synthesis was "
+                  "unsuccessful. 2 errors, 0 warnings\n")
+    code, lines = looked(maprpt=failed_map, fit=CLEAN_FIT, asm=CLEAN_ASM,
+                         sta=TIMING)
+    check("a failed map is not clean", code == 1, (code, lines))
+    code, lines = looked(
+        maprpt="Info: Analysis & Synthesis was successful. 0 errors, 0"
+               " warnings\n", sta=TIMING)
+    check("and a successful map alone is not a verdict", code == 2,
+          (code, lines))
 
     check("slacks reads each kind under its own name",
           qs.slacks(TIMING) == {"setup": "-8.313", "hold": "0.244"},
