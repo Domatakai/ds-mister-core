@@ -1965,7 +1965,7 @@ vvp /tmp/tb_arm7
 #     the flag fields, and Thumb PUSH/POP, BKPT and BLX
 iverilog -g2012 -I tb -o /tmp/tb_arm9 tb/tb_arm9.sv rtl/cpu/arm9_core.sv \
          rtl/cpu/arm9_cache_tag.sv rtl/cpu/arm9_cache_data.sv \
-         rtl/cpu/swi_hle.sv rtl/cpu/swi_share.sv
+         rtl/cpu/swi_hle.sv rtl/cpu/swi_share.sv  # cap 360: 151 s
 vvp /tmp/tb_arm9
 # fetch buffer on : 563 bus reads
 # 161 checks, 0 failure(s)
