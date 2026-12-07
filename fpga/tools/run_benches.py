@@ -23,6 +23,12 @@ cannot move and the file has to.
   python tools/run_benches.py                 # everything
   python tools/run_benches.py --only tb_spu   # one bench
   python tools/run_benches.py --min-free 400  # tighter/looser guard
+  python tools/run_benches.py --measure       # print each step's seconds
+
+A cap is not picked: `--measure` prints `time <step> <seconds>` for a run
+of the suite, `bench_times.txt` is that output on this host, and a step's
+cap has to leave twice its recorded time. Refresh the file when a bench
+changes, and the cases fail if a cap and the record disagree.
 """
 import argparse
 import os
@@ -76,7 +82,7 @@ def steps(readme):
         elif s.startswith(("python tools/check_", "python tools/test_")):
             # a checker or a guard's own test: one command, its own verdict
             out.append({"cc": s, "run": None})
-    named = []
+    named, seen = [], {}
     for n, st in enumerate(out, 1):
         m = re.search(r"-o\s+(\S+)", st["cc"])
         if m:
@@ -85,26 +91,55 @@ def steps(readme):
             name = os.path.basename(st["cc"].split()[1]).replace(".py", "")
         else:
             name = "bench%02d" % n
+        # three check_ascal_stage steps differ only by their flags, so the
+        # later ones are numbered: the times record is one line per step
+        count = seen.get(name, 0) + 1
+        seen[name] = count
+        if count > 1:
+            name = "%s#%d" % (name, count)
         named.append((name, st["cc"], st["run"]))
     return named
 
 
 DEFAULT_SECONDS = 300     # what a bench is expected to take
 
-# A step may take four times that: twice the longest bench the record holds
-# (the OSD one, 600 s), and a step that wants more is not a bench. The
-# ceiling is derived so that raising the default raises it too, and the
-# suite's own cases check both relations against the snippet.
+# A step may take four times that: twenty minutes, twice the longest cap
+# the record holds, and a step that wants more is not a bench. The ceiling
+# is derived so that raising the default raises it too, and the suite's own
+# cases check it against the snippet.
 MAX_CAP = 4 * DEFAULT_SECONDS
+
+
+HEADROOM = 2          # a cap leaves twice the time the step measured
+TIMES = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                     "bench_times.txt")
+
+
+def measured(path=TIMES):
+    """The seconds each step took, recorded by `--measure` on this host.
+
+    A cap is a measurement, not a preference: it is twice the recorded
+    run. `--measure` prints the lines, and this reads them back so that
+    the cases can hold every cap to the record.
+    """
+    times = {}
+    with open(path, encoding="utf-8") as handle:
+        for line in handle:
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            name, secs = line.split()
+            times[name] = float(secs)
+    return times
 
 
 def cap_of(command):
     """A step's own time cap, from a `# cap N` comment on its line.
 
-    The cap has to fit the step's work: one bench here is five and a half
-    minutes, five times what a hung bench needs to be caught. It is read
-    from the line the step is written on, so the number sits beside the
-    command it applies to. A cap past `MAX_CAP` is refused rather than
+    The cap has to fit the step's work: the longest one here measured five
+    minutes, and twice that is its cap. It is read from the line the step
+    is written on, so the number sits beside the command it applies to. A
+    cap past `MAX_CAP` is refused rather than
     honoured: a typo like `# cap 60000` would hold the suite for most of a
     day, and a step that really needs that long is not a bench.
     """
@@ -220,6 +255,8 @@ def parser():
     ap.add_argument("--max-seconds", type=int, default=DEFAULT_SECONDS,
                     help="per-step cap; a step may say '# cap N' to raise it")
     ap.add_argument("--verbose", action="store_true", help="print every log")
+    ap.add_argument("--measure", action="store_true",
+                    help="print each step's seconds for bench_times.txt")
     return ap
 
 
@@ -269,6 +306,9 @@ def main():
         cost = (c.line() if r is None else
                 "compile %s | run %s" % (c.line(), r.line()))
         print("%s %-22s %s" % (status, name, cost))
+        if a.measure:
+            secs = c.seconds + (r.seconds if r is not None else 0)
+            print("time %-22s %7.1f" % (name, secs))
         for vname, v in vs:
             print("     %s %s" % (vname, v))
         if said:

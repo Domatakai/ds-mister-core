@@ -10,3 +10,6 @@ fpga/*.sv text eol=lf
 fpga/**/*.sv text eol=lf
 fpga/**/*.svh text eol=lf
 fpga/**/*.hex text eol=lf
+# the measured seconds the caps are read from: a diff of it is a diff of
+# numbers, so it keeps one ending everywhere
+fpga/tools/bench_times.txt text eol=lf

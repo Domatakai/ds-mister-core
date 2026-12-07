@@ -126,13 +126,32 @@ def main():
     run_benches.check_caps([steps[0]])
     check("a clean step list passes the up-front read", True)
 
-    # the ceiling has to leave room for the longest step the record holds,
-    # and it is derived rather than picked: three times the default
+    # the record is the measurement every cap comes from, one line per step
+    # and no step left out: a step with no time is a cap nothing holds to
     readme = os.path.join(HERE, "..", "README.md")
     steps = run_benches.steps(readme)
+    times = run_benches.measured()
+    names = [n for n, _, _ in steps]
+    check("the times record names every step once",
+          sorted(times) == sorted(names), (len(times), len(names)))
+
+    # a cap is twice the recorded run, rounded up to the next minute, and
+    # only where that exceeds the default: a round number is a preference,
+    # this is a measurement
+    wrong = []
+    for name, cc, _ in steps:
+        want = 60 * int((run_benches.HEADROOM * times[name] + 59) // 60)
+        want = want if want > run_benches.DEFAULT_SECONDS else None
+        if run_benches.cap_of(cc) != want:
+            wrong.append((name, times[name], run_benches.cap_of(cc), want))
+    check("every cap is twice the recorded run, to the minute",
+          not wrong, wrong)
+
+    # and the ceiling is still a ceiling: above every cap, and the default
+    # times four, so raising the default raises it too
     biggest = max([run_benches.cap_of(cc) or 0 for _, cc, _ in steps] or [0])
-    check("the ceiling leaves room for the longest step",
-          run_benches.MAX_CAP >= 2 * biggest,
+    check("the ceiling leaves room above the longest cap",
+          run_benches.MAX_CAP > biggest,
           (run_benches.MAX_CAP, biggest))
     check("the ceiling is four times the default",
           run_benches.MAX_CAP == 4 * run_benches.DEFAULT_SECONDS,
@@ -194,8 +213,10 @@ def main():
     osd = [(name, cc) for name, cc, _ in steps
            if name == "check_osd_align"]
     check("the snippet has one OSD step", len(osd) == 1, osd)
-    check("and it carries its own cap",
-          len(osd) == 1 and run_benches.cap_of(osd[0][1]) == 600, osd)
+    check("and it carries its own, measured cap",
+          len(osd) == 1 and run_benches.cap_of(osd[0][1])
+          == 60 * int((run_benches.HEADROOM
+                       * run_benches.measured()[osd[0][0]] + 59) // 60), osd)
 
     return cases.finish("test_run_benches")
 

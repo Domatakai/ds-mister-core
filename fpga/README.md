@@ -1432,6 +1432,16 @@ which silently re-runs an older build. Its cases live in
 `test_check_benches.py`: an unrun bench, a drifted binary name, and a
 compile that is never run.
 
+`python fpga/tools/check_readmemh.py` reads every literal `$readmemh`
+path in `rtl/`, `tb/` and `sys/` and fails when one is absolute, climbs
+out of `fpga/`, or names a file that is not there. The path is read
+relative to the folder a simulation starts in, which is why the suite
+cannot move its working directory: `rtl/cart/save_blank.hex` is how the
+save benches find their blank part. A file the build writes is named
+with its reason instead -- `cfgstr.hex` is read only when `CONF_STR` is
+empty, and this tree always passes one. Its cases live in
+`test_check_readmemh.py`, including a pass over the real tree.
+
 `python fpga/tools/check_style.py` holds the tools to the width the
 documents keep: no line past 79 columns, counted in characters. Files
 that predate the rule carry the count they have today, and the number
@@ -1847,6 +1857,11 @@ A simulation's `.vcd` dump is moved into `%TEMP%/benchlogs/vcd` when its step
 ends, so the dumps the ARM9 benches write do not pile up in the tree.
 A step passes only when its last verdict is a PASS and none failed, so a
 failed banner that carries a count cannot hide behind an earlier PASS.
+`--measure` prints `time <step> <seconds>` for each step, and those
+lines are `tools/bench_times.txt`: a cap is twice the time the step took
+on this host, not a round number. `test_run_benches.py` holds every cap
+to the record, so a bench that outgrew its cap fails a case rather than
+a run, and refreshing the record is a command rather than an opinion.
 
 That guard is not decoration. On an 8 GB machine with a 1.75 GB pagefile the
 commit limit is under 10 GB, and a step that walks past it does not fail:
@@ -2515,7 +2530,7 @@ python tools/check_ascal_stage.py --modes gapped --gap-len 2,3 \
 #     and 1279/1280-line frames and on the last two frames of a run and,
 #     one settle frame later, on exactly one, and all eight OSD_COLOR
 #     values must give their own composite
-python tools/check_osd_align.py   # cap 600: rows, pictures, trace
+python tools/check_osd_align.py   # cap 660: rows, pictures, trace
 # the modes -- `--quick` (three row frames), `--rows` (the rows and the
 # enable's parity), `--pictures` (the picture runs and their controls) --
 # are what the guards run; this line is the whole file
