@@ -37,6 +37,21 @@ def main():
           check_readmemh.calls("$readmemh(FILE, mem);\n") == [],
           check_readmemh.calls("$readmemh(FILE, mem);\n"))
 
+    # and it is named rather than passed over: a path that moved into a
+    # parameter would otherwise leave the guard reading fewer paths and
+    # saying nothing about the difference
+    check("a call that is not a literal is named by line",
+          check_readmemh.unread("a\n$readmemh(FILE, mem);\n") == [2],
+          check_readmemh.unread("a\n$readmemh(FILE, mem);\n"))
+    check("a literal is not unread",
+          check_readmemh.unread('$readmemh("a.hex", m);\n') == [],
+          check_readmemh.unread('$readmemh("a.hex", m);\n'))
+    check("the two forms are told apart in one text",
+          check_readmemh.unread('$readmemh("a.hex", m);\n'
+                                "$readmemh(FILE, n);\n") == [2],
+          check_readmemh.unread('$readmemh("a.hex", m);\n'
+                                "$readmemh(FILE, n);\n"))
+
     check("the byte form is read too",
           check_readmemh.calls('$readmemb("a.hex", m);\n')
           == [("a.hex", 1)], check_readmemh.calls('$readmemb("a.hex", m);\n'))
@@ -72,10 +87,11 @@ def main():
           check_readmemh.WRITTEN)
 
     # the real tree: one pass, and the path the save benches need is in it
-    paths, files = check_readmemh.scan()
+    paths, loose, files = check_readmemh.scan()
     bad = check_readmemh.problems(paths, exists=os.path.isfile)
     check("every path in the tree is reachable", not bad, bad)
     check("the tree was read", files > 0 and paths, (files, len(paths)))
+    check("no call in the tree hides its path", loose == [], loose)
     check("the save benches' blank part is checked",
           any(p == "rtl/cart/save_blank.hex" for p, _ in paths),
           [p for p, _ in paths])

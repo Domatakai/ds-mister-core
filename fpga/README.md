@@ -2491,10 +2491,12 @@ verilator --lint-only -sv --top-module emu \
 
 # 23. ascal's output stage (VHDL, GHDL) — the tree's ascal against the
 #     unshipped output stage from docs/ladder.patch: every output
-#     port one *enabled* pixel clock later, in a 1:1 clock and a gapped one,
-#     plus two controls that must be rejected: a shifted picture and a
-#     border one pixel out
-python tools/check_ascal_stage.py --modes plain --video nearest,bilinear
+#     port one *enabled* pixel clock later, in a 1:1 clock and a gapped
+#     one, all four VSCAL muxes -- the two the core wires and the sharp
+#     bilinear and bicubic it cannot select -- plus two controls that must
+#     be rejected: a shifted picture and a border one pixel out
+python tools/check_ascal_stage.py --modes plain \
+           --video nearest,bilinear,sharp,bicubic
 python tools/check_ascal_stage.py --modes gapped --control
 
 # 24. the interpolators the core cannot select, a whole output frame, and a
@@ -2508,17 +2510,13 @@ python tools/check_ascal_stage.py --modes plain --video poly \
 python tools/check_ascal_stage.py --modes plain --geometry down \
            --full-frame --stall
 
-# 26. the other two VSCAL muxes -- sharp bilinear and bicubic -- which the
-#     core cannot select but the stage still has to carry unchanged
-python tools/check_ascal_stage.py --modes plain --video sharp,bicubic
-
-# 27. long gaps: o_ce low two clocks at a time and then three, so the stage
+# 26. long gaps: o_ce low two clocks at a time and then three, so the stage
 #     has to sit through a run of disabled clocks and the guard is not tuned
 #     to one number
 python tools/check_ascal_stage.py --modes gapped --gap-len 2,3 \
            --video nearest
 
-# 28. the OSD's line start, where the unshipped cut registers the compare:
+# 27. the OSD's line start, where the unshipped cut registers the compare:
 #     every drawn line must carry 256 pixels at the column the scaler's own
 #     arithmetic names, the cut's trace must be the tree's at two widths, a
 #     picture under the overlay must survive outside it and become the
@@ -2608,21 +2606,22 @@ the check is
 `run_benches.py` takes it as five steps, and this is also how to run it by
 hand:
 
-    python tools/check_ascal_stage.py --modes plain --video nearest,bilinear
+    python tools/check_ascal_stage.py --modes plain \
+           --video nearest,bilinear,sharp,bicubic
     python tools/check_ascal_stage.py --modes gapped --control
     python tools/check_ascal_stage.py --modes plain --video poly \
            --full-frame --stall
     python tools/check_ascal_stage.py --modes plain --geometry down \
            --full-frame --stall
-    python tools/check_ascal_stage.py --modes plain --video sharp,bicubic
-    python tools/check_ascal_stage.py --modes gapped --gap-len 2,3 \
+        python tools/check_ascal_stage.py --modes gapped --gap-len 2,3 \
            --video nearest
 
-Each is under three minutes; the sharp/bicubic step is 74 s for both. The
-first covers the interpolator the core actually selects and then
-bilinear: ascal's `mode(2 downto 0)` picks the
-VSCAL mux, the core wires only nearest and polyphase, and without this the
-bilinear branch would be compiled and never taken. The second holds `o_ce`
+Each is under three minutes; the four default-frame muxes in one build are
+140 s. The first covers the two interpolators the core wires and the two
+it cannot: ascal's `mode(2 downto 0)` picks the VSCAL mux, and without the
+sharp and bicubic muxes there those branches would be compiled and never
+taken.
+ The second holds `o_ce`
 low one clock in four — which is what makes "enabled" a measurement
 instead of a guess — and runs the control in that clock. The bench
 counts the clocks it held low and the tool fails a gapped run that
@@ -2779,10 +2778,10 @@ from that path, and a one-add-per-clock divider rather than a register; it
 is not in the patch, and scoping it in AREA.md finds that it would clear a
 path no fitted tree fails on.
 
-The last step is the two muxes the core cannot select, sharp bilinear and
-bicubic, and the stage carries them the same way nearest and bilinear:
-294 and 380 distinct samples over the same 2,000 ticks, 74 s for the
-pair. `--modes plain --video nearest` alone is the quick check, at 31 s:
+The sharp and bicubic muxes ride in the first step with nearest and
+bilinear, and the stage carries them the same way: 294 and 380 distinct
+samples over the same 2,000 ticks. `--modes plain --video nearest` alone
+is the quick check, at 32 s:
 a shorter window saves almost nothing, because analyse and elaborate
 are what a run costs, so there is no `--quick` window to offer.
 

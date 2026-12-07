@@ -115,6 +115,15 @@ TIMES = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                      "bench_times.txt")
 
 
+def record(rows):
+    """The text of `bench_times.txt` for (name, seconds) pairs."""
+    head = ("# Seconds per step, from `python tools/run_benches.py --measure`"
+            " on this\n# host, written back by --write-times. A step's cap is"
+            " twice its number\n# here, rounded up to the next minute. The"
+            " cases hold every cap to\n# this record.\n")
+    return head + "".join("%-22s %6.1f\n" % row for row in rows)
+
+
 def measured(path=TIMES):
     """The seconds each step took, recorded by `--measure` on this host.
 
@@ -257,11 +266,17 @@ def parser():
     ap.add_argument("--verbose", action="store_true", help="print every log")
     ap.add_argument("--measure", action="store_true",
                     help="print each step's seconds for bench_times.txt")
+    ap.add_argument("--write-times", action="store_true",
+                    help="write bench_times.txt from this run")
     return ap
 
 
 def main():
     a = parser().parse_args()
+    if a.write_times and a.only:
+        # a record of one bench would delete every other step's number, and
+        # the cases would then have no cap to hold to it
+        raise SystemExit("run_benches: --write-times needs the whole suite")
 
     logs = os.path.join(tempfile.gettempdir(), "benchlogs")
     os.makedirs(logs, exist_ok=True)
@@ -272,6 +287,7 @@ def main():
     check_caps(named)
     quotes = readme_quotes.quoted(readme_quotes.snippet())
     total, failed, passed = 0, 0, 0
+    timing = []
     for name, cc, run in named:
         if a.only and a.only not in name:
             continue
@@ -306,9 +322,11 @@ def main():
         cost = (c.line() if r is None else
                 "compile %s | run %s" % (c.line(), r.line()))
         print("%s %-22s %s" % (status, name, cost))
-        if a.measure:
+        if a.measure or a.write_times:
             secs = c.seconds + (r.seconds if r is not None else 0)
             print("time %-22s %7.1f" % (name, secs))
+            if a.write_times:
+                timing.append((name, secs))
         for vname, v in vs:
             print("     %s %s" % (vname, v))
         if said:
@@ -325,6 +343,10 @@ def main():
         sys.stdout.flush()
 
     print("\n%d step(s), %d passed, %d failed" % (total, passed, failed))
+    if a.write_times:
+        with open(TIMES, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(record(timing))
+        print("times written: %d step(s) to %s" % (len(timing), TIMES))
     return 0 if failed == 0 and total else 1
 
 

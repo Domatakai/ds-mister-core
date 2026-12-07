@@ -15,6 +15,7 @@ import os
 import shutil
 import sys
 import tempfile
+import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -208,6 +209,27 @@ def main():
           len(run_benches.verdicts("TB SPU PASS\ntest_x: PASS (2 cases)\n"))
           == 2,
           run_benches.verdicts("TB SPU PASS\ntest_x: PASS (2 cases)\n"))
+
+    # the measuring run can write the record it just produced, so refreshing
+    # it is a command: the text has to read back as the same numbers
+    text = run_benches.record([("tb_a", 12.3), ("tb_b", 0.5)])
+    check("a record names its numbers in order",
+          text.splitlines()[-2].startswith("tb_a") and
+          text.splitlines()[-1].startswith("tb_b"), text)
+    handle = tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False,
+                                         encoding="utf-8")
+    handle.write(text)
+    handle.close()
+    back = run_benches.measured(handle.name)
+    os.remove(handle.name)
+    check("and reads back as the same seconds",
+          back == {"tb_a": 12.3, "tb_b": 0.5}, back)
+    check("the writer is a flag, not the default",
+          not run_benches.parser().parse_args([]).write_times,
+          run_benches.parser().parse_args([]).write_times)
+    check("and it is asked for by name",
+          run_benches.parser().parse_args(["--write-times"]).write_times,
+          run_benches.parser().parse_args(["--write-times"]).write_times)
 
     # the snippet is the record: the OSD step keeps the number it needs
     osd = [(name, cc) for name, cc, _ in steps

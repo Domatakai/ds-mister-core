@@ -23,9 +23,11 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.normpath(os.path.join(HERE, ".."))
 
-# The literal form only: a path held in a parameter cannot be checked, and
-# the framework's own files are not this tree's to rewrite.
+# The literal form is what can be checked. A path held in a parameter is
+# named as unread rather than passed over in silence: a path that moved into
+# one would otherwise leave the guard reporting fewer paths and no gap.
 CALL = re.compile(r'\$readmem[hb]\s*\(\s*"([^"]*)"')
+ANY = re.compile(r"\$readmem[hb]\s*\(")
 
 # A path that is not in the tree on purpose. `sys/hps_io.sv` is the
 # framework's config ROM and reads `cfgstr.hex` only when CONF_STR is
@@ -43,6 +45,13 @@ def calls(text):
     """Each literal path a file reads, with the line it is on."""
     return [(m.group(1), text.count("\n", 0, m.start()) + 1)
             for m in CALL.finditer(text)]
+
+
+def unread(text):
+    """Each `$readmemh` whose first argument is not a string, by line."""
+    literal = {m.start() for m in CALL.finditer(text)}
+    return [text.count("\n", 0, m.start()) + 1
+            for m in ANY.finditer(text) if m.start() not in literal]
 
 
 def outside(path):
@@ -70,8 +79,8 @@ def problems(paths, exists=os.path.isfile):
 
 
 def scan(root=ROOT):
-    """Every literal path in the tree, with file:line, and the file count."""
-    found, files = [], 0
+    """The tree's paths, the calls that are not literals, and file count."""
+    found, loose, files = [], [], 0
     for folder in FOLDERS:
         for dirpath, dirs, names in os.walk(os.path.join(root, folder)):
             dirs.sort()
@@ -85,20 +94,24 @@ def scan(root=ROOT):
                     text = f.read()
                 for literal, line in calls(text):
                     found.append((literal, "%s:%d" % (rel, line)))
-    return found, files
+                for line in unread(text):
+                    loose.append("%s:%d" % (rel, line))
+    return found, loose, files
 
 
 def main():
     verbose = "--verbose" in sys.argv[1:]
-    paths, files = scan()
+    paths, loose, files = scan()
     if verbose:
         for literal, where in paths:
             print("  %-28s %s" % (literal, where))
+        for where in loose:
+            print("  %-28s %s" % ("(not a string)", where))
     bad = problems(paths)
     for line in bad:
         print("FAIL " + line)
-    print("check_readmemh: %d path(s) in %d file(s)"
-          % (len(paths), files))
+    print("check_readmemh: %d path(s) in %d file(s), %d not read"
+          % (len(paths), files, len(loose)))
     print("check_readmemh: %s" % ("FAIL" if bad else "PASS"))
     return 1 if bad else 0
 

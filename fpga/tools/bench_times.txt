@@ -70,10 +70,9 @@ tb_sclk                   0.6
 tb_spu                   12.9
 tb_flash                  0.7
 tb_savefile               0.4
-check_ascal_stage        67.8
+check_ascal_stage       140.0
 check_ascal_stage#2      72.4
 check_ascal_stage#3      56.8
 check_ascal_stage#4      54.3
-check_ascal_stage#5      73.5
-check_ascal_stage#6     122.1
+check_ascal_stage#5     122.1
 check_osd_align         308.4
