@@ -77,6 +77,7 @@ as evidence for the other.
 
 import argparse
 import csv
+import datetime
 import hashlib
 import os
 import re
@@ -544,6 +545,21 @@ def shipped_settings(folder):
             "retiming": qsf_retiming(qsf)}
 
 
+# The date the red confirmation was recorded as this release's exception,
+# from the AREA.md round that made it -- "The control: HEAD at four
+# processors" (2026-12-04). It is printed beside the exception so an old
+# one cannot read as a decision: a date is what tells a standing exception
+# from a habit.
+EXCEPTION_SINCE = "2026-12-04"
+
+
+def age_text(since, today=None):
+    """The exception's date and age, in the words the gate prints."""
+    start = datetime.date.fromisoformat(since)
+    days = ((today or datetime.date.today()) - start).days
+    return "%s (%d day%s)" % (since, days, "" if days == 1 else "s")
+
+
 def seed_confirmation(ledger, tree):
     """Two seeds or no claim: the release seed plus one confirmation.
 
@@ -571,7 +587,8 @@ def seed_confirmation(ledger, tree):
           % (tree, len(seeds), seed, row["label"], row["hdmi"]))
     if slack is not None and slack < 0:
         print("  that confirmation is red: the release stands as a recorded "
-              "exception until a tree reads green at both seeds")
+              "exception since %s until a tree reads green at both seeds"
+              % age_text(EXCEPTION_SINCE))
     return 0
 
 

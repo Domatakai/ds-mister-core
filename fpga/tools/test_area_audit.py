@@ -12,7 +12,9 @@ One line per case; exits 1 if any of them fails. Nothing outside a temporary
 directory is touched, and nothing here needs Quartus.
 """
 
+import area_audit
 import csv
+import datetime
 import io
 import os
 import shutil
@@ -192,7 +194,22 @@ BREADTH_REPORT = (
     "; 0.015 ; d|from ; osd|to_z ; clk_a ; clk_b ; 6.732 ; -0.119 ; 6.473 ;\n"
     "+-------+\n")
 
+def dated_cases():
+    """The exception's date, which is the gate's only clock."""
+    today = datetime.date(2026, 12, 7)
+    check("the exception carries the date it was recorded",
+          area_audit.age_text("2026-12-04", today) == "2026-12-04 (3 days)",
+          area_audit.age_text("2026-12-04", today))
+    check("one day reads as one day",
+          area_audit.age_text("2026-12-06", today) == "2026-12-06 (1 day)",
+          area_audit.age_text("2026-12-06", today))
+    since = datetime.date.fromisoformat(area_audit.EXCEPTION_SINCE)
+    check("the recorded date is a real date and not the future",
+          since <= datetime.date.today(), area_audit.EXCEPTION_SINCE)
+
+
 def main():
+    dated_cases()
     root = new()
     fit(os.path.join(root, "fits", "nds-tree-s2"))
     write(root, "AREA.md", document(ROW))

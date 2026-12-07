@@ -1480,6 +1480,19 @@ gate's own failure report has cases of its own.
 Installed as the repository's pre-push hook, with
 `exec python fpga/tools/preflight.py --fast`, it fails the push rather
 than letting a stale figure or an unwired bench through.
+`python fpga/tools/check_hook.py` reads that hook, because the install line
+is documentation and a clone that never ran it pushes with no gate at all:
+it names what the hook runs, fails when the hook is missing or does not run
+`preflight.py --fast`, and says there is nothing to check away from a git
+checkout.
+
+`python fpga/tools/readme_quotes.py` prints the verdicts the Simulation
+snippet quotes under its commands -- which is where every case count in
+this tree is written down. `preflight.py` reads the same block and
+compares each step's last line with its quote, and `run_benches.py` does
+the same with every bench's log, so a count that moved fails the run that
+produced it instead of waiting for a reader to notice. Nine stale counts
+and two misnamed bench lines fell out of that the first time it ran.
 
 `python fpga/tools/doc_report_check.py --dir <build>` is the same idea for
 figures that need Quartus: it reads one finished build's reports and
@@ -1906,7 +1919,7 @@ iverilog -g2012 -o /tmp/tb_arm7 tb/tb_arm7.sv rtl/cpu/arm7_core.sv \
          rtl/cpu/swi_hle.sv rtl/cpu/swi_share.sv
 vvp /tmp/tb_arm7
 # fetch buffer on : 187 bus reads
-# TB ARM7 PASS (43 checks)
+# TB ARM7 PASS
 # iverilog -Ptb_arm7.FETCH_BUF=0 ... prints the same program without the
 # buffer: 178 bus reads, 22.69 us against 22.03 us
 
@@ -2082,7 +2095,7 @@ vvp /tmp/tb_clk
 # Normal   : ARM7/ARM9 end to end = 1.12x on this program
 # ARM7 x2  : ARM7 alone: 4253 cycles, 4253 enabled
 # both cores at once: ARM9 6906 cycles, ARM7 6920 cycles
-# TB CPUCLK PASS (23 checks)
+# TB CPUCLK PASS
 
 # 3e. BIOS SWI bank — every call in `swi_hle` against a memory model with the
 #     same protocol as the cores' bus: Div (signed, and division by zero),
@@ -2091,7 +2104,7 @@ vvp /tmp/tb_clk
 #     RL runs and literals, and the three wait calls against IME/IE/IF
 iverilog -g2012 -o /tmp/tb_swi_hle tb/tb_swi_hle.sv rtl/cpu/swi_hle.sv
 vvp /tmp/tb_swi_hle
-# tb_swi_hle: PASS (42 checks)
+# tb_swi_hle: PASS
 
 # 3e-2. the shared bank — one engine, two callers, each with its OWN memory
 #       model, so this checks not just the numbers but which master the
@@ -2103,7 +2116,7 @@ vvp /tmp/tb_swi_hle
 iverilog -g2012 -o /tmp/tb_swi_share tb/tb_swi_share.sv \
          rtl/cpu/swi_hle.sv rtl/cpu/swi_share.sv
 vvp /tmp/tb_swi_share
-# TB SWI_SHARE PASS (44 checks)
+# TB SWI_SHARE PASS
 
 # 3f. DDR3 clock-domain bridge — the core's 67.0274 MHz against the
 #     framework's 50 MHz DDRAM reference (deliberately not an integer ratio):
@@ -2113,7 +2126,7 @@ vvp /tmp/tb_swi_share
 #     DDR side's work until the core retires the access
 iverilog -g2012 -o /tmp/tb_ddrb tb/tb_ddr_bridge.sv rtl/cart/ddr_bus_bridge.sv
 vvp /tmp/tb_ddrb
-# TB DDR BRIDGE PASS (24 checks)
+# TB DDR BRIDGE PASS
 
 # 4. cart — DDR3 line FIFO (BUSY hold-until-accept), partial-line tail
 #     flush, 256 Mbit + 512 MB capacity, window reads, and the four game
@@ -2129,12 +2142,12 @@ iverilog -g2012 -o /tmp/tb_cart tb/tb_cart_slot.sv \
          rtl/cart/cart_slot.sv rtl/cart/save_spi.sv rtl/cart/save_probe.sv \
          rtl/cart/save_file.sv
 vvp /tmp/tb_cart
+# tb_cart_slot: PASS
 
 # per-game overclock reference — auto mode follows the loaded game code
 iverilog -g2012 -o /tmp/tb_oc tb/tb_oc_lookup.sv rtl/cpu/oc_lookup.sv
 vvp /tmp/tb_oc
 # tb_oc_lookup: PASS
-# tb_cart_slot: PASS
 
 # 5. main bus — masters, WRAM/IO, SDRAM window, cart bridge, cheat patch,
 #    the AUX SPI / MIDI port, the ARM7-only SPU window (0x400..0x51F, which
@@ -2190,6 +2203,10 @@ python tools/test_check_style.py
 
 python tools/test_check_generated.py
 # test_check_generated: PASS (26 cases)
+python tools/test_check_hook.py
+# test_check_hook: PASS (6 cases)
+python tools/test_readme_quotes.py
+# test_readme_quotes: PASS (12 cases)
 python tools/test_quartus_status.py
 # test_quartus_status: PASS (20 cases)
 python tools/test_doc_report_check.py
@@ -2210,6 +2227,8 @@ python tools/check_style.py
 # Windows carries CRLF and the generators write LF
 python tools/check_generated.py
 # check_generated: PASS
+python tools/check_hook.py
+# check_hook: PASS
 
 # the build-stamp tool: its cases run against throwaway trees
 python tools/test_bump_build_id.py
@@ -2347,7 +2366,7 @@ vvp /tmp/tb_probe
 #     that keeps its snapshot across a seconds rollover
 iverilog -g2012 -o /tmp/tb_rtc tb/tb_rtc.sv rtl/bus/nds_rtc.sv
 vvp /tmp/tb_rtc
-# TB RTC PASS (20 checks)
+# TB RTC PASS
 
 # 24. SPI bus — the firmware flash (ID, status, the synthesised user
 #     settings with their CRC16 in every OSD language, program/erase
@@ -2357,7 +2376,7 @@ vvp /tmp/tb_rtc
 iverilog -g2012 -o /tmp/tb_spi tb/tb_spi.sv \
          rtl/bus/spi.sv rtl/bus/fw_default.sv
 vvp /tmp/tb_spi
-# TB SPI PASS (49 checks)
+# TB SPI PASS
 
 # 25. system I/O — timers (prescaler, cascade, overflow IRQ), IPCSYNC and
 #     both FIFOs with their edge-triggered interrupts, the ARM9 DIV/SQRT
@@ -2368,7 +2387,7 @@ iverilog -g2012 -o /tmp/tb_sysio tb/tb_sys_io.sv \
          rtl/bus/math_unit.sv rtl/bus/nds_rtc.sv rtl/bus/spi.sv \
          rtl/bus/fw_default.sv
 vvp /tmp/tb_sysio
-# TB SYS IO PASS (53 checks)
+# TB SYS IO PASS
 
 # 25b. system I/O on the CPU's clock — the timers are a divider of the clock
 #      the ARM7 runs on (GBATEK gives 33.513982 MHz for both CPUs), so they
@@ -2386,7 +2405,7 @@ vvp /tmp/tb_sclk
 # ARM7 x2 : 2000 clocks -> 2000 ARM7 enables, timer +2000
 # ARM7 x4 : 2000 ARM7 enables, ARM7 timer +2000, ARM9 timer +2000
 # RTC     : 75 reference pulses, 150 ARM7 enables -> divider +75
-# TB SYS CLK PASS (14 checks)
+# TB SYS CLK PASS
 
 # 26. SPU — the sixteen channels: SOUNDxCNT/SAD/TMR/PNT/LEN round-trips,
 #     PCM8 and PCM16 in order, volume multiplier/divider, panning, master
@@ -2399,7 +2418,7 @@ vvp /tmp/tb_sclk
 #     the sample rate following TMR (measured against GBATEK's formula)
 iverilog -g2012 -o /tmp/tb_spu tb/tb_spu.sv rtl/audio/spu.sv
 vvp /tmp/tb_spu
-# TB SPU PASS (49 checks)
+# TB SPU PASS
 
 # 26b. FLASH save data path — blank part, page program, 256-byte page wrap,
 #      erase without WREN ignored, 4 KB sector erase confined to its sector,

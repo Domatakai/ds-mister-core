@@ -23,7 +23,22 @@ cases = selftest.Cases()
 check = cases.check
 
 
+def quote_cases():
+    """The README's quoted verdict, checked against a bench's own log."""
+    quotes = {"vvp /tmp/tb_x": "tb_x: PASS"}
+    quiet = run_benches.stale("vvp /tmp/tb_x", "noise\ntb_x: PASS\n", quotes)
+    check("a quoted bench verdict the log prints is quiet", quiet == "",
+          quiet)
+    said = run_benches.stale("vvp /tmp/tb_x", "tb_y: PASS\n", quotes)
+    check("a quoted verdict the log no longer prints is reported",
+          "tb_x: PASS" in said, said)
+    check("a step that runs nothing is not compared",
+          run_benches.stale(None, "", quotes) == "",
+          run_benches.stale(None, "", quotes))
+
+
 def main():
+    quote_cases()
     check("a line without a cap has none",
           run_benches.cap_of("python tools/check_memmap.py") is None,
           run_benches.cap_of("python tools/check_memmap.py"))

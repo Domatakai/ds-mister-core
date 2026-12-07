@@ -84,6 +84,16 @@ def main():
           preflight.bench_args(True) == ["--only", "tb_spu"],
           preflight.bench_args(True))
 
+    # the quote check finds a step by the command README writes, so the key
+    # has to be that spelling even where the plan built a Windows path
+    key = preflight.command_of([os.path.join("tools", "check_docs.py")])
+    check("a step's README key is its forward-slashed path",
+          key == "python tools/check_docs.py", key)
+    key = preflight.command_of([os.path.join("tools", "check_osd_align.py"),
+                                "--rows"])
+    check("and it carries the step's flags",
+          key == "python tools/check_osd_align.py --rows", key)
+
     # the plan is what `main` runs, so a label or a missing flag is a test
     # failure rather than something only a full run would show
     suite = os.path.join("tools", "run_benches.py")

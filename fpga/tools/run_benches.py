@@ -28,6 +28,7 @@ import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bench_guard  # noqa: E402
+import readme_quotes  # noqa: E402
 
 
 def snippet(text):
@@ -148,6 +149,19 @@ def verdicts(text):
     return found
 
 
+def stale(run, text, quotes):
+    """README's quoted verdict for a bench, when its log no longer prints it.
+
+    The transcript is where each bench's verdict and check count are
+    written down, so a renamed bench or a stale count is caught by the run
+    that produced the log rather than by a reader comparing two files.
+    """
+    if not run:
+        return ""
+    return readme_quotes.missing(run, [l.strip() for l in text.splitlines()],
+                                 quotes)
+
+
 def parser():
     """The command line, built where its default can be checked."""
     ap = argparse.ArgumentParser()
@@ -170,6 +184,7 @@ def main():
 
     named = steps("README.md")
     check_caps(named)
+    quotes = readme_quotes.quoted(readme_quotes.snippet())
     total, failed, passed = 0, 0, 0
     for name, cc, run in named:
         if a.only and a.only not in name:
@@ -192,7 +207,8 @@ def main():
                 text += open(f, encoding="utf-8", errors="replace").read()
 
         vs = verdicts(text)
-        good = (c.ok and (r is None or r.ok) and vs
+        said = stale(run, text, quotes)
+        good = (c.ok and (r is None or r.ok) and vs and not said
                 and all(v == "PASS" for _, v in vs))
         if good:
             passed += 1
@@ -206,6 +222,8 @@ def main():
         print("%s %-22s %s" % (status, name, cost))
         for vname, v in vs:
             print("     %s %s" % (vname, v))
+        if said:
+            print("     " + said)
         if status != "ok  " or a.verbose:
             tail = [l for l in text.splitlines()
                     if l.startswith(("FAIL", "error", "Error"))][:6]

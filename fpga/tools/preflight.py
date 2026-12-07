@@ -23,6 +23,8 @@ import os
 import subprocess
 import sys
 
+import readme_quotes
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 GUARDS = [
     ("check_docs.py", []),
@@ -30,11 +32,14 @@ GUARDS = [
     ("check_benches.py", []),
     ("check_style.py", []),
     ("check_generated.py", []),
+    ("check_hook.py", []),
     ("test_check_docs.py", []),
     ("test_check_memmap.py", []),
     ("test_check_benches.py", []),
     ("test_check_style.py", []),
     ("test_check_generated.py", []),
+    ("test_check_hook.py", []),
+    ("test_readme_quotes.py", []),
     ("test_quartus_status.py", []),
     ("test_doc_report_check.py", []),
     ("test_run_benches.py", []),
@@ -103,6 +108,16 @@ def bench_args(fast):
     return ["--only", "tb_spu"] if fast else []
 
 
+def command_of(args):
+    """The command README writes for a step, whatever we built it from.
+
+    The plan builds paths with this machine's separator; the transcript is
+    written with `/`, and a key that does not match is a quote that is
+    silently never checked.
+    """
+    return ("python " + " ".join(args)).replace(os.sep, "/")
+
+
 def plan(fast):
     """Every step the gate runs, in order, as (label, arguments).
 
@@ -120,10 +135,31 @@ def plan(fast):
 
 
 def main():
+    """Every step, and the README's own count for each one that has one.
+
+    The counts live in the transcript beside the commands, so a step that
+    prints a different number from the one documented has made the docs
+    stale -- and the step that knows the real count is already running, so
+    comparing costs nothing but the line it prints.
+    """
     fast = "--fast" in sys.argv[1:]
-    failed = []
+    quotes = readme_quotes.quoted(readme_quotes.snippet(ROOT))
+    failed, stale, checked = [], [], 0
     for label, args in plan(fast):
-        report(label, run(args), failed)
+        result = run(args)
+        report(label, result, failed)
+        command = command_of(args)
+        if command in quotes:
+            checked += 1
+            trouble = readme_quotes.missing(command, result[1], quotes)
+            if trouble:
+                stale.append(trouble)
+    for trouble in stale:
+        print("     " + trouble)
+    print("readme: %d of %d quoted verdict(s) checked, %d stale"
+          % (checked, len(quotes), len(stale)))
+    if stale:
+        failed.append("README.md counts")
     if failed:
         print("\npreflight: FAIL (%s)" % ", ".join(failed))
         return 1

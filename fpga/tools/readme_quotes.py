@@ -1,0 +1,93 @@
+#!/usr/bin/env python3
+"""The verdicts the README quotes under its commands.
+
+The Simulation snippet is a transcript: every command is followed by the
+lines it is documented to print, and that is where this tree writes down
+how many cases each checker has. Nothing compared those numbers with a
+run, so each one was edited by hand when a case was added -- and a stale
+count is the one claim a reader has no way to check.
+
+`quoted()` reads the block `run_benches.py` runs and returns, for each
+command that quotes a verdict, that line. `missing()` asks whether a step
+still prints it, which is the comparison preflight makes for every step it
+runs at no extra cost: the step has just printed its own output.
+
+  python fpga/tools/readme_quotes.py     # what the snippet quotes
+
+Only a comment shaped like a verdict counts: `name: PASS` or `name: FAIL`
+with an optional count after it, and the benches' banner form, `TB NAME
+PASS`. Prose between commands is a comment too, so counting every comment
+after a command would make the next paragraph that command's output.
+"""
+
+import os
+import re
+import sys
+
+import run_benches
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+
+VERDICT = re.compile(r"^[A-Za-z0-9_.\-]+:\s*(?:PASS|FAIL)\b"
+                     r"|^TB\s+\S.*\b(?:PASS|FAIL)\b")
+RUNS = ("python ", "iverilog ", "vvp ", "cd ")
+
+
+def snippet(root=ROOT):
+    """The block of commands the suite runs, as the documentation has it."""
+    with open(os.path.join(root, "README.md"), encoding="utf-8") as handle:
+        return run_benches.snippet(handle.read().replace("\r\n", "\n"))
+
+
+def quoted(text):
+    """command -> the verdict line the README quotes under it.
+
+    A command is a line that runs something; the verdict-shaped comments
+    after it, before the next command, are what it is documented to print.
+    The last one wins, which is the verdict of a step that also quotes a
+    line of numbers above it.
+    """
+    out, command = {}, None
+    for line in text.split("\n"):
+        said = line.strip()
+        if not said:
+            continue
+        if said.startswith("#"):
+            quoted_line = said.lstrip("#").strip()
+            if command and VERDICT.match(quoted_line):
+                out[command] = quoted_line
+            continue
+        if said.startswith(RUNS):
+            # a `# cap N` comment belongs to the runner, not to the command
+            command = re.sub(r"\s+#.*$", "", said).rstrip("\\").strip()
+    return out
+
+
+def missing(command, lines, quotes):
+    """What to say when `lines` no longer prints README's quoted verdict.
+
+    The step's own line for the same verdict is named beside it, so a count
+    that moved is visible as a number rather than as a missing quote.
+    """
+    want = quotes.get(command)
+    if want is None or want in lines:
+        return ""
+    head = re.match(r"^(.*?)\s+(?:PASS|FAIL)\b", want)
+    name = head.group(1) if head else want
+    said = next((line for line in lines if line.startswith(name)), "")
+    if not said:
+        return "README.md quotes %s, which this step no longer prints" % want
+    return "README.md quotes %s, but this step printed %s" % (want, said)
+
+
+def main():
+    quotes = quoted(snippet())
+    for command in sorted(quotes):
+        print("%-58s %s" % (command, quotes[command]))
+    print("\nreadme_quotes: %d verdict(s) quoted" % len(quotes))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

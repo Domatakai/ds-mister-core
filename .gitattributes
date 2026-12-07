@@ -1,0 +1,12 @@
+# fpga's endings are fixed by this file rather than chosen by the machine.
+# Its generators write LF and `check_generated.py` compares the committed
+# bytes with what they write, while the two documents are read as CRLF here.
+# core.autocrlf on Windows makes that policy depend on the checkout.
+fpga/README.md text eol=crlf
+fpga/AREA.md text eol=crlf
+fpga/*.py text eol=lf
+fpga/**/*.py text eol=lf
+fpga/*.sv text eol=lf
+fpga/**/*.sv text eol=lf
+fpga/**/*.svh text eol=lf
+fpga/**/*.hex text eol=lf
