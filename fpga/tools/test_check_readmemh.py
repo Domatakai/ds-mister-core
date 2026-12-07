@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Cases for `check_readmemh.py`.
 
-The tree case is the one that matters: every `$readmemh` path in `rtl/`,
-`tb/` and `sys/` has to be reachable from `fpga/`, and the save benches
-depend on `rtl/cart/save_blank.hex` being among them. The rest are the
-shapes: a literal is read with its line, a path that leaves the folder is
-refused, and a file the build writes is named rather than missed.
+The tree case is the one that matters: every `$readmemh` path in a file
+a bench compiles or a build lists has to be reachable from `fpga/`, and
+the save benches depend on `rtl/cart/save_blank.hex` being among them.
+The rest are the shapes: a literal is read with its line, a path that
+leaves the folder is refused, a file the build writes is named rather
+than missed, and a file no build names is counted out of the scope
+instead of being judged.
 
   python fpga/tools/test_check_readmemh.py
 
@@ -13,7 +15,9 @@ One line per case; exits 1 if any of them fails.
 """
 
 import os
+import shutil
 import sys
+import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -22,6 +26,28 @@ import selftest
 
 cases = selftest.Cases()
 check = cases.check
+
+
+def scope_cases():
+    """A tree where one file is in the build and one is not."""
+    root = tempfile.mkdtemp(prefix="readmemh")
+    try:
+        os.makedirs(os.path.join(root, "rtl"))
+        for name in ("in.sv", "out.sv"):
+            with open(os.path.join(root, "rtl", name), "w",
+                      encoding="utf-8") as handle:
+                handle.write('$readmemh("gone.hex", mem);\n')
+        paths, loose, files, skipped = check_readmemh.scan(
+            root=root, scope={"rtl/in.sv"})
+        check("a scoped scan reads the file a build names",
+              files == 1 and [p for p, _ in paths] == ["gone.hex"],
+              (files, paths))
+        check("and names the file it did not read",
+              skipped == ["rtl/out.sv"], skipped)
+        check("the skipped file's path is not judged",
+              len(paths) == 1 and loose == [], loose)
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
 
 
 def main():
@@ -86,12 +112,37 @@ def main():
     check("every written path says why", all(check_readmemh.WRITTEN.values()),
           check_readmemh.WRITTEN)
 
+    # the sweep finds the watched folders and writes them the way a build
+    # does, so a path in the scope and a path in the tree compare equal
+    tree = check_readmemh.walked()
+    check("a walked path has forward slashes",
+          all("\\" not in p for p in tree), tree)
+    check("and every watched folder is in it",
+          all(any(p.startswith(f + "/") for p in tree)
+              for f in check_readmemh.FOLDERS), check_readmemh.FOLDERS)
+
+    # the scope is what a run builds: a bench's source, and a source the
+    # design lists but no bench compiles
+    names = check_readmemh.built()
+    check("the scope holds a bench's source",
+          "rtl/cart/save_spi.sv" in names, "")
+    check("and a source only the build lists",
+          "sys/hps_io.sv" in names, "")
+    check("and a source a checker builds itself",
+          "sys/osd.v" in names, "")
+
+    scope_cases()
+
     # the real tree: one pass, and the path the save benches need is in it
-    paths, loose, files = check_readmemh.scan()
+    paths, loose, files, skipped = check_readmemh.scan(
+        scope=check_readmemh.built())
     bad = check_readmemh.problems(paths, exists=os.path.isfile)
-    check("every path in the tree is reachable", not bad, bad)
-    check("the tree was read", files > 0 and paths, (files, len(paths)))
-    check("no call in the tree hides its path", loose == [], loose)
+    check("every path in a built file is reachable", not bad, bad)
+    check("the built files were read", files > 0 and paths, (files,
+                                                             len(paths)))
+    check("no call in a built file hides its path", loose == [], loose)
+    check("the files outside the build are counted, not judged",
+          len(skipped) > 0 and len(skipped) < len(tree), len(skipped))
     check("the save benches' blank part is checked",
           any(p == "rtl/cart/save_blank.hex" for p, _ in paths),
           [p for p, _ in paths])

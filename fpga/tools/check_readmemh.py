@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Every `$readmemh` in the tree names a file the run can reach.
+"""Every `$readmemh` a run reaches names a file the run can reach.
 
 A simulation starts in `fpga/`, so a path inside `$readmemh` is read
 relative to it -- `rtl/cart/save_blank.hex` is how the save benches find
@@ -8,7 +8,12 @@ anywhere else. A path that leaves the tree, or is absolute, breaks the
 moment a bench runs somewhere the path was not written for, and a missing
 file is worse than a missing path: `$readmemh` warns and leaves the array
 as it was, so the bench fails later on the data rather than on the read.
-This checks the paths before any bench runs.
+
+The files read are the ones a bench compiles or a build lists: the
+Simulation snippet `run_benches.py` executes, `files.qip` and `NDS.qsf`,
+and any `check_*.py` that builds a source itself. A source in none of
+those is counted as outside the scope and named rather than judged: the
+sweep is not the authority on what runs.
 
   python tools/check_readmemh.py             # one verdict for the tree
   python tools/check_readmemh.py --verbose   # every path found
@@ -16,12 +21,15 @@ This checks the paths before any bench runs.
 Its cases are `test_check_readmemh.py`.
 """
 
+import glob
 import os
 import re
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.normpath(os.path.join(HERE, ".."))
+sys.path.insert(0, HERE)
+import run_benches  # noqa: E402
 
 # The literal form is what can be checked. A path held in a parameter is
 # named as unread rather than passed over in silence: a path that moved into
@@ -39,6 +47,12 @@ WRITTEN = {
 
 FOLDERS = ("rtl", "tb", "sys")
 SUFFIXES = (".sv", ".v")
+
+# What names a file a run builds: the design's own lists, and any source
+# path written inside a checker -- the OSD checker patches `sys/osd.v` and
+# compiles a variant, which neither list contains.
+LISTS = ("files.qip", "NDS.qsf")
+SOURCE = re.compile(r"(?:rtl|tb|sys)/[A-Za-z0-9_/]+\.(?:sv|v)")
 
 
 def calls(text):
@@ -78,40 +92,94 @@ def problems(paths, exists=os.path.isfile):
     return out
 
 
-def scan(root=ROOT):
-    """The tree's paths, the calls that are not literals, and file count."""
-    found, loose, files = [], [], 0
+def walked(root=ROOT):
+    """Every source file under the watched folders, relative to `root`."""
+    out = []
     for folder in FOLDERS:
         for dirpath, dirs, names in os.walk(os.path.join(root, folder)):
             dirs.sort()
             for name in sorted(names):
-                if not name.endswith(SUFFIXES):
-                    continue
-                files += 1
-                path = os.path.join(dirpath, name)
-                rel = os.path.relpath(path, root).replace("\\", "/")
-                with open(path, encoding="utf-8", errors="replace") as f:
-                    text = f.read()
-                for literal, line in calls(text):
-                    found.append((literal, "%s:%d" % (rel, line)))
-                for line in unread(text):
-                    loose.append("%s:%d" % (rel, line))
-    return found, loose, files
+                if name.endswith(SUFFIXES):
+                    full = os.path.join(dirpath, name)
+                    out.append(os.path.relpath(full, root).replace("\\", "/"))
+    return out
+
+
+def named(text):
+    """The source paths a build list or a command line names."""
+    return set(SOURCE.findall(text))
+
+
+def built(root=ROOT):
+    """The sources a bench compiles or a build lists, as `/` paths.
+
+    Three things name a file. The Simulation snippet is exactly what
+    `run_benches.py` runs. `files.qip` and `NDS.qsf` are the two lists
+    this design is built from. A `check_*.py` may build a source itself:
+    the OSD checker patches `sys/osd.v` and compiles a variant, and the
+    ascal checker writes `sys/ascal.v` from a patch, so neither list
+    contains them. A name with no file behind it belongs to the build
+    that makes it, and is left alone.
+    """
+    names = set()
+    for _, cc, _ in run_benches.steps(os.path.join(root, "README.md")):
+        names |= named(cc)
+    for rel in LISTS:
+        path = os.path.join(root, rel)
+        if os.path.isfile(path):
+            with open(path, encoding="utf-8", errors="replace") as handle:
+                names |= named(handle.read())
+    for path in sorted(glob.glob(os.path.join(HERE, "check_*.py"))):
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            names |= named(handle.read())
+    return names
+
+
+def scan(root=ROOT, scope=None):
+    """The paths read, the calls that are not literals, and the counts.
+
+    With `scope`, only the files a build names are read and the rest of
+    the tree comes back as skipped, so the run can say how much it left
+    out. A scoped file outside the watched folders is read too: a build
+    may name a source the sweep would not find by itself.
+    """
+    tree = walked(root)
+    if scope is None:
+        names, skipped = tree, []
+    else:
+        names = [p for p in tree if p in scope]
+        names += sorted(p for p in scope
+                        if p not in set(tree)
+                        and os.path.isfile(os.path.join(root, p)))
+        skipped = [p for p in tree if p not in scope]
+    found, loose = [], []
+    for rel in names:
+        with open(os.path.join(root, rel), encoding="utf-8",
+                  errors="replace") as handle:
+            text = handle.read()
+        for literal, line in calls(text):
+            found.append((literal, "%s:%d" % (rel, line)))
+        for line in unread(text):
+            loose.append("%s:%d" % (rel, line))
+    return found, loose, len(names), skipped
 
 
 def main():
     verbose = "--verbose" in sys.argv[1:]
-    paths, loose, files = scan()
+    paths, loose, files, skipped = scan(scope=built())
     if verbose:
         for literal, where in paths:
             print("  %-28s %s" % (literal, where))
         for where in loose:
             print("  %-28s %s" % ("(not a string)", where))
+        for rel in skipped:
+            print("  %-28s %s" % ("(outside a build)", rel))
     bad = problems(paths)
     for line in bad:
         print("FAIL " + line)
-    print("check_readmemh: %d path(s) in %d file(s), %d not read"
-          % (len(paths), files, len(loose)))
+    print("check_readmemh: %d path(s) in %d built file(s), %d not read,"
+          " %d outside a build"
+          % (len(paths), files, len(loose), len(skipped)))
     print("check_readmemh: %s" % ("FAIL" if bad else "PASS"))
     return 1 if bad else 0
 

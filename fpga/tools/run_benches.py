@@ -38,8 +38,11 @@ under a step that is well off its record. A run narrowed with `--only`
 names the steps its substrings matched before it starts, since one
 substring can match several, and a step killed by its own cap says
 `SLOW` rather than `FAIL`: it did not finish, but nothing in it failed.
+The record carries the day it was written, and the summary of a drifted
+run says how old it is.
 """
 import argparse
+import datetime
 import os
 import re
 import shutil
@@ -136,14 +139,21 @@ TIMES = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                      "bench_times.txt")
 
 
-def record(rows):
-    """The text of `bench_times.txt` for (seconds, key) pairs."""
+def record(rows, day=None):
+    """The text of `bench_times.txt` for (seconds, key) pairs.
+
+    The day is stamped beside the numbers because drift is measured
+    against them: "off the record" means something different about a
+    record written this morning and one written last week.
+    """
+    day = day or datetime.date.today().isoformat()
     head = ("# Seconds per step, keyed by the command that runs it: the\n"
             "# `vvp` line, or the checker's own command. From\n"
             "# `python tools/run_benches.py --measure` on this host, "
             "written\n# back by --write-times. A step's cap is twice its "
             "number\n# here, rounded up to the next minute, and the cases "
-            "hold every\n# cap to this record.\n")
+            "hold every\n# cap to this record.\n"
+            "# recorded %s; a drift line says how old this is.\n" % day)
     return head + "".join("%7.1f  %s\n" % row for row in rows)
 
 
@@ -176,6 +186,36 @@ def measured(path=TIMES):
             secs, key = line.split(None, 1)
             times[key.strip()] = float(secs)
     return times
+
+
+DATED = re.compile(r"^#\s*recorded\s+(\d{4}-\d{2}-\d{2})")
+
+
+def dated(path=TIMES):
+    """The day the record was written, or None when it does not say."""
+    with open(path, encoding="utf-8") as handle:
+        for line in handle:
+            found = DATED.match(line.strip())
+            if found:
+                return found.group(1)
+    return None
+
+
+def aged(day, today=None):
+    """How old a dated record is: ', recorded 2026-12-04, 3 day(s) ago'.
+
+    A drift line is only actionable if a reader knows the age of the
+    number it disagrees with: today's record makes a change, last week's
+    may be the machine.
+    """
+    if not day:
+        return ""
+    try:
+        then = datetime.date.fromisoformat(day)
+    except ValueError:
+        return ""
+    today = today or datetime.date.today()
+    return ", recorded %s, %d day(s) ago" % (day, (today - then).days)
 
 
 DRIFT = 0.25          # a step this far off its record is worth a line
@@ -471,8 +511,9 @@ def main():
               % (len(rows), TIMES, len(timing),
                  ", %d dropped" % dropped if dropped else ""))
     elif late:
-        print("drift: %d step(s) off the record (%s); refresh it with"
-              " --write-times" % (len(late), ", ".join(late)))
+        print("drift: %d step(s) off the record (%s)%s; refresh it with"
+              " --write-times"
+              % (len(late), ", ".join(late), aged(dated())))
     return 0 if failed == 0 and total else 1
 
 

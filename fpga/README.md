@@ -1433,8 +1433,12 @@ which silently re-runs an older build. Its cases live in
 compile that is never run.
 
 `python fpga/tools/check_readmemh.py` reads every literal `$readmemh`
-path in `rtl/`, `tb/` and `sys/` and fails when one is absolute, climbs
-out of `fpga/`, or names a file that is not there. The path is read
+path in the files a bench compiles or a build lists -- the Simulation
+snippet, `files.qip`, `NDS.qsf`, and any `check_*.py` that builds a
+source itself -- and fails when one is absolute, climbs out of `fpga/`,
+or names a file that is not there. A source in none of those cannot
+break a run, so the files it left out are counted and named rather
+than judged. The path is read
 relative to the folder a simulation starts in, which is why the suite
 cannot move its working directory: `rtl/cart/save_blank.hex` is how the
 save benches find their blank part. A file the build writes is named
@@ -1880,8 +1884,9 @@ its substrings matched before it starts, since `--only tb_sc` also runs
 `FAIL`: it did not finish, but nothing in it failed, and the line says
 how long it was allowed. A normal run prints `drift`
 under any step more than a quarter and 5 s off its record, and names them
-again in its summary, so a stale record says so instead of waiting for
-someone to measure again.
+again in its summary with the day the record was written and how old
+that is, so a stale record says so instead of waiting for someone to
+measure again.
 
 That guard is not decoration. On an 8 GB machine with a 1.75 GB pagefile the
 commit limit is under 10 GB, and a step that walks past it does not fail:

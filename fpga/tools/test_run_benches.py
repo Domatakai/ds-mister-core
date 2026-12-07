@@ -11,6 +11,7 @@ still giving the OSD bench its own number.
 One line per case; exits 1 if any of them fails. Nothing is run.
 """
 
+import datetime
 import os
 import shutil
 import sys
@@ -279,6 +280,28 @@ def main():
     os.remove(handle.name)
     check("and reads back as the same seconds",
           back == {"vvp /tmp/tb_a": 12.3, "vvp /tmp/tb_b": 0.5}, back)
+    # the record says the day it was written: "off the record" is a
+    # different remark about this morning and about last week
+    stamp = run_benches.record([(1.0, "vvp /tmp/tb_a")], day="2026-12-07")
+    check("a record carries the day it was written",
+          "# recorded 2026-12-07" in stamp, stamp)
+    handle = tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False,
+                                         encoding="utf-8")
+    handle.write(stamp)
+    handle.close()
+    check("and the day is read back",
+          run_benches.dated(handle.name) == "2026-12-07",
+          run_benches.dated(handle.name))
+    os.remove(handle.name)
+    check("how old it is, in days",
+          run_benches.aged("2026-12-04", datetime.date(2026, 12, 7))
+          == ", recorded 2026-12-04, 3 day(s) ago",
+          run_benches.aged("2026-12-04", datetime.date(2026, 12, 7)))
+    check("an undated record says nothing about its age",
+          run_benches.aged(None) == "", run_benches.aged(None))
+    check("the shipped record is dated", run_benches.dated() is not None,
+          run_benches.dated())
+
     check("the writer is a flag, not the default",
           not run_benches.parser().parse_args([]).write_times,
           run_benches.parser().parse_args([]).write_times)
