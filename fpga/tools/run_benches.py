@@ -137,21 +137,43 @@ def check_caps(named):
 # together: a previous edit replaced the list with the last pattern's
 # matches, so every bench banner went unread and 33 steps that passed their
 # own benches were counted as failures.
+# The banner form allows text after the verdict (`TB FLASH SAVE FAIL (1
+# errors)`), which a count-typed bench prints; anchored at the end it read
+# as no verdict at all, so a failed banner next to a passing one went
+# unnoticed.
 VERDICTS = (
-    r"^\s*TB\s+(\S+).*?\b(PASS|FAIL)\s*$",
+    r"^\s*TB\s+(\S+).*?\b(PASS|FAIL)\b",
     r"^\s*(tb_\S+?):\s*(PASS|FAIL)",
     r"^\s*([A-Za-z0-9_.\-]+):\s*(PASS|FAIL)(?:\s*\(.*\))?\s*$",
 )
 
 
 def verdicts(text):
-    """Each verdict a step printed, once per name."""
+    """Each verdict a step printed, in the order it printed them.
+
+    One pass over the lines, so the list ends with the step's last word
+    rather than with the last match of the last pattern.
+    """
     found = []
-    for pattern in VERDICTS:
-        for name, verdict in re.findall(pattern, text, re.M):
-            if (name, verdict) not in found:
-                found.append((name, verdict))
+    for line in text.splitlines():
+        for pattern in VERDICTS:
+            m = re.match(pattern, line)
+            if m:
+                pair = (m.group(1), m.group(2))
+                if pair not in found:
+                    found.append(pair)
+                break
     return found
+
+
+def accepted(vs):
+    """True when a step's verdicts end in PASS and none of them failed.
+
+    The last one is the step's own word: an earlier banner from a helper
+    or a first bench does not stand in for the verdict that ends the log.
+    """
+    return bool(vs) and vs[-1][1] == "PASS" \
+        and all(v == "PASS" for _, v in vs)
 
 
 def move_dumps(folder, into):
@@ -236,8 +258,7 @@ def main():
         moved = move_dumps(os.getcwd(), dumps)
         vs = verdicts(text)
         said = stale(run, text, quotes)
-        good = (c.ok and (r is None or r.ok) and vs and not said
-                and all(v == "PASS" for _, v in vs))
+        good = (c.ok and (r is None or r.ok) and accepted(vs) and not said)
         if good:
             passed += 1
             status = "ok  "

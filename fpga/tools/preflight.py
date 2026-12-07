@@ -61,6 +61,15 @@ GUARDS = [
 ]
 
 
+# A checker the bench suite runs instead of the gate. The suite's snippet
+# already asks it, and it needs the RTL trees a push may not build, so a
+# guard entry would ask the fast path for work it is not meant to do. It is
+# named here so that a checker cannot be added and quietly run by nobody.
+UNGUARDED = {
+    "check_ascal_stage.py": "a step of the bench suite, not the gate",
+}
+
+
 def run(args):
     """Run one step; return (ok, its output lines)."""
     p = subprocess.run([sys.executable] + args, cwd=ROOT,
@@ -76,7 +85,24 @@ def detail(lines):
     reasons first is covered by the two lines above that verdict. One that
     fails with its reason further back would show three lines of verdict to
     nobody's use, so the first line naming a failure is taken instead.
+
+    The suite is the exception: its failing steps are `FAIL <name>` lines
+    with their causes indented under them, so every one of those is kept.
+    A run that failed four benches should not name only the first.
     """
+    named, inside = [], False
+    for line in lines:
+        if line.startswith("FAIL "):
+            named.append(line)
+            inside = True
+        elif inside and line.startswith(" "):
+            named.append(line)
+        else:
+            inside = False
+    if named:
+        if named[-1] != lines[-1]:
+            named.append(lines[-1])
+        return named
     tail = lines[-3:]
     # the verdict is the last line and names a failure by itself, so only
     # the lines above it count as carrying a cause

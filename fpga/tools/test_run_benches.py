@@ -150,6 +150,30 @@ def main():
           == [("test_x", "PASS")],
           run_benches.verdicts("test_x: PASS (12 cases)\n"))
 
+    # the banner's verdict may carry text after it: a failed bench prints
+    # `TB FLASH SAVE FAIL (1 errors)`, and read as no verdict at all it
+    # left a passing banner next to it to decide the step
+    check("a failed banner with a count is a verdict",
+          run_benches.verdicts("TB FLASH SAVE FAIL (1 errors)\n")
+          == [("FLASH", "FAIL")],
+          run_benches.verdicts("TB FLASH SAVE FAIL (1 errors)\n"))
+
+    # the list is in log order, so its last item is the step's last word
+    ordered = run_benches.verdicts(
+        "TB ONE PASS\ntb_two: PASS\nTB THREE FAIL (2 errors)\n")
+    check("verdicts are in the order the step printed them",
+          [n for n, _ in ordered] == ["ONE", "tb_two", "THREE"], ordered)
+
+    check("a step whose last verdict is PASS is accepted",
+          run_benches.accepted([("x", "PASS")]), "")
+    check("a PASS followed by a FAIL is not accepted",
+          not run_benches.accepted([("x", "PASS"), ("y", "FAIL")]), "")
+    check("a step with no verdict is not accepted",
+          not run_benches.accepted([]), "")
+    check("a counted FAIL banner does not hide behind an earlier PASS",
+          not run_benches.accepted(run_benches.verdicts(
+              "TB X PASS\nTB Y FAIL (2 errors)\n")), "")
+
     # a bench prints its own banner, and the counted form above must not
     # replace the patterns that read it: it did, and 33 steps whose benches
     # passed were counted as failures

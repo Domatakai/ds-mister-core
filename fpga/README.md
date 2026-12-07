@@ -1476,7 +1476,11 @@ a threshold that moves fails it rather than quietly moving every
 expectation with it -- the check runs before the first build, so such a
 change costs a second rather than a simulation. Its cases read that
 record rather than restating it, without starting a simulator, and the
-gate's own failure report has cases of its own.
+gate's own failure report has cases of its own. A failing suite names
+every bench that failed, with the cause lines each printed under its
+verdict, and the guard list is checked against `tools/`: every checker
+is a guard or named as a suite-only step, and every case file is a
+step, so a new one cannot sit outside the gate.
 Installed as the repository's pre-push hook, with
 `exec python fpga/tools/preflight.py --fast`, it fails the push rather
 than letting a stale figure or an unwired bench through.
@@ -1841,6 +1845,8 @@ a `$display` loop cannot fill memory, and each one is killed if available RAM
 falls below `--min-free` (default 600 MB) or it runs past `--max-seconds`.
 A simulation's `.vcd` dump is moved into `%TEMP%/benchlogs/vcd` when its step
 ends, so the dumps the ARM9 benches write do not pile up in the tree.
+A step passes only when its last verdict is a PASS and none failed, so a
+failed banner that carries a count cannot hide behind an earlier PASS.
 
 That guard is not decoration. On an 8 GB machine with a 1.75 GB pagefile the
 commit limit is under 10 GB, and a step that walks past it does not fail:

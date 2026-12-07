@@ -46,6 +46,25 @@ def main():
           == ["FAIL top", "step: FAIL"],
           preflight.detail(["FAIL top", "ok", "ok", "ok", "step: FAIL"]))
 
+    # the suite prints `FAIL <bench>` with its causes indented under it;
+    # a run that failed four benches has to name all four
+    lines = ["ok   tb_a ...", "FAIL tb_b ...", "     FAIL a check",
+             "ok   tb_c ...", "FAIL tb_d ...",
+             "75 step(s), 2 passed, 2 failed"]
+    got = preflight.detail(lines)
+    check("every failed bench is named, not just the first",
+          any("tb_b" in line for line in got)
+          and any("tb_d" in line for line in got), got)
+    check("a failed bench keeps its own cause",
+          "     FAIL a check" in got, got)
+    check("a passing bench is not repeated",
+          not any("tb_c" in line for line in got), got)
+    check("the suite's summary is kept", got[-1] == lines[-1], got)
+    check("a single failure is not printed twice",
+          preflight.detail(["FAIL tb_b ...", "1 step(s), 0 passed"])
+          == ["FAIL tb_b ...", "1 step(s), 0 passed"],
+          preflight.detail(["FAIL tb_b ...", "1 step(s), 0 passed"]))
+
     check("no cause at all falls back to the lines above the verdict",
           preflight.detail(["a", "b", "c", "d", "step: FAIL"])
           == ["d", "step: FAIL"],
@@ -108,6 +127,21 @@ def main():
           len(preflight.plan(False)) == len(preflight.GUARDS) + 1
           and preflight.plan(False)[-1][0].startswith("run_benches.py"),
           len(preflight.plan(False)))
+
+    # the guard list is the gate, so a file it does not name is a case or a
+    # checker that runs in no gate at all: the two lists have to cover the
+    # tools folder, and every entry in them has to exist
+    listed = set(script for script, _ in preflight.GUARDS)
+    files = sorted(f for f in os.listdir(HERE) if f.endswith(".py"))
+    loose = [f for f in files if f.startswith("check_") and f not in listed
+             and f not in preflight.UNGUARDED]
+    check("every checker is a guard or named suite-only", not loose, loose)
+    loose = [f for f in files if f.startswith("test_") and f not in listed]
+    check("every case file is a guard", not loose, loose)
+    absent = [f for f in listed | set(preflight.UNGUARDED) if f not in files]
+    check("every guard names a file that is here", not absent, absent)
+    check("a suite-only checker says why",
+          all(preflight.UNGUARDED.values()), preflight.UNGUARDED)
 
     return cases.finish("test_check_preflight")
 
