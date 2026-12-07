@@ -2,12 +2,13 @@
 """The gate a push has to pass: every claim in the docs, every bench.
 
 Nothing here needs Quartus or the board, so it can run on any machine that
-has iverilog. Two modes:
+has iverilog. Three modes, and every one of them compiles something:
 
-  python tools/preflight.py          # the guards and the whole suite
-  python tools/preflight.py --fast   # the guards and the SPU bench, a
-                                     # few minutes: the OSD bench is
-                                     # most of it
+  python tools/preflight.py           # the guards and the whole suite
+  python tools/preflight.py --medium  # the guards and the ARM9 benches
+  python tools/preflight.py --fast    # the guards and the SPU bench, a
+                                      # few minutes: the OSD bench is
+                                      # most of it
 
 Installing it as this repository's pre-push hook:
 
@@ -72,6 +73,15 @@ UNGUARDED = {
 }
 
 
+# What a pass says it ran: a gate that hides its size cannot be trusted to
+# have run the bench a reader assumes it did.
+PASSES = {
+    "full": "",
+    "fast": " (guards and the SPU bench)",
+    "medium": " (guards, the SPU bench and the ARM9 benches)",
+}
+
+
 def run(args):
     """Run one step; return (ok, its output lines)."""
     p = subprocess.run([sys.executable] + args, cwd=ROOT,
@@ -125,15 +135,27 @@ def report(label, result, failed):
         failed.append(label)
 
 
-def bench_args(fast):
-    """The bench step: the whole suite, or the one cheap bench fast keeps.
+def bench_args(mode):
+    """The bench step: the whole suite, or the benches a mode keeps.
 
     A gate made only of file readers is a gate that never compiles an RTL
-    file, so the push path runs one bench too. The SPU bench is the one
-    whose two trees build and run in seconds; the rest stay behind the
-    full suite, where the long simulations belong.
+    file, so neither lighter mode drops the benches. `--fast` keeps the one
+    whose two trees build and run in seconds. `--medium` keeps that one and
+    the three ARM9 benches -- where a change to the CPU, the RTL that moves
+    most often, is measured -- for about five minutes more; the rest stay
+    behind the full suite, where the long simulations belong.
     """
-    return ["--only", "tb_spu"] if fast else []
+    return {"fast": ["--only", "tb_spu"],
+            "medium": ["--only", "tb_spu", "--only", "tb_arm9"],
+            "full": []}[mode]
+
+
+def mode(argv):
+    """Which gate to run: `--fast`, `--medium`, or the whole suite."""
+    flags = [f for f in argv if f in ("--fast", "--medium")]
+    if len(flags) > 1:
+        raise SystemExit("preflight: pick one of --fast and --medium")
+    return flags[0][2:] if flags else "full"
 
 
 def command_of(args):
@@ -146,7 +168,7 @@ def command_of(args):
     return ("python " + " ".join(args)).replace(os.sep, "/")
 
 
-def plan(fast):
+def plan(which="full"):
     """Every step the gate runs, in order, as (label, arguments).
 
     The mode is part of the label: the same checker twice with different
@@ -156,7 +178,7 @@ def plan(fast):
     for script, extra in GUARDS:
         label = script + (" " + " ".join(extra) if extra else "")
         steps.append((label, [os.path.join("tools", script)] + extra))
-    args = bench_args(fast)
+    args = bench_args(which)
     steps.append(("run_benches.py" + (" " + " ".join(args) if args else ""),
                   [os.path.join("tools", "run_benches.py")] + args))
     return steps
@@ -170,12 +192,12 @@ def main():
     stale -- and the step that knows the real count is already running, so
     comparing costs nothing but the line it prints.
     """
-    fast = "--fast" in sys.argv[1:]
+    which = mode(sys.argv[1:])
     snippet = readme_quotes.snippet(ROOT)
     quotes = readme_quotes.quoted(snippet)
     doubles = readme_quotes.doubled(snippet)
     failed, stale, checked = [], [], 0
-    for label, args in plan(fast):
+    for label, args in plan(which):
         result = run(args)
         report(label, result, failed)
         command = command_of(args)
@@ -199,8 +221,7 @@ def main():
     if failed:
         print("\npreflight: FAIL (%s)" % ", ".join(failed))
         return 1
-    print("\npreflight: PASS%s" % (" (guards and the SPU bench)"
-                                   if fast else ""))
+    print("\npreflight: PASS%s" % PASSES[which])
     return 0
 
 

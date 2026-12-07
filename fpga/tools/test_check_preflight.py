@@ -95,13 +95,31 @@ def main():
     check("a passing step prints one line", len(out) == 1, out)
     check("and records nothing", not failed, failed)
 
-    # a gate of file readers never compiles an RTL file, so the push path
-    # keeps one bench; the whole suite stays on the other side of the flag
+    # a gate of file readers never compiles an RTL file, so both lighter
+    # modes keep benches; the whole suite stays behind the largest one
     check("the full gate runs the whole bench suite",
-          preflight.bench_args(False) == [], preflight.bench_args(False))
+          preflight.bench_args("full") == [], preflight.bench_args("full"))
     check("the fast gate still runs one bench",
-          preflight.bench_args(True) == ["--only", "tb_spu"],
-          preflight.bench_args(True))
+          preflight.bench_args("fast") == ["--only", "tb_spu"],
+          preflight.bench_args("fast"))
+    check("the medium gate adds the ARM9 benches",
+          preflight.bench_args("medium")
+          == ["--only", "tb_spu", "--only", "tb_arm9"],
+          preflight.bench_args("medium"))
+    check("no flag is the whole gate", preflight.mode([]) == "full",
+          preflight.mode([]))
+    check("--fast and --medium are read",
+          preflight.mode(["--fast"]) == "fast"
+          and preflight.mode(["--medium"]) == "medium", "")
+    both = False
+    try:
+        preflight.mode(["--fast", "--medium"])
+    except SystemExit:
+        both = True
+    check("asking for both modes is refused", both)
+    check("a pass names the benches it ran",
+          all(preflight.PASSES[m] for m in ("fast", "medium"))
+          and preflight.PASSES["full"] == "", preflight.PASSES)
 
     # the quote check finds a step by the command README writes, so the key
     # has to be that spelling even where the plan built a Windows path
@@ -116,17 +134,21 @@ def main():
     # the plan is what `main` runs, so a label or a missing flag is a test
     # failure rather than something only a full run would show
     suite = os.path.join("tools", "run_benches.py")
-    fast = dict(preflight.plan(True))
+    fast = dict(preflight.plan("fast"))
     check("the fast plan names the SPU bench and its flag",
           fast.get("run_benches.py --only tb_spu")
           == [suite, "--only", "tb_spu"], fast.get("run_benches.py --only"))
+    medium = dict(preflight.plan("medium"))
+    check("the medium plan names both bench flags",
+          medium.get("run_benches.py --only tb_spu --only tb_arm9")
+          == [suite, "--only", "tb_spu", "--only", "tb_arm9"], medium)
     check("the full plan runs the suite with no flag",
-          dict(preflight.plan(False)).get("run_benches.py") == [suite],
-          dict(preflight.plan(False)).get("run_benches.py"))
+          dict(preflight.plan("full")).get("run_benches.py") == [suite],
+          dict(preflight.plan("full")).get("run_benches.py"))
     check("every guard is a step, and the bench is last",
-          len(preflight.plan(False)) == len(preflight.GUARDS) + 1
-          and preflight.plan(False)[-1][0].startswith("run_benches.py"),
-          len(preflight.plan(False)))
+          len(preflight.plan("full")) == len(preflight.GUARDS) + 1
+          and preflight.plan("full")[-1][0].startswith("run_benches.py"),
+          len(preflight.plan("full")))
 
     # the guard list is the gate, so a file it does not name is a case or a
     # checker that runs in no gate at all: the two lists have to cover the

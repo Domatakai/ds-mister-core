@@ -132,19 +132,21 @@ def main():
     readme = os.path.join(HERE, "..", "README.md")
     steps = run_benches.steps(readme)
     times = run_benches.measured()
-    names = [n for n, _, _ in steps]
+    keys = [run_benches.key_of(run or cc) for _, cc, run in steps]
     check("the times record names every step once",
-          sorted(times) == sorted(names), (len(times), len(names)))
+          sorted(times) == sorted(keys), (len(times), len(keys)))
+    check("every key is a command, and no two steps share one",
+          len(set(keys)) == len(keys), len(keys) - len(set(keys)))
 
     # a cap is twice the recorded run, rounded up to the next minute, and
     # only where that exceeds the default: a round number is a preference,
     # this is a measurement
     wrong = []
-    for name, cc, _ in steps:
-        want = 60 * int((run_benches.HEADROOM * times[name] + 59) // 60)
+    for (name, cc, _), key in zip(steps, keys):
+        want = 60 * int((run_benches.HEADROOM * times[key] + 59) // 60)
         want = want if want > run_benches.DEFAULT_SECONDS else None
         if run_benches.cap_of(cc) != want:
-            wrong.append((name, times[name], run_benches.cap_of(cc), want))
+            wrong.append((name, times[key], run_benches.cap_of(cc), want))
     check("every cap is twice the recorded run, to the minute",
           not wrong, wrong)
 
@@ -210,12 +212,65 @@ def main():
           == 2,
           run_benches.verdicts("TB SPU PASS\ntest_x: PASS (2 cases)\n"))
 
+    # a key is the command that runs the step, so a step added above it
+    # cannot take its number: the old `check_ascal_stage#2` could
+    check("a key drops the cap comment",
+          run_benches.key_of("python tools/check_x.py  # cap 660")
+          == "python tools/check_x.py",
+          run_benches.key_of("python tools/check_x.py  # cap 660"))
+    check("a key keeps a flag that changes the step",
+          run_benches.key_of("python tools/check_x.py --rows")
+          != run_benches.key_of("python tools/check_x.py"), "")
+    check("a key is one line of single spaces",
+          run_benches.key_of("vvp   /tmp/tb_a ") == "vvp /tmp/tb_a",
+          run_benches.key_of("vvp   /tmp/tb_a "))
+
+    # the record is a measurement from another run on a shared machine, so
+    # a step may wander: more than a quarter and more than a few seconds
+    # says the record is stale, and less does not
+    check("a step within a quarter of its record is quiet",
+          run_benches.drift("tb_a", 33.5, 32.9) == "", "")
+    check("a step far off its record is reported",
+          "33.5 s recorded, 45.1 s now" in
+          run_benches.drift("tb_a", 45.1, 33.5),
+          run_benches.drift("tb_a", 45.1, 33.5))
+    check("a tiny step that doubled is quiet",
+          run_benches.drift("tb_b", 0.8, 0.4) == "", "")
+    check("a step with no recorded time is quiet",
+          run_benches.drift("tb_c", 12.0, None) == "", "")
+
+    # a partial refresh keeps every other number: the record cannot be
+    # emptied by an --only run
+    two = [("tb_a", "iverilog -o /tmp/tb_a tb/tb_a.sv", "vvp /tmp/tb_a"),
+           ("tb_b", "iverilog -o /tmp/tb_b tb/tb_b.sv", "vvp /tmp/tb_b")]
+    rows, missing, dropped = run_benches.merge(
+        two, {"vvp /tmp/tb_a": 10.0, "vvp /tmp/tb_b": 20.0,
+              "vvp /tmp/gone": 1.0}, {"vvp /tmp/tb_b": 22.5})
+    check("a partial refresh keeps the steps it did not run",
+          rows == [(10.0, "vvp /tmp/tb_a"), (22.5, "vvp /tmp/tb_b")], rows)
+    check("and drops a step the snippet no longer has", dropped == 1,
+          dropped)
+    check("and names a step it has no time for",
+          run_benches.merge(two, {"vvp /tmp/tb_a": 10.0}, {})[1] == ["tb_b"],
+          run_benches.merge(two, {"vvp /tmp/tb_a": 10.0}, {})[1])
+
+    check("--only may be given more than once",
+          run_benches.parser().parse_args(
+              ["--only", "tb_a", "--only", "tb_b"]).only
+          == ["tb_a", "tb_b"],
+          run_benches.parser().parse_args(
+              ["--only", "tb_a", "--only", "tb_b"]).only)
+    check("no --only means the whole suite",
+          run_benches.parser().parse_args([]).only == [],
+          run_benches.parser().parse_args([]).only)
+
     # the measuring run can write the record it just produced, so refreshing
     # it is a command: the text has to read back as the same numbers
-    text = run_benches.record([("tb_a", 12.3), ("tb_b", 0.5)])
+    text = run_benches.record([(12.3, "vvp /tmp/tb_a"),
+                               (0.5, "vvp /tmp/tb_b")])
     check("a record names its numbers in order",
-          text.splitlines()[-2].startswith("tb_a") and
-          text.splitlines()[-1].startswith("tb_b"), text)
+          text.splitlines()[-2].startswith("   12.3") and
+          text.splitlines()[-1].startswith("    0.5"), text)
     handle = tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False,
                                          encoding="utf-8")
     handle.write(text)
@@ -223,7 +278,7 @@ def main():
     back = run_benches.measured(handle.name)
     os.remove(handle.name)
     check("and reads back as the same seconds",
-          back == {"tb_a": 12.3, "tb_b": 0.5}, back)
+          back == {"vvp /tmp/tb_a": 12.3, "vvp /tmp/tb_b": 0.5}, back)
     check("the writer is a flag, not the default",
           not run_benches.parser().parse_args([]).write_times,
           run_benches.parser().parse_args([]).write_times)
@@ -238,7 +293,8 @@ def main():
     check("and it carries its own, measured cap",
           len(osd) == 1 and run_benches.cap_of(osd[0][1])
           == 60 * int((run_benches.HEADROOM
-                       * run_benches.measured()[osd[0][0]] + 59) // 60), osd)
+                       * run_benches.measured()[run_benches.key_of(
+                           osd[0][1])] + 59) // 60), osd)
 
     return cases.finish("test_run_benches")
 

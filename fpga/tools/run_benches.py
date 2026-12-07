@@ -20,15 +20,21 @@ name the file without a directory, and the save benches need to run where
 `save_spi.sv` can reach `rtl/cart/save_blank.hex`, so the working directory
 cannot move and the file has to.
 
-  python tools/run_benches.py                 # everything
-  python tools/run_benches.py --only tb_spu   # one bench
-  python tools/run_benches.py --min-free 400  # tighter/looser guard
-  python tools/run_benches.py --measure       # print each step's seconds
+  python tools/run_benches.py                   # everything
+  python tools/run_benches.py --only tb_spu     # one bench (repeatable)
+  python tools/run_benches.py --min-free 400    # tighter/looser guard
+  python tools/run_benches.py --measure         # each step's seconds
+  python tools/run_benches.py --write-times     # and refresh the record
+  python tools/run_benches.py --only tb_sc --write-times  # just tb_sc
 
 A cap is not picked: `--measure` prints `time <step> <seconds>` for a run
-of the suite, `bench_times.txt` is that output on this host, and a step's
-cap has to leave twice its recorded time. Refresh the file when a bench
-changes, and the cases fail if a cap and the record disagree.
+of the suite, and `--write-times` writes those numbers to
+`bench_times.txt` keyed by the command each step runs, so adding or
+moving a step in the snippet cannot hand its number to another. A cap has
+to leave twice its recorded time, and the cases fail when a cap and the
+record disagree. `--only <name> --write-times` refreshes just the steps
+it ran and keeps every other number, and a normal run prints `drift`
+under a step that is well off its record.
 """
 import argparse
 import os
@@ -116,16 +122,31 @@ TIMES = os.path.join(os.path.dirname(os.path.abspath(__file__)),
 
 
 def record(rows):
-    """The text of `bench_times.txt` for (name, seconds) pairs."""
-    head = ("# Seconds per step, from `python tools/run_benches.py --measure`"
-            " on this\n# host, written back by --write-times. A step's cap is"
-            " twice its number\n# here, rounded up to the next minute. The"
-            " cases hold every cap to\n# this record.\n")
-    return head + "".join("%-22s %6.1f\n" % row for row in rows)
+    """The text of `bench_times.txt` for (seconds, key) pairs."""
+    head = ("# Seconds per step, keyed by the command that runs it: the\n"
+            "# `vvp` line, or the checker's own command. From\n"
+            "# `python tools/run_benches.py --measure` on this host, "
+            "written\n# back by --write-times. A step's cap is twice its "
+            "number\n# here, rounded up to the next minute, and the cases "
+            "hold every\n# cap to this record.\n")
+    return head + "".join("%7.1f  %s\n" % row for row in rows)
+
+
+def key_of(command):
+    """The record's key for a step: the command that runs it.
+
+    A key is a command, not a position. `check_ascal_stage#2` meant the
+    second step with that script, so inserting a step above it renamed
+    it and the next record put an old time on new work. A command cannot
+    drift that way. A trailing `# cap N` comment is not part of it: the
+    cap comes from the record, so a key that carried the cap would change
+    whenever the cap did.
+    """
+    return " ".join(re.sub(r"\s+#.*$", "", command).split())
 
 
 def measured(path=TIMES):
-    """The seconds each step took, recorded by `--measure` on this host.
+    """The seconds each step took, by the key of the command it ran.
 
     A cap is a measurement, not a preference: it is twice the recorded
     run. `--measure` prints the lines, and this reads them back so that
@@ -137,9 +158,51 @@ def measured(path=TIMES):
             line = line.strip()
             if not line or line.startswith("#"):
                 continue
-            name, secs = line.split()
-            times[name] = float(secs)
+            secs, key = line.split(None, 1)
+            times[key.strip()] = float(secs)
     return times
+
+
+DRIFT = 0.25          # a step this far off its record is worth a line
+DRIFT_FLOOR = 5.0     # ... and this many seconds, so tiny steps stay quiet
+
+
+def drift(name, secs, was):
+    """A line when a run is far off its recorded time, '' when it is near.
+
+    The record is a measurement from an earlier run on a shared machine,
+    so a step may wander without anything having changed. More than a
+    quarter and more than a few seconds is no longer noise: the record is
+    stale, and refreshing it is a command.
+    """
+    if was is None:
+        return ""
+    moved = abs(secs - was)
+    if moved < DRIFT_FLOOR or moved <= DRIFT * was:
+        return ""
+    return "drift %s: %.1f s recorded, %.1f s now" % (name, was, secs)
+
+
+def merge(named, recorded, fresh):
+    """The record's rows: fresh numbers where measured, the rest kept.
+
+    A partial refresh names one step and has to leave every other number
+    alone, or a one-bench run would empty the record. A step with
+    neither a fresh number nor a recorded one is returned as missing
+    rather than invented, and a key no step uses any more is dropped: the
+    record is the snippet's steps, not a history of them.
+    """
+    keys = [key_of(run or cc) for _, cc, run in named]
+    rows, missing = [], []
+    for (name, _cc, _run), key in zip(named, keys):
+        if key in fresh:
+            rows.append((fresh[key], key))
+        elif key in recorded:
+            rows.append((recorded[key], key))
+        else:
+            missing.append(name)
+    dropped = sum(1 for key in recorded if key not in keys)
+    return rows, missing, dropped
 
 
 def cap_of(command):
@@ -256,7 +319,8 @@ def stale(run, text, quotes):
 def parser():
     """The command line, built where its default can be checked."""
     ap = argparse.ArgumentParser()
-    ap.add_argument("--only", default="", help="substring of a step name")
+    ap.add_argument("--only", action="append", default=[],
+                    help="substring of a step name; repeat for more")
     ap.add_argument("--min-free", type=int, default=0,
                     help="optional physical floor (MB); 0 = commit only")
     ap.add_argument("--min-commit", type=int, default=600,
@@ -267,16 +331,13 @@ def parser():
     ap.add_argument("--measure", action="store_true",
                     help="print each step's seconds for bench_times.txt")
     ap.add_argument("--write-times", action="store_true",
-                    help="write bench_times.txt from this run")
+                    help="write bench_times.txt from this run (with"
+                    " --only, only the steps it runs)")
     return ap
 
 
 def main():
     a = parser().parse_args()
-    if a.write_times and a.only:
-        # a record of one bench would delete every other step's number, and
-        # the cases would then have no cap to hold to it
-        raise SystemExit("run_benches: --write-times needs the whole suite")
 
     logs = os.path.join(tempfile.gettempdir(), "benchlogs")
     os.makedirs(logs, exist_ok=True)
@@ -286,10 +347,11 @@ def main():
     named = steps("README.md")
     check_caps(named)
     quotes = readme_quotes.quoted(readme_quotes.snippet())
+    recorded = measured()
     total, failed, passed = 0, 0, 0
-    timing = []
+    timing, late = {}, []
     for name, cc, run in named:
-        if a.only and a.only not in name:
+        if a.only and not any(p in name for p in a.only):
             continue
         total += 1
         own = cap_of(cc)
@@ -322,11 +384,17 @@ def main():
         cost = (c.line() if r is None else
                 "compile %s | run %s" % (c.line(), r.line()))
         print("%s %-22s %s" % (status, name, cost))
+        secs = c.seconds + (r.seconds if r is not None else 0)
         if a.measure or a.write_times:
-            secs = c.seconds + (r.seconds if r is not None else 0)
             print("time %-22s %7.1f" % (name, secs))
-            if a.write_times:
-                timing.append((name, secs))
+            if a.write_times and good:
+                # a step that failed measured the failure, not the bench
+                timing[key_of(run or cc)] = secs
+        if good and not a.write_times:
+            trouble = drift(name, secs, recorded.get(key_of(run or cc)))
+            if trouble:
+                late.append(name)
+                print("     " + trouble)
         for vname, v in vs:
             print("     %s %s" % (vname, v))
         if said:
@@ -343,10 +411,23 @@ def main():
         sys.stdout.flush()
 
     print("\n%d step(s), %d passed, %d failed" % (total, passed, failed))
+    if a.only and not total:
+        raise SystemExit("run_benches: no step matched %s"
+                         % ", ".join(repr(p) for p in a.only))
     if a.write_times:
+        rows, missing, dropped = merge(named, recorded, timing)
+        if missing:
+            raise SystemExit("run_benches: --write-times has no time for"
+                             " %s; run those steps too, or without --only"
+                             % ", ".join(missing))
         with open(TIMES, "w", encoding="utf-8", newline="\n") as handle:
-            handle.write(record(timing))
-        print("times written: %d step(s) to %s" % (len(timing), TIMES))
+            handle.write(record(rows))
+        print("times written: %d step(s) to %s (%d refreshed%s)"
+              % (len(rows), TIMES, len(timing),
+                 ", %d dropped" % dropped if dropped else ""))
+    elif late:
+        print("drift: %d step(s) off the record (%s); refresh it with"
+              " --write-times" % (len(late), ", ".join(late)))
     return 0 if failed == 0 and total else 1
 
 

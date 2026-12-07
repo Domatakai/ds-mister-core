@@ -1468,11 +1468,16 @@ and capstone, and without them that comparison is reported as a skip
 rather than a failure.
 
 `python fpga/tools/preflight.py` is the gate in front of a push. It runs
-the checkers and each one's cases, and without `--fast` the whole bench
-suite behind them -- twelve minutes or so on this machine, and no Quartus
-anywhere in it. `--fast` keeps the guards and the SPU bench too, because
-a gate made only of file readers never compiles an RTL file; the long
-simulations stay on the full side of the flag. The guards include the
+the checkers, each one's cases and then benches, in one of three sizes:
+the whole suite -- twelve minutes or so on this machine, and no Quartus
+anywhere in it -- or `--fast`, the SPU bench alone, or `--medium`, the
+SPU bench and the three ARM9 benches. Every size runs at least one bench,
+because a gate made only of file readers never compiles an RTL file; the
+long simulations stay on the full side of the flags. `--medium` is worth
+running by hand when `rtl/cpu` has changed: the ARM9 core is what moves
+most often, and its three benches are about five minutes. A pass names
+what it covered, so a green `--fast` cannot read as the whole suite.
+The guards include the
 OSD bench's own two halves in one step
 (`check_osd_align.py --rows --quick --pictures`): three frame heights
 and the enable's parity, then the picture runs -- the bar across
@@ -1857,11 +1862,17 @@ A simulation's `.vcd` dump is moved into `%TEMP%/benchlogs/vcd` when its step
 ends, so the dumps the ARM9 benches write do not pile up in the tree.
 A step passes only when its last verdict is a PASS and none failed, so a
 failed banner that carries a count cannot hide behind an earlier PASS.
-`--measure` prints `time <step> <seconds>` for each step, and those
-lines are `tools/bench_times.txt`: a cap is twice the time the step took
-on this host, not a round number. `test_run_benches.py` holds every cap
-to the record, so a bench that outgrew its cap fails a case rather than
-a run, and refreshing the record is a command rather than an opinion.
+`--measure` prints `time <step> <seconds>` for each step, and
+`--write-times` writes those numbers into `tools/bench_times.txt` keyed by
+the command that runs each step, so adding or moving a step in this
+snippet cannot hand its number to another. A cap is twice the time the
+step took on this host, not a round number, and `test_run_benches.py`
+holds every cap to the record, so a bench that outgrew its cap fails a
+case rather than a run. `--only <name> --write-times` refreshes just the
+steps it ran and keeps every other number. A normal run prints `drift`
+under any step more than a quarter and 5 s off its record, and names them
+again in its summary, so a stale record says so instead of waiting for
+someone to measure again.
 
 That guard is not decoration. On an 8 GB machine with a 1.75 GB pagefile the
 commit limit is under 10 GB, and a step that walks past it does not fail:
@@ -1875,7 +1886,8 @@ choosing, this 8 GB box got 1792 MB and a ~9.8 GB commit limit. It applies at
 the next reboot.
 
   python tools/run_benches.py                # all of them, guarded
-  python tools/run_benches.py --only tb_spu  # one bench
+  python tools/run_benches.py --only tb_spu  # one bench (repeatable)
+  python tools/run_benches.py --only tb_sc --write-times  # refresh one
 
 Run the steps by hand with the commands below; each comment shows the verdict
 and the numbers it prints. On a bare shell put both toolchain directories on
