@@ -2255,7 +2255,7 @@ python tools/test_check_memmap.py
 python tools/test_check_docs.py
 # test_check_docs: PASS (25 cases)
 python tools/test_check_benches.py
-# test_check_benches: PASS (10 cases)
+# test_check_benches: PASS (11 cases)
 python tools/test_check_style.py
 # test_check_style: PASS (12 cases)
 
