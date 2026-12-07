@@ -128,8 +128,31 @@ def main():
           "rtl/cart/save_spi.sv" in names, "")
     check("and a source only the build lists",
           "sys/hps_io.sv" in names, "")
-    check("and a source a checker builds itself",
+    check("and a source a checker builds from a prepared copy",
           "sys/osd.v" in names, "")
+
+    # the scope is the three lists and the declaration, not any path a
+    # checker happens to write down: prose used to widen it
+    check("a path named only in prose is not in the scope",
+          "rtl/pll.v" not in names, "rtl/pll.v" in names)
+    check("every declared source is here",
+          all(os.path.isfile(os.path.join(check_readmemh.ROOT, p))
+              for p in check_readmemh.ELSEWHERE),
+          [p for p in check_readmemh.ELSEWHERE
+           if not os.path.isfile(os.path.join(check_readmemh.ROOT, p))])
+    check("every declared source says why",
+          all(check_readmemh.ELSEWHERE.values()), check_readmemh.ELSEWHERE)
+
+    # a declaration that a list has since taken over is stale, and saying
+    # so is what keeps the table from quietly growing
+    listed = check_readmemh.named(open(os.path.join(
+        check_readmemh.ROOT, "files.qip"), encoding="utf-8").read())
+    for _name, cc, _run in check_readmemh.run_benches.steps(
+            os.path.join(check_readmemh.ROOT, "README.md")):
+        listed |= check_readmemh.named(cc)
+    stale = sorted(set(check_readmemh.ELSEWHERE) & listed)
+    check("a declared source is not already in the snippet or the build",
+          not stale, stale)
 
     scope_cases()
 

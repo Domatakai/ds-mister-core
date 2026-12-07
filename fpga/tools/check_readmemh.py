@@ -11,9 +11,10 @@ as it was, so the bench fails later on the data rather than on the read.
 
 The files read are the ones a bench compiles or a build lists: the
 Simulation snippet `run_benches.py` executes, `files.qip` and `NDS.qsf`,
-and any `check_*.py` that builds a source itself. A source in none of
-those is counted as outside the scope and named rather than judged: the
-sweep is not the authority on what runs.
+and the few `ELSEWHERE` names that a checker builds from a prepared copy
+or the framework builds from its own list. A source in none of those is
+counted as outside the scope and named rather than judged: the sweep is
+not the authority on what runs.
 
   python tools/check_readmemh.py             # one verdict for the tree
   python tools/check_readmemh.py --verbose   # every path found
@@ -21,7 +22,6 @@ sweep is not the authority on what runs.
 Its cases are `test_check_readmemh.py`.
 """
 
-import glob
 import os
 import re
 import sys
@@ -110,16 +110,28 @@ def named(text):
     return set(SOURCE.findall(text))
 
 
+# Sources outside the two lists that a build or a run still reaches, and
+# why. A checker that builds from a prepared copy names its source in a
+# constant rather than in a command, so the fact cannot be read back out
+# of the code; declaring it here keeps the scope exact. Scanning every
+# checker for paths instead widened the scope with prose: this file names
+# `sys/hps_io.sv` to explain its one exception, and `check_benches.py`
+# names the IP it excuses.
+ELSEWHERE = {
+    "sys/hps_io.sv": "the framework's config ROM, built from its own list",
+    "sys/osd.v": "check_osd_align compiles a prepared variant of it",
+    "tb/tb_osd_align.sv": "check_osd_align compiles a prepared variant",
+}
+
+
 def built(root=ROOT):
     """The sources a bench compiles or a build lists, as `/` paths.
 
     Three things name a file. The Simulation snippet is exactly what
     `run_benches.py` runs. `files.qip` and `NDS.qsf` are the two lists
-    this design is built from. A `check_*.py` may build a source itself:
-    the OSD checker patches `sys/osd.v` and compiles a variant, and the
-    ascal checker writes `sys/ascal.v` from a patch, so neither list
-    contains them. A name with no file behind it belongs to the build
-    that makes it, and is left alone.
+    this design is built from. `ELSEWHERE` names the handful a checker
+    builds from a prepared copy, or that the framework compiles from a
+    list this repository does not have.
     """
     names = set()
     for _, cc, _ in run_benches.steps(os.path.join(root, "README.md")):
@@ -129,15 +141,7 @@ def built(root=ROOT):
         if os.path.isfile(path):
             with open(path, encoding="utf-8", errors="replace") as handle:
                 names |= named(handle.read())
-    for path in sorted(glob.glob(os.path.join(HERE, "check_*.py"))):
-        with open(path, encoding="utf-8", errors="replace") as handle:
-            # a checker may build a source itself, and its body is the only
-            # place that says so: `sys/osd.v` is compiled from a patched
-            # copy by `check_osd_align.py`. Reading every body also picks
-            # up a source a checker merely mentions, which errs towards
-            # reading one file too many rather than one too few
-            names |= named(handle.read())
-    return names
+    return names | set(ELSEWHERE)
 
 
 def scan(root=ROOT, scope=None):

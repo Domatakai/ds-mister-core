@@ -1438,11 +1438,12 @@ source in no build.
 
 `python fpga/tools/check_readmemh.py` reads every literal `$readmemh`
 path in the files a bench compiles or a build lists -- the Simulation
-snippet, `files.qip`, `NDS.qsf`, and any `check_*.py` that builds a
-source itself -- and fails when one is absolute, climbs out of `fpga/`,
-or names a file that is not there. A source in none of those cannot
-break a run, so the files it left out are counted and named rather
-than judged by this guard. The path is read
+snippet, `files.qip`, `NDS.qsf`, and the few sources the guard itself
+declares that a checker builds from a prepared copy -- and fails when
+one is absolute, climbs out of `fpga/`, or names a file that is not
+there. A source in none of those cannot break a run, so the files it
+left out are counted and named rather than judged by this guard. The
+path is read
 relative to the folder a simulation starts in, which is why the suite
 cannot move its working directory: `rtl/cart/save_blank.hex` is how the
 save benches find their blank part. A file the build writes is named

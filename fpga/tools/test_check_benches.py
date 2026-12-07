@@ -65,6 +65,9 @@ check("a bench is judged by the bench rule, not this one",
 check("IP the repository does not build is named and allowed",
       check_benches.unbuilt(["rtl/pll.v", "rtl/pll/pll_0002.v"], set()) == []
       and all(check_benches.IP.values()), check_benches.IP)
+check("the IP is not in the built list, so the exception is still needed",
+      not (set(check_benches.IP) & check_readmemh.built()),
+      sorted(set(check_benches.IP) & check_readmemh.built()))
 check("the real tree has no dead rtl source",
       check_benches.unbuilt(check_readmemh.walked(),
                             check_readmemh.built()) == [],
