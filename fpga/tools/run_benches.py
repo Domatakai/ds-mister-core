@@ -126,13 +126,25 @@ def check_caps(named):
         cap_of(cc)
 
 
+# A bench prints its own banner (`TB SPU PASS`), a guard prints
+# `test_x: PASS`, and that may carry a count. The three shapes are read
+# together: a previous edit replaced the list with the last pattern's
+# matches, so every bench banner went unread and 33 steps that passed their
+# own benches were counted as failures.
+VERDICTS = (
+    r"^\s*TB\s+(\S+).*?\b(PASS|FAIL)\s*$",
+    r"^\s*(tb_\S+?):\s*(PASS|FAIL)",
+    r"^\s*([A-Za-z0-9_.\-]+):\s*(PASS|FAIL)(?:\s*\(.*\))?\s*$",
+)
+
+
 def verdicts(text):
-    found = re.findall(r"^\s*TB\s+(\S+).*?\b(PASS|FAIL)\s*$", text, re.M)
-    found += re.findall(r"^\s*(tb_\S+?):\s*(PASS|FAIL)", text, re.M)
-    # the verdict may carry a count: `test_x: PASS (12 cases)` is one
-    found = re.findall(
-        r"^\s*([A-Za-z0-9_.\-]+):\s*(PASS|FAIL)(?:\s*\(.*\))?\s*$",
-        text, re.M)
+    """Each verdict a step printed, once per name."""
+    found = []
+    for pattern in VERDICTS:
+        for name, verdict in re.findall(pattern, text, re.M):
+            if (name, verdict) not in found:
+                found.append((name, verdict))
     return found
 
 

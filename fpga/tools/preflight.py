@@ -5,9 +5,9 @@ Nothing here needs Quartus or the board, so it can run on any machine that
 has iverilog. Two modes:
 
   python tools/preflight.py          # the guards and the whole suite
-  python tools/preflight.py --fast   # the guards only, about three
-                                     # minutes: the OSD bench is most
-                                     # of it
+  python tools/preflight.py --fast   # the guards and the SPU bench, a
+                                     # few minutes: the OSD bench is
+                                     # most of it
 
 Installing it as this repository's pre-push hook:
 
@@ -92,22 +92,43 @@ def report(label, result, failed):
         failed.append(label)
 
 
+def bench_args(fast):
+    """The bench step: the whole suite, or the one cheap bench fast keeps.
+
+    A gate made only of file readers is a gate that never compiles an RTL
+    file, so the push path runs one bench too. The SPU bench is the one
+    whose two trees build and run in seconds; the rest stay behind the
+    full suite, where the long simulations belong.
+    """
+    return ["--only", "tb_spu"] if fast else []
+
+
+def plan(fast):
+    """Every step the gate runs, in order, as (label, arguments).
+
+    The mode is part of the label: the same checker twice with different
+    flags would otherwise print two lines that look like one.
+    """
+    steps = []
+    for script, extra in GUARDS:
+        label = script + (" " + " ".join(extra) if extra else "")
+        steps.append((label, [os.path.join("tools", script)] + extra))
+    args = bench_args(fast)
+    steps.append(("run_benches.py" + (" " + " ".join(args) if args else ""),
+                  [os.path.join("tools", "run_benches.py")] + args))
+    return steps
+
+
 def main():
     fast = "--fast" in sys.argv[1:]
     failed = []
-    for script, extra in GUARDS:
-        # the mode is part of the name: the same checker twice with different
-        # flags would otherwise print two lines that look like one
-        report(script + (" " + " ".join(extra) if extra else ""),
-               run([os.path.join("tools", script)] + extra), failed)
-    if not fast:
-        report("run_benches.py", run([os.path.join("tools",
-                                                   "run_benches.py")]),
-               failed)
+    for label, args in plan(fast):
+        report(label, run(args), failed)
     if failed:
         print("\npreflight: FAIL (%s)" % ", ".join(failed))
         return 1
-    print("\npreflight: PASS%s" % (" (guards only)" if fast else ""))
+    print("\npreflight: PASS%s" % (" (guards and the SPU bench)"
+                                   if fast else ""))
     return 0
 
 

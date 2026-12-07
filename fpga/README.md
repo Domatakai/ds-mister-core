@@ -1445,20 +1445,27 @@ work left. Its cases live in `test_check_style.py`.
 in a temporary folder and compares it with what was committed -- the
 firmware settings module, the two ARM program fragments and the save
 chip's blank init file, byte for byte. Two further generators print a
-fragment that a bench carries instead, so their output is produced again
-and required to still appear in that bench. A hand edit, or a script
-changed without re-running it, shows up as drift instead of as a bench
-that quietly measures the old thing. The comparison is against the
-committed blob, because a checkout on Windows carries CRLF where the
-generators write LF; the ARM scripts need keystone and capstone, and
-without them that comparison is reported as a skip rather than a failure.
+block that a bench carries instead, so their output is produced again and
+required to still be that block; the SPU generator's vectors are
+reformatted by their bench, so those are compared one RAM word at a time,
+and a word the bench still loads after the generator dropped it is
+reported too, since a vector left behind is measured and documented by
+nobody. A hand edit, or a script changed without re-running it, shows up
+as drift instead of as a bench that quietly measures the old thing. The
+comparison is against the committed blob, because a checkout on Windows
+carries CRLF where the generators write LF; the ARM scripts need keystone
+and capstone, and without them that comparison is reported as a skip
+rather than a failure.
 
 `python fpga/tools/preflight.py` is the gate in front of a push. It runs
 the checkers and each one's cases, and without `--fast` the whole bench
 suite behind them -- twelve minutes or so on this machine, and no Quartus
-anywhere in it. The guards include the OSD bench's own two halves in one
-step (`check_osd_align.py --rows --quick --pictures`): three frame
-heights and the enable's parity, then the picture runs -- the bar across
+anywhere in it. `--fast` keeps the guards and the SPU bench too, because
+a gate made only of file readers never compiles an RTL file; the long
+simulations stay on the full side of the flag. The guards include the
+OSD bench's own two halves in one step
+(`check_osd_align.py --rows --quick --pictures`): three frame heights
+and the enable's parity, then the picture runs -- the bar across
 the overlay's edge, the band inside it, the fill pair, the colour sweep,
 the taps ladder and the controls -- so a picture that moves against the
 overlay fails the push even when nobody runs the whole bench. The two
@@ -2182,7 +2189,7 @@ python tools/test_check_style.py
 
 
 python tools/test_check_generated.py
-# test_check_generated: PASS (20 cases)
+# test_check_generated: PASS (26 cases)
 python tools/test_quartus_status.py
 # test_quartus_status: PASS (20 cases)
 python tools/test_doc_report_check.py

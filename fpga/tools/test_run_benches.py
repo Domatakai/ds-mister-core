@@ -106,6 +106,22 @@ def main():
           == [("test_x", "PASS")],
           run_benches.verdicts("test_x: PASS (12 cases)\n"))
 
+    # a bench prints its own banner, and the counted form above must not
+    # replace the patterns that read it: it did, and 33 steps whose benches
+    # passed were counted as failures
+    check("a bench's own banner is a verdict",
+          run_benches.verdicts("TB INPUT REPLAY PASS\n")
+          == [("INPUT", "PASS")],
+          run_benches.verdicts("TB INPUT REPLAY PASS\n"))
+    check("a tb_ verdict is read once, not twice",
+          run_benches.verdicts("tb_pak_worst: PASS\n")
+          == [("tb_pak_worst", "PASS")],
+          run_benches.verdicts("tb_pak_worst: PASS\n"))
+    check("every shape in one log counts",
+          len(run_benches.verdicts("TB SPU PASS\ntest_x: PASS (2 cases)\n"))
+          == 2,
+          run_benches.verdicts("TB SPU PASS\ntest_x: PASS (2 cases)\n"))
+
     # the snippet is the record: the OSD step keeps the number it needs
     osd = [(name, cc) for name, cc, _ in steps
            if name == "check_osd_align"]

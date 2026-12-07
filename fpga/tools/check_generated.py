@@ -1,19 +1,23 @@
 #!/usr/bin/env python3
 """Refuse a committed generated file that its generator no longer writes.
 
-Six scripts under tools/ produce part of this tree: four write a file of
+Seven scripts under tools/ produce part of this tree: four write a file of
 their own -- the firmware settings module, the two ARM program fragments
-and the save chip's blank contents -- and two print a fragment that is
-pasted into a bench. Nothing stopped one of them from drifting from its
-script -- a hand edit, or a change to a script that nobody re-ran -- and a
-drifted copy is a bench measuring something other than what the script
-documents.
+and the save chip's blank contents -- two print a block that a bench
+carries, and one states the RAM words a bench loads. Nothing stopped one
+of them from drifting from its script -- a hand edit, or a change to a
+script that nobody re-ran -- and a drifted copy is a bench measuring
+something other than what the script documents.
 
 So each file target is produced again in a throwaway folder and compared
-with the committed file byte for byte, and each printed fragment is
-produced again and required to still be the block that file carries, from
-its first line to its last. Bytes rather than text for the files, because
-a change of line endings is exactly the drift a `git diff` of the working
+with the committed file byte for byte. A printed block is produced again
+and required to still be the block its bench carries, from its first line
+to its last; a vector generator's words are compared one RAM index at a
+time, because that bench states them two to a line instead of pasting
+them. A word the bench still loads after the generator dropped it is
+reported too, since a vector left behind is measured by the bench and
+documented by nobody. Bytes rather than text for the files, because a
+change of line endings is exactly the drift a `git diff` of the working
 copy hides.
 
 The comparison is against the *committed* blob, not the working copy: git
@@ -31,6 +35,7 @@ cannot run it.
 """
 
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -57,6 +62,12 @@ TARGETS = [
 SPANS = [
     ("gen_cp15_program.py", [], os.path.join("tb", "tb_arm9_cp15.sv")),
     ("gen_tcm_program.py", [], os.path.join("tb", "tb_arm9_tcm.sv")),
+]
+
+# script, its arguments, and the bench whose RAM words it states: these
+# vectors are reformatted rather than pasted, so they are held per index
+VECTORS = [
+    ("gen_spu_vectors.py", [], os.path.join("tb", "tb_spu.sv")),
 ]
 
 # what a generator says when its assembler or disassembler is missing
@@ -153,11 +164,54 @@ def failed(script, code, output, problems, skipped):
                     % (script, code, last[-1] if last else "no output"))
 
 
-def audit(root=ROOT, targets=TARGETS, runner=run, source=blob, spans=SPANS):
+WORD = re.compile(r"mem\[(\d+)\]\s*=\s*16'h([0-9A-Fa-f]{4});")
+COMMENT = re.compile(r"//[^\n]*")
+
+
+def words(text):
+    """The RAM words a run of Verilog states, with its comments left out.
+
+    A vector commented out is a vector the bench no longer drives, which
+    is exactly the hand edit this guard exists to catch, so a `//` and the
+    rest of its line are dropped before the words are read.
+    """
+    return WORD.findall(COMMENT.sub("", text))
+
+
+def same_words(work, rel, output, want, where):
+    """What is wrong with a set of vectors, or "" when the bench has them.
+
+    The SPU bench does not paste these: it writes them two to a line with
+    its own comments, so no block can be compared. The words can, in both
+    directions: a word the bench never loads is drift, and so is a word it
+    still loads that the generator has stopped stating -- a vector left
+    behind is measured by the bench and documented by nobody.
+    """
+    stated = dict(words(output))
+    if not stated:
+        return "stated no words for %s" % rel
+    loaded = dict(words(want.decode("utf-8", "replace")))
+    for index, word in stated.items():
+        found = loaded.get(index)
+        if found is None:
+            return "%s never loads mem[%s]" % (rel, index)
+        if found.upper() != word.upper():
+            return ("%s loads 16'h%s at mem[%s], not 16'h%s"
+                    % (rel, found.upper(), index, word.upper()))
+    for index, word in loaded.items():
+        if index not in stated:
+            return ("%s still loads 16'h%s at mem[%s], which the generator"
+                    " no longer states" % (rel, word.upper(), index))
+    return ""
+
+
+def audit(root=ROOT, targets=TARGETS, runner=run, source=blob, spans=SPANS,
+          vectors=VECTORS):
     """Each target's drift, and the ones that could not be run."""
     problems, skipped = [], []
     jobs = [(s, a, r, same_file) for s, a, r in targets]
     jobs += [(s, a, r, same_fragment) for s, a, r in spans]
+    jobs += [(s, a, r, same_words) for s, a, r in vectors]
     for script, args, rel, compare in jobs:
         work = tempfile.mkdtemp(prefix="ndsgen")
         try:
@@ -188,7 +242,7 @@ def main():
     if problems:
         print("\ncheck_generated: FAIL")
         return 1
-    total = len(TARGETS) + len(SPANS)
+    total = len(TARGETS) + len(SPANS) + len(VECTORS)
     print("generated files match their generators (%d compared, %d skipped)"
           % (total - len(skipped), len(skipped)))
     print("check_generated: PASS")

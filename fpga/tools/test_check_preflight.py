@@ -76,6 +76,29 @@ def main():
     check("a passing step prints one line", len(out) == 1, out)
     check("and records nothing", not failed, failed)
 
+    # a gate of file readers never compiles an RTL file, so the push path
+    # keeps one bench; the whole suite stays on the other side of the flag
+    check("the full gate runs the whole bench suite",
+          preflight.bench_args(False) == [], preflight.bench_args(False))
+    check("the fast gate still runs one bench",
+          preflight.bench_args(True) == ["--only", "tb_spu"],
+          preflight.bench_args(True))
+
+    # the plan is what `main` runs, so a label or a missing flag is a test
+    # failure rather than something only a full run would show
+    suite = os.path.join("tools", "run_benches.py")
+    fast = dict(preflight.plan(True))
+    check("the fast plan names the SPU bench and its flag",
+          fast.get("run_benches.py --only tb_spu")
+          == [suite, "--only", "tb_spu"], fast.get("run_benches.py --only"))
+    check("the full plan runs the suite with no flag",
+          dict(preflight.plan(False)).get("run_benches.py") == [suite],
+          dict(preflight.plan(False)).get("run_benches.py"))
+    check("every guard is a step, and the bench is last",
+          len(preflight.plan(False)) == len(preflight.GUARDS) + 1
+          and preflight.plan(False)[-1][0].startswith("run_benches.py"),
+          len(preflight.plan(False)))
+
     return cases.finish("test_check_preflight")
 
 

@@ -26,6 +26,7 @@ check = cases.check
 REL = os.path.join("out", "made.txt")
 TARGET = ("gen_x.py", [], REL)
 SPAN = ("gen_y.py", [], REL)
+VECTOR = ("gen_z.py", [], REL)
 
 
 def writer(data, code=0, output=""):
@@ -47,7 +48,8 @@ def looked(committed, runner, on_disk=None):
             handle.write(on_disk)
     try:
         return check_generated.audit(root, [TARGET], runner,
-                                     lambda rel: committed, spans=[])
+                                     lambda rel: committed, spans=[],
+                                     vectors=[])
     finally:
         shutil.rmtree(root, ignore_errors=True)
 
@@ -57,7 +59,19 @@ def spanned(committed, runner):
     root = tempfile.mkdtemp(prefix="ndsgentest")
     try:
         return check_generated.audit(root, [], runner,
-                                     lambda rel: committed, spans=[SPAN])
+                                     lambda rel: committed, spans=[SPAN],
+                                     vectors=[])
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
+def worded(committed, runner):
+    """Audit one vector bench whose committed text is `committed`."""
+    root = tempfile.mkdtemp(prefix="ndsgentest")
+    try:
+        return check_generated.audit(root, [], runner,
+                                     lambda rel: committed, spans=[],
+                                     vectors=[VECTOR])
     finally:
         shutil.rmtree(root, ignore_errors=True)
 
@@ -142,14 +156,44 @@ def main():
     check("a fragment generator without keystone is a skip",
           problems == [] and len(skipped) == 1, (problems, skipped))
 
+    # the SPU vectors are reformatted rather than pasted: two to a line
+    # with the bench's own comments, so the words are what gets compared
+    problems, skipped = worded(b"mem[0] = 16'h4140; mem[1] = 16'h80C0;\n",
+                               printer("mem[0] = 16'h4140;\n"
+                                       "mem[1] = 16'h80C0;\n"))
+    check("the words a bench loads still match", problems == [], problems)
+    problems, skipped = worded(b"mem[0] = 16'h4141;\n",
+                               printer("mem[0] = 16'h4140;\n"))
+    check("a changed word is drift",
+          bool(problems) and "not 16'h4140" in problems[0], problems)
+    problems, skipped = worded(b"mem[1] = 16'h80C0;\n",
+                               printer("mem[0] = 16'h4140;\n"))
+    check("a word the bench never loads is drift",
+          bool(problems) and "never loads" in problems[0], problems)
+    # the other direction: a vector the generator has stopped stating but
+    # the bench still loads is a word nobody documents any more
+    problems, skipped = worded(b"mem[0] = 16'h4140; mem[1] = 16'h80C0;\n",
+                               printer("mem[0] = 16'h4140;\n"))
+    check("a word left behind in the bench is drift",
+          bool(problems) and "no longer states" in problems[0], problems)
+    # a vector commented out is a vector the bench no longer drives
+    problems, skipped = worded(b"// mem[0] = 16'h4140;\n",
+                               printer("mem[0] = 16'h4140;\n"))
+    check("a commented-out word is drift",
+          bool(problems) and "never loads" in problems[0], problems)
+    problems, skipped = worded(b"mem[0] = 16'h4140;\n", printer("none\n"))
+    check("a vector generator that states no words is drift",
+          bool(problems) and "stated no words" in problems[0], problems)
+
     # and the real tree, which is what the guard is for
     problems, skipped = check_generated.audit()
     check("the committed files match their generators", problems == [],
           problems)
     # a target that quietly dropped out of the lists would leave this green
     # otherwise
-    total = len(check_generated.TARGETS) + len(check_generated.SPANS)
-    check("and the guard still covers six generators", total == 6, total)
+    total = (len(check_generated.TARGETS) + len(check_generated.SPANS)
+             + len(check_generated.VECTORS))
+    check("and the guard still covers seven generators", total == 7, total)
 
     return cases.finish("test_check_generated")
 

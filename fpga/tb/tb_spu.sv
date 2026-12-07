@@ -365,7 +365,10 @@ module tb_spu;
 		mem[50] = 16'h6050; mem[51] = 16'h7870;
 		mem[52] = 16'h6070; mem[53] = 16'h4050;
 		mem[54] = 16'h2030; mem[55] = 16'h0810;
-		for (k = 56; k < 64; k = k + 1) mem[k] = 16'h4040;  // constant 0x40
+		mem[56] = 16'h4040; mem[57] = 16'h4040;   // constant 0x40
+		mem[58] = 16'h4040; mem[59] = 16'h4040;
+		mem[60] = 16'h4040; mem[61] = 16'h4040;
+		mem[62] = 16'h4040; mem[63] = 16'h4040;
 
 		repeat (6) @(posedge clk);
 		reset = 0;
