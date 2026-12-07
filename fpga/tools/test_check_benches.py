@@ -11,6 +11,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import check_benches
+import check_readmemh
 import selftest
 
 cases = selftest.Cases()
@@ -46,6 +47,29 @@ norun = [step("tb_a",
               "iverilog -g2012 -o /tmp/tb_a tb/tb_a.sv rtl/a.sv", None)]
 check("a compile that is never run is reported",
       any("never runs it" in p for p in check_benches.audit(norun, ["tb_a"])))
+
+# the other direction: a source in this project's own RTL that nothing
+# compiles is dead weight, and the framework folder is not asked about
+tree = ["rtl/a.sv", "rtl/dead.sv", "rtl/pll.v", "sys/osd.v",
+        "tb/tb_a.sv"]
+check("a source no bench or build names is reported",
+      check_benches.unbuilt(tree, {"rtl/a.sv", "sys/osd.v"})
+      == ["rtl/dead.sv"],
+      check_benches.unbuilt(tree, {"rtl/a.sv", "sys/osd.v"}))
+check("a source a bench compiles is not reported",
+      check_benches.unbuilt(["rtl/a.sv"], {"rtl/a.sv"}) == [], "")
+check("the framework's own folder is not asked about",
+      check_benches.unbuilt(["sys/gone.sv"], set()) == [], "")
+check("a bench is judged by the bench rule, not this one",
+      check_benches.unbuilt(["tb/tb_x.sv"], set()) == [], "")
+check("IP the repository does not build is named and allowed",
+      check_benches.unbuilt(["rtl/pll.v", "rtl/pll/pll_0002.v"], set()) == []
+      and all(check_benches.IP.values()), check_benches.IP)
+check("the real tree has no dead rtl source",
+      check_benches.unbuilt(check_readmemh.walked(),
+                            check_readmemh.built()) == [],
+      check_benches.unbuilt(check_readmemh.walked(),
+                            check_readmemh.built()))
 
 # and the real tree
 os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))

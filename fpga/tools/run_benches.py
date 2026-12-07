@@ -25,6 +25,7 @@ cannot move and the file has to.
   python tools/run_benches.py --min-free 400    # tighter/looser guard
   python tools/run_benches.py --measure         # each step's seconds
   python tools/run_benches.py --write-times     # and refresh the record
+  python tools/run_benches.py --write-caps      # the caps it asks for
   python tools/run_benches.py --only tb_sc --write-times  # just tb_sc
 
 A cap is not picked: `--measure` prints `time <step> <seconds>` for a run
@@ -32,14 +33,14 @@ of the suite, and `--write-times` writes those numbers to
 `bench_times.txt` keyed by the command each step runs, so adding or
 moving a step in the snippet cannot hand its number to another. A cap has
 to leave twice its recorded time, and the cases fail when a cap and the
-record disagree. `--only <name> --write-times` refreshes just the steps
-it ran and keeps every other number, and a normal run prints `drift`
-under a step that is well off its record. A run narrowed with `--only`
-names the steps its substrings matched before it starts, since one
-substring can match several, and a step killed by its own cap says
+record disagree. `--only <name> --write-times` refreshes just the rows
+it ran, each with the day it was measured, and a normal run prints
+`drift` under a step that is well off its record. A run narrowed with
+`--only` names the steps its substrings matched before it starts, since
+one substring can match several, and a step killed by its own cap says
 `SLOW` rather than `FAIL`: it did not finish, but nothing in it failed.
-The record carries the day it was written, and the summary of a drifted
-run says how old it is.
+`--write-caps` writes the `# cap N` the record asks for into the
+snippet, so a refresh and the caps it implies are one command.
 """
 import argparse
 import datetime
@@ -139,22 +140,22 @@ TIMES = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                      "bench_times.txt")
 
 
-def record(rows, day=None):
-    """The text of `bench_times.txt` for (seconds, key) pairs.
+def record(rows):
+    """The text of `bench_times.txt` for (seconds, day, key) rows.
 
-    The day is stamped beside the numbers because drift is measured
-    against them: "off the record" means something different about a
-    record written this morning and one written last week.
+    Each row carries the day it was measured. A single date in the
+    header could not survive a partial refresh: it moved every time one
+    row did, so 72 numbers taken last week claimed this morning.
     """
-    day = day or datetime.date.today().isoformat()
     head = ("# Seconds per step, keyed by the command that runs it: the\n"
             "# `vvp` line, or the checker's own command. From\n"
             "# `python tools/run_benches.py --measure` on this host, "
-            "written\n# back by --write-times. A step's cap is twice its "
-            "number\n# here, rounded up to the next minute, and the cases "
-            "hold every\n# cap to this record.\n"
-            "# recorded %s; a drift line says how old this is.\n" % day)
-    return head + "".join("%7.1f  %s\n" % row for row in rows)
+            "written\n# back by --write-times. Each row carries the day "
+            "it was\n# measured, so a partial refresh dates only what it "
+            "ran. A\n# step's cap is twice its number here, rounded up to "
+            "the next\n# minute, and the cases hold every cap to this "
+            "record.\n")
+    return head + "".join("%7.1f  %s  %s\n" % row for row in rows)
 
 
 def key_of(command):
@@ -170,6 +171,19 @@ def key_of(command):
     return " ".join(re.sub(r"\s+#.*$", "", command).split())
 
 
+def rows(path=TIMES):
+    """The record's rows: (seconds, the day measured, the command key)."""
+    out = []
+    with open(path, encoding="utf-8") as handle:
+        for line in handle:
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            secs, day, key = line.split(None, 2)
+            out.append((float(secs), day, key.strip()))
+    return out
+
+
 def measured(path=TIMES):
     """The seconds each step took, by the key of the command it ran.
 
@@ -177,36 +191,15 @@ def measured(path=TIMES):
     run. `--measure` prints the lines, and this reads them back so that
     the cases can hold every cap to the record.
     """
-    times = {}
-    with open(path, encoding="utf-8") as handle:
-        for line in handle:
-            line = line.strip()
-            if not line or line.startswith("#"):
-                continue
-            secs, key = line.split(None, 1)
-            times[key.strip()] = float(secs)
-    return times
-
-
-DATED = re.compile(r"^#\s*recorded\s+(\d{4}-\d{2}-\d{2})")
-
-
-def dated(path=TIMES):
-    """The day the record was written, or None when it does not say."""
-    with open(path, encoding="utf-8") as handle:
-        for line in handle:
-            found = DATED.match(line.strip())
-            if found:
-                return found.group(1)
-    return None
+    return {key: secs for secs, _day, key in rows(path)}
 
 
 def aged(day, today=None):
-    """How old a dated record is: ', recorded 2026-12-04, 3 day(s) ago'.
+    """How old a row is: '2026-12-04 (3 day(s) ago)', or ''.
 
     A drift line is only actionable if a reader knows the age of the
-    number it disagrees with: today's record makes a change, last week's
-    may be the machine.
+    number it disagrees with: today's measurement makes a change, last
+    week's may be the machine.
     """
     if not day:
         return ""
@@ -215,49 +208,56 @@ def aged(day, today=None):
     except ValueError:
         return ""
     today = today or datetime.date.today()
-    return ", recorded %s, %d day(s) ago" % (day, (today - then).days)
+    return "%s (%d day(s) ago)" % (day, (today - then).days)
 
 
 DRIFT = 0.25          # a step this far off its record is worth a line
 DRIFT_FLOOR = 5.0     # ... and this many seconds, so tiny steps stay quiet
 
 
-def drift(name, secs, was):
+def drift(name, secs, was, day=None):
     """A line when a run is far off its recorded time, '' when it is near.
 
     The record is a measurement from an earlier run on a shared machine,
     so a step may wander without anything having changed. More than a
     quarter and more than a few seconds is no longer noise: the record is
-    stale, and refreshing it is a command.
+    stale, and refreshing it is a command. The row's own day is named
+    when it has one: an old number and a fresh one are different things
+    to chase.
     """
     if was is None:
         return ""
     moved = abs(secs - was)
     if moved < DRIFT_FLOOR or moved <= DRIFT * was:
         return ""
-    return "drift %s: %.1f s recorded, %.1f s now" % (name, was, secs)
+    when = aged(day)
+    return "drift %s: %.1f s recorded%s, %.1f s now" % (
+        name, was, " on " + when if when else "", secs)
 
 
-def merge(named, recorded, fresh):
+def merge(named, recorded, fresh, day):
     """The record's rows: fresh numbers where measured, the rest kept.
 
-    A partial refresh names one step and has to leave every other number
-    alone, or a one-bench run would empty the record. A step with
-    neither a fresh number nor a recorded one is returned as missing
-    rather than invented, and a key no step uses any more is dropped: the
-    record is the snippet's steps, not a history of them.
+    A partial refresh names one step and has to leave every other row
+    alone, its day included: one-bench runs used to re-date the whole
+    record, which made every untouched number claim a day it was not
+    measured on. A step with neither a fresh number nor a recorded one
+    is returned as missing rather than invented, and a key no step uses
+    any more is dropped: the record is the snippet's steps, not a
+    history of them.
     """
     keys = [key_of(run or cc) for _, cc, run in named]
-    rows, missing = [], []
+    table, missing = [], []
     for (name, _cc, _run), key in zip(named, keys):
         if key in fresh:
-            rows.append((fresh[key], key))
+            table.append((fresh[key], day, key))
         elif key in recorded:
-            rows.append((recorded[key], key))
+            secs, was = recorded[key]
+            table.append((secs, was, key))
         else:
             missing.append(name)
     dropped = sum(1 for key in recorded if key not in keys)
-    return rows, missing, dropped
+    return table, missing, dropped
 
 
 def cap_of(command):
@@ -292,6 +292,111 @@ def check_caps(named):
     """
     for _name, cc, _run in named:
         cap_of(cc)
+
+
+def cap_wanted(secs, floor=DEFAULT_SECONDS):
+    """The cap a recorded time asks for, or None when the default covers it.
+
+    Twice the measurement, rounded up to the next minute, and only where
+    that is longer than the default: the same rule `test_run_benches.py`
+    holds every step to, so this writes exactly what the cases require
+    rather than a number typed a second time.
+    """
+    want = 60 * int((HEADROOM * secs + 59) // 60)
+    return want if want > floor else None
+
+
+def command_lines(block):
+    """Each command in snippet text with the lines it occupies.
+
+    `commands()` joins a line ending in a backslash to the next, which is
+    what a step is. This keeps the same joins and the first and last line
+    of each, so a cap can be written on the line that finishes a command.
+    """
+    out, buf, first, number = [], "", None, 0
+    for line in block.splitlines():
+        number += 1
+        s = line.strip()
+        if not s:
+            continue
+        if first is None:
+            first = number
+        if s.endswith("\\"):
+            buf += s[:-1].strip() + " "
+            continue
+        out.append((" ".join((buf + s).split()), first, number))
+        buf, first = "", None
+    return out
+
+
+def caps_written(block, caps):
+    """The snippet with each step's `# cap N` set to what `caps` asks.
+
+    `caps` maps a command, with single spaces, to the cap it needs, or to
+    None when the default covers it. Only the number moves: the note
+    after the colon is the author's. A step with no cap that needs one
+    gets `# cap N` on the line that finishes its command. A cap the
+    record no longer asks for is left in place and returned as a
+    leftover, because deleting its note is not a change this tool can
+    make.
+    """
+    lines = block.splitlines()
+    changed, leftover = [], []
+    for command, _first, last in command_lines(block):
+        if command not in caps:
+            continue
+        at = last - 1
+        found = re.search(r"#\s*cap\s+(\d+)\b", lines[at])
+        want = caps[command]
+        if want is None:
+            if found:
+                leftover.append((command, int(found.group(1))))
+        elif found is None:
+            lines[at] = lines[at].rstrip() + "  # cap %d" % want
+            changed.append((command, None, want))
+        elif int(found.group(1)) != want:
+            lines[at] = (lines[at][:found.start()] + "# cap %d" % want
+                         + lines[at][found.end():])
+            changed.append((command, int(found.group(1)), want))
+    new = "\n".join(lines)
+    if block.endswith("\n"):
+        new += "\n"
+    return new, changed, leftover
+
+
+def wrote_caps(named, path="README.md"):
+    """Write the cap each recorded time asks for into the snippet.
+
+    The caps live beside the commands, so this edits `README.md` rather
+    than a file of its own, and puts the document's own line endings
+    back: everything here works on a text with `\n`.
+    """
+    times = measured()
+    named_by_command = {" ".join(cc.split()): (name, key_of(run or cc))
+                        for name, cc, run in named}
+    caps = {cc: cap_wanted(times[key])
+            for cc, (_name, key) in named_by_command.items() if key in times}
+    with open(path, encoding="utf-8", newline="") as handle:
+        raw = handle.read()
+    crlf = "\r\n" in raw
+    text = raw.replace("\r\n", "\n")
+    block = snippet(text)
+    new, changed, leftover = caps_written(block, caps)
+    for command, was, want in changed:
+        print("cap %-22s %s -> %d" % (named_by_command[command][0],
+                                      "none" if was is None else was, want))
+    for command, was in leftover:
+        print("cap %-22s %d is more than the record asks for; remove the"
+              " comment" % (named_by_command[command][0], was))
+    if not changed:
+        print("caps: %d step(s) checked, nothing to write" % len(caps))
+        return
+    text = text.replace(block, new, 1)
+    if crlf:
+        text = text.replace("\n", "\r\n")
+    with open(path, "w", encoding="utf-8", newline="") as handle:
+        handle.write(text)
+    print("caps written: %d change(s) in %s" % (len(changed), path))
 
 
 # A bench prints its own banner (`TB SPU PASS`), a guard prints
@@ -403,6 +508,8 @@ def parser():
     ap.add_argument("--write-times", action="store_true",
                     help="write bench_times.txt from this run (with"
                     " --only, only the steps it runs)")
+    ap.add_argument("--write-caps", action="store_true",
+                    help="write the snippet's '# cap N' from the record")
     return ap
 
 
@@ -416,8 +523,13 @@ def main():
 
     named = steps("README.md")
     check_caps(named)
+    if a.write_caps and not (a.write_times or a.only or a.measure):
+        # a cap is derived from the record, so writing caps runs nothing:
+        # asking to write them alone must not start the whole suite
+        wrote_caps(named)
+        return 0
     quotes = readme_quotes.quoted(readme_quotes.snippet())
-    recorded = measured()
+    recorded = {key: (secs, day) for secs, day, key in rows()}
     total, failed, passed, over = 0, 0, 0, 0
     timing, late = {}, []
     if a.only:
@@ -472,7 +584,8 @@ def main():
                 # a step that failed measured the failure, not the bench
                 timing[key_of(run or cc)] = secs
         if good and not a.write_times:
-            trouble = drift(name, secs, recorded.get(key_of(run or cc)))
+            was, on = recorded.get(key_of(run or cc), (None, None))
+            trouble = drift(name, secs, was, on)
             if trouble:
                 late.append(name)
                 print("     " + trouble)
@@ -500,20 +613,22 @@ def main():
         raise SystemExit("run_benches: no step matched %s"
                          % ", ".join(repr(p) for p in a.only))
     if a.write_times:
-        rows, missing, dropped = merge(named, recorded, timing)
+        table, missing, dropped = merge(named, recorded, timing,
+                                        datetime.date.today().isoformat())
         if missing:
             raise SystemExit("run_benches: --write-times has no time for"
                              " %s; run those steps too, or without --only"
                              % ", ".join(missing))
         with open(TIMES, "w", encoding="utf-8", newline="\n") as handle:
-            handle.write(record(rows))
+            handle.write(record(table))
         print("times written: %d step(s) to %s (%d refreshed%s)"
-              % (len(rows), TIMES, len(timing),
+              % (len(table), TIMES, len(timing),
                  ", %d dropped" % dropped if dropped else ""))
     elif late:
-        print("drift: %d step(s) off the record (%s)%s; refresh it with"
-              " --write-times"
-              % (len(late), ", ".join(late), aged(dated())))
+        print("drift: %d step(s) off the record (%s); refresh it with"
+              " --write-times" % (len(late), ", ".join(late)))
+    if a.write_caps:
+        wrote_caps(named)
     return 0 if failed == 0 and total else 1
 
 

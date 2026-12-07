@@ -1428,9 +1428,13 @@ fails when a bench in `tb/` is compiled by none of them -- a file in the
 table but not in the snippet is a test nothing runs, which is how
 `tb_mic_adc` went unrun with `[SIM-VERIFIED]` beside it -- and when a
 step runs a binary other than the one its `iverilog -o` just built,
-which silently re-runs an older build. Its cases live in
-`test_check_benches.py`: an unrun bench, a drifted binary name, and a
-compile that is never run.
+which silently re-runs an older build. The reverse question is asked of
+`rtl/`: a source no bench compiles and no build lists is named, because
+a file a rewrite replaced would otherwise sit there with nothing running
+its tests. The PLL files Quartus generates are named as IP rather than
+left to look like a gap. Its cases live in `test_check_benches.py`: an
+unrun bench, a drifted binary name, a compile that is never run, and a
+source in no build.
 
 `python fpga/tools/check_readmemh.py` reads every literal `$readmemh`
 path in the files a bench compiles or a build lists -- the Simulation
@@ -1438,7 +1442,7 @@ snippet, `files.qip`, `NDS.qsf`, and any `check_*.py` that builds a
 source itself -- and fails when one is absolute, climbs out of `fpga/`,
 or names a file that is not there. A source in none of those cannot
 break a run, so the files it left out are counted and named rather
-than judged. The path is read
+than judged by this guard. The path is read
 relative to the folder a simulation starts in, which is why the suite
 cannot move its working directory: `rtl/cart/save_blank.hex` is how the
 save benches find their blank part. A file the build writes is named
@@ -1874,19 +1878,21 @@ failed banner that carries a count cannot hide behind an earlier PASS.
 `--measure` prints `time <step> <seconds>` for each step, and
 `--write-times` writes those numbers into `tools/bench_times.txt` keyed by
 the command that runs each step, so adding or moving a step in this
-snippet cannot hand its number to another. A cap is twice the time the
-step took on this host, not a round number, and `test_run_benches.py`
-holds every cap to the record, so a bench that outgrew its cap fails a
-case rather than a run. `--only <name> --write-times` refreshes just the
-steps it ran and keeps every other number, and the run names the steps
-its substrings matched before it starts, since `--only tb_sc` also runs
-`tb_sclk`. A step killed by its own cap prints `SLOW` rather than
+snippet cannot hand its number to another. Each row carries the day it
+was measured. A cap is twice the time the step took on this host, not a
+round number, and `test_run_benches.py` holds every cap to the record,
+so a bench that outgrew its cap fails a case rather than a run;
+`--write-caps` writes the `# cap N` the record asks for back into this
+snippet, so a refresh and the caps it implies are one command.
+`--only <name> --write-times` refreshes just the rows it ran, each with
+today's date, and keeps every other row as it was, and the run names the
+steps its substrings matched before it starts, since `--only tb_sc` also
+runs `tb_sclk`. A step killed by its own cap prints `SLOW` rather than
 `FAIL`: it did not finish, but nothing in it failed, and the line says
-how long it was allowed. A normal run prints `drift`
-under any step more than a quarter and 5 s off its record, and names them
-again in its summary with the day the record was written and how old
-that is, so a stale record says so instead of waiting for someone to
-measure again.
+how long it was allowed. A normal run prints `drift` under any step more
+than a quarter and 5 s off its record, naming the day that row was
+measured and how old it is, so a stale record says so instead of waiting
+for someone to measure again.
 
 That guard is not decoration. On an 8 GB machine with a 1.75 GB pagefile the
 commit limit is under 10 GB, and a step that walks past it does not fail:

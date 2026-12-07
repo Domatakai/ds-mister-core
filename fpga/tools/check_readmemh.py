@@ -131,6 +131,11 @@ def built(root=ROOT):
                 names |= named(handle.read())
     for path in sorted(glob.glob(os.path.join(HERE, "check_*.py"))):
         with open(path, encoding="utf-8", errors="replace") as handle:
+            # a checker may build a source itself, and its body is the only
+            # place that says so: `sys/osd.v` is compiled from a patched
+            # copy by `check_osd_align.py`. Reading every body also picks
+            # up a source a checker merely mentions, which errs towards
+            # reading one file too many rather than one too few
             names |= named(handle.read())
     return names
 

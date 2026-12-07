@@ -144,8 +144,7 @@ def main():
     # this is a measurement
     wrong = []
     for (name, cc, _), key in zip(steps, keys):
-        want = 60 * int((run_benches.HEADROOM * times[key] + 59) // 60)
-        want = want if want > run_benches.DEFAULT_SECONDS else None
+        want = run_benches.cap_wanted(times[key])
         if run_benches.cap_of(cc) != want:
             wrong.append((name, times[key], run_benches.cap_of(cc), want))
     check("every cap is twice the recorded run, to the minute",
@@ -239,21 +238,33 @@ def main():
           run_benches.drift("tb_b", 0.8, 0.4) == "", "")
     check("a step with no recorded time is quiet",
           run_benches.drift("tb_c", 12.0, None) == "", "")
+    check("a drifted step names the day its record was measured",
+          "recorded on 2026-12-04" in
+          run_benches.drift("tb_a", 45.1, 33.5, "2026-12-04"),
+          run_benches.drift("tb_a", 45.1, 33.5, "2026-12-04"))
 
-    # a partial refresh keeps every other number: the record cannot be
-    # emptied by an --only run
+    # a partial refresh keeps every other row, its day included: one-bench
+    # runs used to re-date the whole record
     two = [("tb_a", "iverilog -o /tmp/tb_a tb/tb_a.sv", "vvp /tmp/tb_a"),
            ("tb_b", "iverilog -o /tmp/tb_b tb/tb_b.sv", "vvp /tmp/tb_b")]
-    rows, missing, dropped = run_benches.merge(
-        two, {"vvp /tmp/tb_a": 10.0, "vvp /tmp/tb_b": 20.0,
-              "vvp /tmp/gone": 1.0}, {"vvp /tmp/tb_b": 22.5})
-    check("a partial refresh keeps the steps it did not run",
-          rows == [(10.0, "vvp /tmp/tb_a"), (22.5, "vvp /tmp/tb_b")], rows)
+    recorded = {"vvp /tmp/tb_a": (10.0, "2026-12-04"),
+                "vvp /tmp/tb_b": (20.0, "2026-12-04"),
+                "vvp /tmp/gone": (1.0, "2026-12-04")}
+    table, missing, dropped = run_benches.merge(
+        two, recorded, {"vvp /tmp/tb_b": 22.5}, "2026-12-07")
+    check("a partial refresh keeps the rows it did not run",
+          table == [(10.0, "2026-12-04", "vvp /tmp/tb_a"),
+                    (22.5, "2026-12-07", "vvp /tmp/tb_b")], table)
+    check("and dates only the row it measured",
+          table[0][1] == "2026-12-04" and table[1][1] == "2026-12-07",
+          table)
     check("and drops a step the snippet no longer has", dropped == 1,
           dropped)
     check("and names a step it has no time for",
-          run_benches.merge(two, {"vvp /tmp/tb_a": 10.0}, {})[1] == ["tb_b"],
-          run_benches.merge(two, {"vvp /tmp/tb_a": 10.0}, {})[1])
+          run_benches.merge(two, {"vvp /tmp/tb_a": (10.0, "2026-12-04")},
+                            {}, "2026-12-07")[1] == ["tb_b"],
+          run_benches.merge(two, {"vvp /tmp/tb_a": (10.0, "2026-12-04")},
+                            {}, "2026-12-07")[1])
 
     check("--only may be given more than once",
           run_benches.parser().parse_args(
@@ -267,8 +278,8 @@ def main():
 
     # the measuring run can write the record it just produced, so refreshing
     # it is a command: the text has to read back as the same numbers
-    text = run_benches.record([(12.3, "vvp /tmp/tb_a"),
-                               (0.5, "vvp /tmp/tb_b")])
+    text = run_benches.record([(12.3, "2026-12-07", "vvp /tmp/tb_a"),
+                               (0.5, "2026-12-04", "vvp /tmp/tb_b")])
     check("a record names its numbers in order",
           text.splitlines()[-2].startswith("   12.3") and
           text.splitlines()[-1].startswith("    0.5"), text)
@@ -277,30 +288,31 @@ def main():
     handle.write(text)
     handle.close()
     back = run_benches.measured(handle.name)
-    os.remove(handle.name)
     check("and reads back as the same seconds",
           back == {"vvp /tmp/tb_a": 12.3, "vvp /tmp/tb_b": 0.5}, back)
-    # the record says the day it was written: "off the record" is a
-    # different remark about this morning and about last week
-    stamp = run_benches.record([(1.0, "vvp /tmp/tb_a")], day="2026-12-07")
-    check("a record carries the day it was written",
-          "# recorded 2026-12-07" in stamp, stamp)
-    handle = tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False,
-                                         encoding="utf-8")
-    handle.write(stamp)
-    handle.close()
-    check("and the day is read back",
-          run_benches.dated(handle.name) == "2026-12-07",
-          run_benches.dated(handle.name))
+    check("and as the same days",
+          run_benches.rows(handle.name)
+          == [(12.3, "2026-12-07", "vvp /tmp/tb_a"),
+              (0.5, "2026-12-04", "vvp /tmp/tb_b")],
+          run_benches.rows(handle.name))
     os.remove(handle.name)
-    check("how old it is, in days",
+    # each row carries its own day: "off the record" is a different
+    # remark about this morning and about last week
+    check("how old a row is, in days",
           run_benches.aged("2026-12-04", datetime.date(2026, 12, 7))
-          == ", recorded 2026-12-04, 3 day(s) ago",
+          == "2026-12-04 (3 day(s) ago)",
           run_benches.aged("2026-12-04", datetime.date(2026, 12, 7)))
-    check("an undated record says nothing about its age",
+    check("an undated row says nothing about its age",
           run_benches.aged(None) == "", run_benches.aged(None))
-    check("the shipped record is dated", run_benches.dated() is not None,
-          run_benches.dated())
+    check("a row dated in the future is still a date",
+          run_benches.aged("2026-12-07", datetime.date(2026, 12, 4))
+          == "2026-12-07 (-3 day(s) ago)",
+          run_benches.aged("2026-12-07", datetime.date(2026, 12, 4)))
+    shipped = run_benches.rows()
+    check("every row in the shipped record carries a day",
+          bool(shipped) and all(datetime.date.fromisoformat(day)
+                                for _secs, day, _key in shipped),
+          shipped[:2])
 
     check("the writer is a flag, not the default",
           not run_benches.parser().parse_args([]).write_times,
@@ -308,6 +320,54 @@ def main():
     check("and it is asked for by name",
           run_benches.parser().parse_args(["--write-times"]).write_times,
           run_benches.parser().parse_args(["--write-times"]).write_times)
+    check("the caps are their own flag, not part of writing times",
+          run_benches.parser().parse_args(["--write-caps"]).write_caps
+          and not run_benches.parser().parse_args([
+              "--write-times"]).write_caps, "")
+
+    # a cap is the record's number doubled, rounded up, so the tool can
+    # write what the cases already require instead of it being typed twice
+    check("a fast step needs no cap", run_benches.cap_wanted(10.0) is None,
+          run_benches.cap_wanted(10.0))
+    check("a slow step's cap is twice it, to the minute",
+          run_benches.cap_wanted(151.5) == 360,
+          run_benches.cap_wanted(151.5))
+    check("a step just under the default needs no cap",
+          run_benches.cap_wanted(150.0) is None,
+          run_benches.cap_wanted(150.0))
+
+    block = ("iverilog -o /tmp/tb_a tb/tb_a.sv \\\n"
+             "  rtl/a.sv  # cap 360: 151 s\n"
+             "vvp /tmp/tb_a\n"
+             "python tools/check_x.py   # cap 660: rows\n")
+    caps = {"iverilog -o /tmp/tb_a tb/tb_a.sv rtl/a.sv # cap 360: 151 s": 480,
+            "python tools/check_x.py # cap 660: rows": None}
+    new, changed, leftover = run_benches.caps_written(block, caps)
+    check("a rewritten cap keeps its note", "# cap 480: 151 s" in new, new)
+    check("and only the number moved",
+          new.count("480") == 1 and "# cap 360" not in new, new)
+    check("a cap the record no longer asks for is reported",
+          bool(leftover) and leftover[0][1] == 660, leftover)
+    check("and its line is left alone", "# cap 660: rows" in new, new)
+    added = run_benches.caps_written(
+        "iverilog -o /tmp/tb_b tb/b.sv \\\n  rtl/b.sv\n",
+        {"iverilog -o /tmp/tb_b tb/b.sv rtl/b.sv": 45})[0]
+    check("a step with no cap gets one on the line that finishes it",
+          "rtl/b.sv  # cap 45" in added, added)
+    check("a snippet whose caps are right is returned unchanged",
+          run_benches.caps_written(block, {})[0] == block, "")
+
+    # the real snippet already says what the record asks: this is the case
+    # that would fail the day a refresh changes a cap
+    real = run_benches.snippet(
+        open(os.path.join(HERE, "..", "README.md"), encoding="utf-8",
+             newline="").read().replace("\r\n", "\n"))
+    caps_now = {" ".join(cc.split()): run_benches.cap_wanted(times[key])
+                for (_, cc, _), key in zip(steps, keys)}
+    quiet, moved, stale = run_benches.caps_written(real, caps_now)
+    check("the snippet's caps are what the record asks for", not moved,
+          moved)
+    check("and no cap is left that it does not", not stale, stale)
 
     # the snippet is the record: the OSD step keeps the number it needs
     osd = [(name, cc) for name, cc, _ in steps
