@@ -26,6 +26,7 @@ cannot move and the file has to.
   python tools/run_benches.py --measure         # each step's seconds
   python tools/run_benches.py --write-times     # and refresh the record
   python tools/run_benches.py --write-caps      # the caps it asks for
+  python tools/run_benches.py --check-caps      # and whether they agree
   python tools/run_benches.py --only tb_sc --write-times  # just tb_sc
 
 A cap is not picked: `--measure` prints `time <step> <seconds>` for a run
@@ -364,6 +365,47 @@ def caps_written(block, caps):
     return new, changed, leftover
 
 
+def cap_plan(named, path="README.md"):
+    """What a cap write would do: the caps, the names, and the text.
+
+    `caps` is what the record asks of each step's command, `by_command`
+    turns a command back into the step's name for the output, and `text`
+    is the whole document with `\n` endings, which is what `snippet()`
+    and `caps_written()` work on.
+    """
+    times = measured()
+    by_command = {" ".join(cc.split()): (name, key_of(run or cc))
+                  for name, cc, run in named}
+    caps = {cc: cap_wanted(times[key])
+            for cc, (_name, key) in by_command.items() if key in times}
+    with open(path, encoding="utf-8", newline="") as handle:
+        raw = handle.read()
+    return caps, by_command, snippet(raw.replace("\r\n", "\n")), raw
+
+
+def check_caps_now(named, path="README.md"):
+    """Report every cap the record and the snippet disagree on; write none.
+
+    The comparison `test_run_benches.py` makes as a case, asked as a
+    question: a caps mismatch can be seen without starting a run or
+    touching the document.
+    """
+    caps, by_command, block, _raw = cap_plan(named, path)
+    _new, changed, leftover = caps_written(block, caps)
+    for command, was, want in changed:
+        print("cap %-22s %s -> %d" % (by_command[command][0],
+                                      "none" if was is None else was, want))
+    for command, was in leftover:
+        print("cap %-22s %d is more than the record asks for"
+              % (by_command[command][0], was))
+    if not changed and not leftover:
+        print("caps: %d step(s) agree with the record" % len(caps))
+        return 0
+    print("caps: %d change(s), %d leftover(s); --write-caps applies the"
+          " changes" % (len(changed), len(leftover)))
+    return 1
+
+
 def wrote_caps(named, path="README.md"):
     """Write the cap each recorded time asks for into the snippet.
 
@@ -371,16 +413,9 @@ def wrote_caps(named, path="README.md"):
     than a file of its own, and puts the document's own line endings
     back: everything here works on a text with `\n`.
     """
-    times = measured()
-    named_by_command = {" ".join(cc.split()): (name, key_of(run or cc))
-                        for name, cc, run in named}
-    caps = {cc: cap_wanted(times[key])
-            for cc, (_name, key) in named_by_command.items() if key in times}
-    with open(path, encoding="utf-8", newline="") as handle:
-        raw = handle.read()
+    caps, named_by_command, block, raw = cap_plan(named, path)
     crlf = "\r\n" in raw
     text = raw.replace("\r\n", "\n")
-    block = snippet(text)
     new, changed, leftover = caps_written(block, caps)
     for command, was, want in changed:
         print("cap %-22s %s -> %d" % (named_by_command[command][0],
@@ -510,6 +545,8 @@ def parser():
                     " --only, only the steps it runs)")
     ap.add_argument("--write-caps", action="store_true",
                     help="write the snippet's '# cap N' from the record")
+    ap.add_argument("--check-caps", action="store_true",
+                    help="report caps the record disagrees with, write none")
     return ap
 
 
@@ -523,9 +560,12 @@ def main():
 
     named = steps("README.md")
     check_caps(named)
-    if a.write_caps and not (a.write_times or a.only or a.measure):
-        # a cap is derived from the record, so writing caps runs nothing:
-        # asking to write them alone must not start the whole suite
+    quiet = not (a.write_times or a.only or a.measure)
+    if a.check_caps and quiet:
+        # a cap is derived from the record, so the question runs nothing
+        return check_caps_now(named)
+    if a.write_caps and quiet:
+        # and writing them alone must not start the whole suite either
         wrote_caps(named)
         return 0
     quotes = readme_quotes.quoted(readme_quotes.snippet())

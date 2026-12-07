@@ -11,7 +11,9 @@ still giving the OSD bench its own number.
 One line per case; exits 1 if any of them fails. Nothing is run.
 """
 
+import contextlib
 import datetime
+import io
 import os
 import shutil
 import sys
@@ -324,6 +326,16 @@ def main():
           run_benches.parser().parse_args(["--write-caps"]).write_caps
           and not run_benches.parser().parse_args([
               "--write-times"]).write_caps, "")
+
+    # and they can be asked about without writing anything: the same
+    # comparison the case above makes, as a question with an exit code
+    check("the caps can be asked about without writing them",
+          run_benches.parser().parse_args(["--check-caps"]).check_caps
+          and not run_benches.parser().parse_args([]).check_caps, "")
+    said = io.StringIO()
+    with contextlib.redirect_stdout(said):
+        rc = run_benches.check_caps_now(steps)
+    check("the real caps agree with the record", rc == 0, said.getvalue())
 
     # a cap is the record's number doubled, rounded up, so the tool can
     # write what the cases already require instead of it being typed twice

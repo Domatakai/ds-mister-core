@@ -1434,7 +1434,9 @@ a file a rewrite replaced would otherwise sit there with nothing running
 its tests. The PLL files Quartus generates are named as IP rather than
 left to look like a gap. Its cases live in `test_check_benches.py`: an
 unrun bench, a drifted binary name, a compile that is never run, and a
-source in no build.
+source in no build. A checker that names an `rtl/` source no build
+holds is printed as a note, because the readmemh scope only knows what
+the guard declares.
 
 `python fpga/tools/check_readmemh.py` reads every literal `$readmemh`
 path in the files a bench compiles or a build lists -- the Simulation
@@ -1486,6 +1488,10 @@ long simulations stay on the full side of the flags. `--medium` is worth
 running by hand when `rtl/cpu` has changed: the ARM9 core is what moves
 most often, and its three benches are about five minutes. A pass names
 what it covered, so a green `--fast` cannot read as the whole suite.
+`--fix-quotes` turns a stale quoted
+count into an edit: the step that just printed its own correct line
+writes it back, so the correction comes from the run rather than from
+a reader comparing two files.
 The guards include the
 OSD bench's own two halves in one step
 (`check_osd_align.py --rows --quick --pictures`): three frame heights
@@ -1885,6 +1891,9 @@ round number, and `test_run_benches.py` holds every cap to the record,
 so a bench that outgrew its cap fails a case rather than a run;
 `--write-caps` writes the `# cap N` the record asks for back into this
 snippet, so a refresh and the caps it implies are one command.
+`--check-caps` asks the same
+question and writes nothing, failing when a cap and the record
+disagree.
 `--only <name> --write-times` refreshes just the rows it ran, each with
 today's date, and keeps every other row as it was, and the run names the
 steps its substrings matched before it starts, since `--only tb_sc` also
@@ -2255,7 +2264,7 @@ python tools/test_check_memmap.py
 python tools/test_check_docs.py
 # test_check_docs: PASS (25 cases)
 python tools/test_check_benches.py
-# test_check_benches: PASS (11 cases)
+# test_check_benches: PASS (16 cases)
 python tools/test_check_style.py
 # test_check_style: PASS (12 cases)
 
@@ -2265,7 +2274,7 @@ python tools/test_check_generated.py
 python tools/test_check_hook.py
 # test_check_hook: PASS (6 cases)
 python tools/test_readme_quotes.py
-# test_readme_quotes: PASS (15 cases)
+# test_readme_quotes: PASS (19 cases)
 python tools/test_quartus_status.py
 # test_quartus_status: PASS (20 cases)
 python tools/test_doc_report_check.py

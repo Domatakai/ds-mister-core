@@ -19,13 +19,15 @@ This checks the shape rather than trusting the tables:
   python tools/check_benches.py --verbose   # list each step as it is read
 """
 
+import glob
 import os
 import re
 import sys
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import check_readmemh
-import run_benches
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import check_readmemh  # noqa: E402
+import run_benches  # noqa: E402
 
 
 def bench_sources(text):
@@ -51,6 +53,36 @@ def unbuilt(tree, built, ip=IP):
     """
     return [p for p in sorted(tree)
             if p.startswith("rtl/") and p not in built and p not in ip]
+
+
+def mentions(folder=None):
+    """checker name -> the sources its own text names."""
+    folder = folder or HERE
+    out = {}
+    for path in sorted(glob.glob(os.path.join(folder, "check_*.py"))):
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            out[os.path.basename(path)] = check_readmemh.named(handle.read())
+    return out
+
+
+def undeclared(mentioned, built, ip=IP):
+    """`rtl/` sources a checker names that no build holds, as notes.
+
+    The readmemh scope is a declaration, so a checker that builds a
+    source has to be added to `check_readmemh.ELSEWHERE`. Nothing makes
+    that happen, and a gap there is invisible: its file would read as
+    outside every build. This names it at the next run. It is a note
+    rather than a failure because a checker may name a source it merely
+    reads about.
+    """
+    out = []
+    for name in sorted(mentioned):
+        for path in sorted(mentioned[name]):
+            if (path.startswith("rtl/") and path not in built
+                    and path not in ip):
+                out.append("%s names %s, which no build holds"
+                           % (name, path))
+    return out
 
 
 def audit(steps, benches):
@@ -100,9 +132,13 @@ def main():
         for name, cc, _ in steps:
             print("  %-22s %s" % (name, cc.split()[0]))
     problems = audit(steps, benches)
-    for path in unbuilt(check_readmemh.walked(), check_readmemh.built()):
+    built = check_readmemh.built()
+    for path in unbuilt(check_readmemh.walked(), built):
         problems.append("%s: no bench compiles it and no build lists it"
                         % path)
+    notes = undeclared(mentions(), built)
+    for note in notes:
+        print("note: " + note)
     for p in problems:
         print("FAIL %s" % p)
     print("check_benches: %d benches, %d snippet steps"

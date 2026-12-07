@@ -108,6 +108,9 @@ def main():
           preflight.bench_args("medium"))
     check("no flag is the whole gate", preflight.mode([]) == "full",
           preflight.mode([]))
+    check("--fix-quotes is not a gate mode",
+          preflight.mode(["--fast", "--fix-quotes"]) == "fast",
+          preflight.mode(["--fast", "--fix-quotes"]))
     check("--fast and --medium are read",
           preflight.mode(["--fast"]) == "fast"
           and preflight.mode(["--medium"]) == "medium", "")

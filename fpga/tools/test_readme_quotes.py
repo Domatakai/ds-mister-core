@@ -90,6 +90,27 @@ def main():
         "vvp /tmp/tb_one\n# 8 units: 112 cycles\n# tb_one: PASS\n")
     check("numbers above a verdict do not make it doubled", got == {}, got)
 
+    # a count that moved is rewritten where it is written, and the line of
+    # numbers above a verdict is not the quote
+    text = ("python tools/test_x.py\n# test_x: PASS (3 cases)\n"
+            "vvp /tmp/tb_dma\n# 8 units: 112 cycles\n# tb_dma: PASS\n")
+    fixed = readme_quotes.rewrite(
+        text, {"python tools/test_x.py": "test_x: PASS (4 cases)"})
+    check("a stale count is rewritten in place",
+          "# test_x: PASS (4 cases)" in fixed
+          and "# test_x: PASS (3 cases)" not in fixed, fixed)
+    check("and the numbers above a verdict are left alone",
+          "# 8 units: 112 cycles" in fixed and "tb_dma: PASS" in fixed,
+          fixed)
+    check("a rewrite with nothing stale changes nothing",
+          readme_quotes.rewrite(text, {}) == text, "")
+    crlf = "python tools/test_x.py\r\n# test_x: PASS (3 cases)\r\n"
+    fixed = readme_quotes.rewrite(
+        crlf, {"python tools/test_x.py": "test_x: PASS (4 cases)"})
+    check("a CRLF transcript keeps its endings",
+          fixed == "python tools/test_x.py\r\n"
+          "# test_x: PASS (4 cases)\r\n", repr(fixed))
+
     # and the real block the suite runs, which is what preflight compares
     real = readme_quotes.quoted(readme_quotes.snippet())
     check("the real README quotes the guards",

@@ -17,7 +17,10 @@ Installing it as this repository's pre-push hook:
 
 The hook is local and is not committed; the suite it runs is the one the
 documentation quotes, so a push cannot silently carry a stale figure or a
-bench nobody compiles.
+bench nobody compiles. `--fix-quotes` writes the line a step printed back
+into the transcript instead of failing on it, which is what a case count
+that moved needs: the run that disproved the quote is the run that can
+correct it.
 """
 
 import os
@@ -194,10 +197,11 @@ def main():
     comparing costs nothing but the line it prints.
     """
     which = mode(sys.argv[1:])
+    fix = "--fix-quotes" in sys.argv[1:]
     snippet = readme_quotes.snippet(ROOT)
     quotes = readme_quotes.quoted(snippet)
     doubles = readme_quotes.doubled(snippet)
-    failed, stale, checked = [], [], 0
+    failed, stale, checked, fixes = [], [], 0, {}
     for label, args in plan(which):
         result = run(args)
         report(label, result, failed)
@@ -205,12 +209,18 @@ def main():
         if command in quotes:
             checked += 1
             trouble = readme_quotes.missing(command, result[1], quotes)
-            if trouble:
+            if trouble and fix and result[1]:
+                fixes[command] = result[1][-1]
+                print("     quote updated: %s" % result[1][-1])
+            elif trouble:
                 stale.append(trouble)
     for command in sorted(doubles):
         print("     %s quotes %d verdicts: %s"
               % (command, len(doubles[command]),
                  ", ".join(doubles[command])))
+    if fixes:
+        readme_quotes.rewrite_file(fixes, os.path.join(ROOT, "README.md"))
+        print("     %d quote(s) rewritten in README.md" % len(fixes))
     for trouble in stale:
         print("     " + trouble)
     print("readme: %d of %d quoted verdict(s) checked, %d stale, %d doubled"

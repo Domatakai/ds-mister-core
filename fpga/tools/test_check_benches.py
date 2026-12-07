@@ -68,6 +68,27 @@ check("IP the repository does not build is named and allowed",
 check("the IP is not in the built list, so the exception is still needed",
       not (set(check_benches.IP) & check_readmemh.built()),
       sorted(set(check_benches.IP) & check_readmemh.built()))
+# the readmemh scope is a declaration, so a checker that builds a source
+# must be declared too; a gap there is named rather than left silent
+check("a checker naming an rtl source in no build is noted",
+      check_benches.undeclared({"check_x.py": {"rtl/a.sv"}}, set())
+      == ["check_x.py names rtl/a.sv, which no build holds"],
+      check_benches.undeclared({"check_x.py": {"rtl/a.sv"}}, set()))
+check("a source a build holds is not noted",
+      check_benches.undeclared({"check_x.py": {"rtl/a.sv"}},
+                               {"rtl/a.sv"}) == [], "")
+check("IP is not noted as undeclared",
+      check_benches.undeclared({"check_x.py": {"rtl/pll.v"}}, set()) == [],
+      "")
+check("a checker naming the framework's folder is not asked about",
+      check_benches.undeclared({"check_x.py": {"sys/osd.v"}}, set()) == [],
+      "")
+check("the real checkers name no rtl source outside a build",
+      check_benches.undeclared(check_benches.mentions(),
+                               check_readmemh.built()) == [],
+      check_benches.undeclared(check_benches.mentions(),
+                               check_readmemh.built()))
+
 check("the real tree has no dead rtl source",
       check_benches.unbuilt(check_readmemh.walked(),
                             check_readmemh.built()) == [],

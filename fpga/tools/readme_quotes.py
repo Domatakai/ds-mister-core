@@ -108,6 +108,50 @@ def missing(command, lines, quotes):
     return "README.md quotes %s, but this step printed %s" % (want, said)
 
 
+def rewrite(text, fixes):
+    """`text` with the quoted verdict under each command replaced.
+
+    `fixes` maps a command to the line a run just printed. The line it
+    replaces is the one `quoted()` reads, so a stale count is corrected
+    in place and a step's line of numbers above its verdict is left
+    alone. The document's line endings are kept as they arrive.
+    """
+    old = quoted(text)
+    out, command = [], None
+    for line in text.split("\n"):
+        said = line.strip()
+        if not said:
+            out.append(line)
+            continue
+        if said.startswith("#"):
+            if (command in fixes
+                    and said.lstrip("#").strip() == old.get(command)):
+                indent = line[:len(line) - len(line.lstrip())]
+                end = "\r" if line.endswith("\r") else ""
+                out.append("%s# %s%s" % (indent, fixes[command], end))
+            else:
+                out.append(line)
+            continue
+        if said.startswith(RUNS):
+            command = re.sub(r"\s+#.*$", "", said).rstrip("\\").strip()
+        out.append(line)
+    return "\n".join(out)
+
+
+def rewrite_file(fixes, path=None):
+    """Rewrite README.md's quotes; how many lines changed."""
+    path = path or os.path.join(ROOT, "README.md")
+    with open(path, encoding="utf-8", newline="") as handle:
+        text = handle.read()
+    new = rewrite(text, fixes)
+    if new == text:
+        return 0
+    with open(path, "w", encoding="utf-8", newline="") as handle:
+        handle.write(new)
+    return sum(1 for a, b in zip(text.split("\n"), new.split("\n"))
+               if a != b)
+
+
 def main():
     text = snippet()
     quotes = quoted(text)
