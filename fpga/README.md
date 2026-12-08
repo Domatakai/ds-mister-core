@@ -1501,33 +1501,31 @@ the caps those numbers ask for are written, and the quotes are
 corrected, so a slow host or a new case is one command. On the full
 gate this dates every row, which is the complete refresh; on `--fast`
 it dates the bench that ran and leaves the rest as they were. The
-summary says how many quoted verdicts were compared and, when a mode
-leaves benches out, how many belong to steps it did not run, and
-`--verbose` groups them -- fifty-two sims as one `vvp /tmp/tb_*` line --
-which is how a reader decides whether the full gate is worth its
-twenty-six minutes. Every
-line is flushed as its step ends and the pass closes with `time: 26
-min 04 s`, so a hooked run that is working does not read as one that
-hung.
-The guards include the
-OSD bench's own two halves in one step
-(`check_osd_align.py --rows --quick --pictures`): three frame heights
-and the enable's parity, then the picture runs -- the bar across
-the overlay's edge, the band inside it, the fill pair, the colour sweep,
-the taps ladder and the controls -- so a picture that moves against the
-overlay fails the push even when nobody runs the whole bench. The two
-halves are one entry because they are asked of the same two trees. The
-step reads its expectations out of `sys/osd.v` and records that file's
-shipped design besides -- 64 rows, the ladder at 320/640/960/1280 -- so
-a threshold that moves fails it rather than quietly moving every
-expectation with it -- the check runs before the first build, so such a
-change costs a second rather than a simulation. Its cases read that
-record rather than restating it, without starting a simulator, and the
-gate's own failure report has cases of its own. A failing suite names
-every bench that failed, with the cause lines each printed under its
-verdict, and the guard list is checked against `tools/`: every checker
-is a guard or named as a suite-only step, and every case file is a
-step, so a new one cannot sit outside the gate.
+summary says how many quoted verdicts were compared and, when a mode leaves
+benches out, how many belong to steps it did not run, and `--verbose` groups
+them -- fifty-two sims as one `vvp /tmp/tb_*` line -- which is how a reader
+decides whether the full gate is worth its twenty-six minutes. Every line is
+flushed as its step ends and the pass closes with `time: 26 min 04 s`, so a
+hooked run that is working does not read as one that hung. The guards include
+the OSD bench's own two halves in one step (`check_osd_align.py --rows --quick
+--pictures`): three frame heights and the enable's parity, then the picture
+runs -- the bar across the overlay's edge, the band inside it, the fill pair,
+the colour sweep, the taps ladder and the controls -- so a picture that moves
+against the overlay fails the push even when nobody runs the whole bench. The
+two halves are one entry because they are asked of the same two trees. The step
+reads its expectations out of `sys/osd.v` and records that file's shipped
+design besides -- 64 rows, the ladder at 320/640/960/1280 -- so a threshold
+that moves fails it rather than quietly moving every expectation with it -- the
+check runs before the first build, so such a change costs a second rather than
+a simulation. Its cases read that record rather than restating it, without
+starting a simulator, and the gate's own failure report has cases of its own. A
+failing suite names every bench that failed, with the cause lines each printed
+under its verdict, and the guard list is checked against `tools/`: every
+checker is a guard or named as a suite-only step, and every case file is a
+step, so a new one cannot sit outside the gate. A bench step ends with its
+count, so the gate prints that step's own `tree:` and `samples:` lines above
+its verdict: the digest it measured and the rows it dropped are in neither the
+verdict nor anywhere else.
 
 `python fpga/tools/selftest.py` runs those case files as one pass -- a
 line per file with its own verdict and count, then the run's verdict --
@@ -1918,23 +1916,24 @@ record, and only once the run before it measured that step off too: one slow
 run is contention, and this host measured `tb_spu` at 13.4 s and 19.2 s ten
 minutes apart. The line names the day that row was measured and how old it is,
 so a stale record says so instead of waiting for someone to measure again. The
-second sample is a scratch file beside the bench logs in `%TEMP%`, dated and
-stamped with a digest of the tree it was measured on -- the snippet, the
-sources and the checkers, not the commit pointer, so the gate that runs before
-its own commit still describes the code it ran. The record is not in it, since
-dating a row would move the digest that dates the row. A sample more than a
-week old is dropped rather than counted, and one from another tree is never the
-run before this one, since the bench may have changed with it. A row stamped
-with a commit rather than a digest is dropped as well, which is how one partial
-run leaves the file in one format: a commit never equals a tree, so keeping it
-would report `another tree` forever. A run that drops rows prints how many and
-why, so the file never shrinks without a word. Losing the file only means the
-next run is the first again. A step off its record for the first time is not
-silent: another closing line counts it with the reason it could not be
-confirmed -- `no earlier sample`, `its sample is older than a week`, `its
-sample is from another tree` -- so a run that saw something says what it is
-waiting for. The closing summary names the tree it measured (`tree: <digest>`),
-so a report can say which code the numbers belong to.
+The second sample is a scratch file beside the bench logs in `%TEMP%`, dated
+and stamped with a digest of the tree it was measured on -- the snippet, the
+sources and the scripts a step can run, not the commit pointer, so the gate
+that runs before its own commit still describes the code it ran. A case file, a
+helper called by hand and the record are not in it: none of them can move a
+step time, and dating a row would move a digest that dates the row. A sample
+more than a week old is dropped rather than counted, and one from another tree
+is never the run before this one, since the bench may have changed with it. A
+row stamped with a commit rather than a digest is dropped as well, which is how
+one partial run leaves the file in one format: a commit never equals a tree, so
+keeping it would report `another tree` forever. A run that drops rows prints
+how many, why and which, so the file never shrinks without a word. Losing the
+file only means the next run is the first again. A step off its record for the
+first time is not silent: another closing line counts it with the reason it
+could not be confirmed -- `no earlier sample`, `its sample is older than a
+week`, `its sample is from another tree` -- so a run that saw something says
+what it is waiting for. The closing summary names the tree it measured (`tree:
+<digest>`), so a report can say which code the numbers belong to.
 
 That guard is not decoration. On an 8 GB machine with a 1.75 GB pagefile the
 commit limit is under 10 GB, and a step that walks past it does not fail:

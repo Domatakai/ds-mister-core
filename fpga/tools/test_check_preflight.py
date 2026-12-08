@@ -42,6 +42,24 @@ def main():
           == ["FAIL one", "FAIL two", "step: FAIL"],
           preflight.detail(["ok", "FAIL one", "FAIL two", "step: FAIL"]))
 
+    # a bench step ends with its count, so the digest it measured and the
+    # rows it dropped are never its verdict: they are shown above it
+    suite = ["samples: 1 kept, 1 dropped (1 stamped with a commit)",
+             "     vvp /tmp/tb_vt (stamped with a commit)",
+             "tree: abc123456789", "",
+             "74 step(s), 74 passed, 0 failed"]
+    shown = printed(preflight.report, "run_benches.py", (True, suite), [])
+    check("a step's tree line is shown above its verdict",
+          any("tree: abc123456789" in line for line in shown), shown)
+    check("and the rows it dropped are shown with it",
+          any("tb_vt" in line for line in shown), shown)
+    check("and its verdict is still the last line",
+          shown[-1].startswith("ok  ") and "74 passed" in shown[-1], shown)
+    quiet = printed(preflight.report, "check_docs.py",
+                    (True, ["docs ok: 2 file(s)"]), [])
+    check("a step with no such lines prints only its verdict",
+          len(quiet) == 1, quiet)
+
     check("a cause further back is found",
           preflight.detail(["FAIL top", "ok", "ok", "ok", "step: FAIL"])
           == ["FAIL top", "step: FAIL"],

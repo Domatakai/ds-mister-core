@@ -253,7 +253,13 @@ def drift(name, secs, was, day=None, before=None):
 
 LAST = os.path.join(tempfile.gettempdir(), "benchlogs", "last_times.txt")
 SAMPLE_DAYS = 7       # a sample older than this is not the run before
-RECORDS = ("bench_times.txt",)   # the record is not code: a run dates it
+NAMED = 12            # dropped rows named under the count, then a count
+# tools no step runs: a helper a reader calls by hand, or a generator
+# whose output is already counted as RTL, cannot move a step's time, and
+# counting one would reset every sample for a change no bench can feel
+HELPERS = ("confstr_len.py", "gen_fw_default.py", "gen_save_blank.py",
+           "gen_spu_vectors.py", "memreport.py", "osd_align_model.py",
+           "quartus_log.py")
 
 
 def tree(base=None):
@@ -265,11 +271,11 @@ def tree(base=None):
     bench's time -- the Simulation snippet, the sources under `rtl/`,
     `tb/` and `sys/`, and the checkers under `tools/` -- makes an amend,
     a rebase and a run before committing all describe the same code,
-    which is what the sample is about. A checker's cases are left out:
-    a new case does not change how long a step takes, and counting them
-    would reset every sample each time one is added. The record is left
-    out for the same reason the other way round: it moves whenever a run
-    dates it, so hashing it would make every run foreign to the last.
+    which is what the sample is about. Under `tools/` only the scripts a
+    step can run are counted: a case file, a helper a reader calls by
+    hand and the record are left out, because none of them can move a
+    step's time and counting them would reset every sample for a change
+    no bench can feel.
     """
     base = base or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     digest = hashlib.sha1()
@@ -281,8 +287,9 @@ def tree(base=None):
         for dirpath, dirs, names in os.walk(os.path.join(base, folder)):
             dirs[:] = sorted(name for name in dirs if name != "__pycache__")
             for name in sorted(names):
-                if folder == "tools" and (name.startswith("test_")
-                                          or name in RECORDS):
+                if folder == "tools" and (
+                        not name.endswith(".py") or name.startswith("test_")
+                        or name in HELPERS):
                     continue
                 full = os.path.join(dirpath, name)
                 digest.update(os.path.relpath(full, base)
@@ -380,7 +387,7 @@ def keep(timing, day, stamp, path=LAST):
     counted by reason and handed back, so a run that loses samples can
     say so rather than shrinking the file quietly.
     """
-    seen, gone = {}, {}
+    seen, gone = {}, []
     for _secs, when, was, key in samples(path):
         if key in timing:
             continue          # this run measured it, so its old row is moot
@@ -388,7 +395,7 @@ def keep(timing, day, stamp, path=LAST):
         if not why and not stamped(was):
             why = "stamped with a commit"
         if why:
-            gone[why] = gone.get(why, 0) + 1
+            gone.append((key, why))
         else:
             seen[key] = (_secs, when, was)
     for key, secs in timing.items():
@@ -872,10 +879,17 @@ def main():
     if timing:
         kept, gone = keep(timing, today.isoformat(), stamp)
         if gone:
+            reasons = {}
+            for _key, why in gone:
+                reasons[why] = reasons.get(why, 0) + 1
             print("samples: %d kept, %d dropped (%s)"
-                  % (kept, sum(gone.values()),
+                  % (kept, len(gone),
                      ", ".join("%d %s" % (count, why)
-                               for why, count in sorted(gone.items()))))
+                               for why, count in sorted(reasons.items()))))
+            for key, why in gone[:NAMED]:
+                print("     %s (%s)" % (key, why))
+            if len(gone) > NAMED:
+                print("     and %d more" % (len(gone) - NAMED))
     print("tree: %s" % stamp)
     print("\n%d step(s), %d passed, %d failed%s"
           % (total, passed, failed,

@@ -300,8 +300,8 @@ def main():
           run_benches.latest(mixed).get("vvp /tmp/tb_c")
           == (3.0, "2026-12-07", MARK),
           run_benches.latest(mixed))
-    check("the drop is counted with its reason",
-          gone == {"stamped with a commit": 1}, gone)
+    check("the drop is named with its reason",
+          gone == [("vvp /tmp/tb_a", "stamped with a commit")], gone)
     check("and the rows kept are counted", kept == 2, kept)
     check("a digest is a stamp", run_benches.stamped(MARK), "")
     check("a commit is not one this version compares",
@@ -313,7 +313,7 @@ def main():
         handle.write("   45.1  2026-12-07  80858c5  vvp /tmp/tb_a\n")
     _kept, gone = run_benches.keep({"vvp /tmp/tb_a": 3.0}, "2026-12-07",
                                    MARK, again)
-    check("a step measured again is not a drop", gone == {}, gone)
+    check("a step measured again is not a drop", gone == [], gone)
     foreign = os.path.join(tempfile.mkdtemp(prefix="drift"), "foreign.txt")
     with open(foreign, "w", encoding="utf-8") as handle:
         handle.write("   45.1  2026-12-07  80858c5  vvp /tmp/tb_a\n")
@@ -341,8 +341,8 @@ def main():
           run_benches.latest(old)
           == {"vvp /tmp/tb_b": (3.0, "2026-12-07", MARK)},
           run_benches.latest(old))
-    check("and its age is the reason counted",
-          gone == {"older than a week": 1}, gone)
+    check("and its age is the reason given",
+          gone == [("vvp /tmp/tb_a", "older than a week")], gone)
     legacy = os.path.join(tempfile.mkdtemp(prefix="drift"), "old.txt")
     with open(legacy, "w", encoding="utf-8") as handle:
         handle.write("   13.0  vvp /tmp/tb_spu\n")
@@ -400,21 +400,31 @@ def main():
         handle.write(PAGE % "python tools/check_y.py")
     check("a snippet change is another tree",
           run_benches.tree(base) != second, run_benches.tree(base))
+    # under tools/ only a script a step can run counts: a case file and a
+    # helper a reader calls by hand cannot move a time, so neither is the
+    # tree however much it changes
     os.makedirs(os.path.join(base, "tools"))
-    checker = os.path.join(base, "tools", "check_x.py")
-    with open(checker, "w", encoding="utf-8") as handle:
+    step = os.path.join(base, "tools", "check_x.py")
+    with open(step, "w", encoding="utf-8") as handle:
         handle.write("print('one')\n")
+    helper = os.path.join(base, "tools", "memreport.py")
+    with open(helper, "w", encoding="utf-8") as handle:
+        handle.write("print('helper')\n")
     third = run_benches.tree(base)
     with open(os.path.join(base, "tools", "test_check_x.py"), "w",
               encoding="utf-8") as handle:
         handle.write("print('a case')\n")
     check("a new case does not move the tree",
           run_benches.tree(base) == third, run_benches.tree(base))
-    with open(checker, "w", encoding="utf-8") as handle:
+    with open(step, "w", encoding="utf-8") as handle:
         handle.write("print('two')\n")
     check("a checker change is another tree",
           run_benches.tree(base) != third, run_benches.tree(base))
     fourth = run_benches.tree(base)
+    with open(helper, "w", encoding="utf-8") as handle:
+        handle.write("print('helper two')\n")
+    check("a helper no step runs is not the tree",
+          run_benches.tree(base) == fourth, run_benches.tree(base))
     with open(os.path.join(base, "tools", "bench_times.txt"), "w",
               encoding="utf-8") as handle:
         handle.write("   12.0  2026-12-07  abc123456789  vvp /tmp/tb_x\n")

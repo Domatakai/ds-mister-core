@@ -167,9 +167,31 @@ def clock(secs):
     return "%d min %02d s" % (secs // 60, secs % 60)
 
 
+def kept(lines):
+    """A bench step's own account of the run, which its verdict leaves out.
+
+    The suite ends with a count, so `tree:` and `samples:` -- the digest
+    it measured and the rows it dropped -- are never the last line. They
+    are the two things a reader of a gate log cannot get anywhere else,
+    so they are shown above the verdict with the rows they name.
+    """
+    out, rows = [], False
+    for line in lines:
+        if line.startswith(("tree: ", "samples: ")):
+            out.append(line)
+            rows = line.startswith("samples: ")
+        elif rows and line.startswith("     "):
+            out.append(line)
+        else:
+            rows = False
+    return out
+
+
 def report(label, result, failed):
     """One guard's line, and its cause again underneath when it failed."""
     ok, lines = result
+    for line in kept(lines):
+        say(line if line.startswith("     ") else "     " + line)
     say("%s %-36s %s" % ("ok  " if ok else "FAIL", label,
                           lines[-1] if lines else "(no output)"))
     if not ok:
