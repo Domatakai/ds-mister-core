@@ -31,6 +31,10 @@ check = cases.check
 # the smallest README `snippet()` can read, for the tree cases below
 PAGE = "### Simulation\n\n```bash\n%s\n```\n"
 
+# two tree digests, so a keep() call fits on its line
+MARK = "abc123456789"
+OTHER = "def567890123"
+
 
 def dump_cases():
     """A dump lands in the tree; the step's end takes it to the temp folder."""
@@ -260,23 +264,42 @@ def main():
     # the second sample lives beside the bench logs, and a partial run adds
     # to it rather than replacing the steps it did not run
     spot = os.path.join(tempfile.mkdtemp(prefix="drift"), "last.txt")
-    run_benches.keep({"vvp /tmp/tb_a": 45.1}, "2026-12-07", "abc1234", spot)
-    check("the last run's seconds are kept with day and commit",
+    run_benches.keep({"vvp /tmp/tb_a": 45.1}, "2026-12-07", MARK, spot)
+    check("the last run's seconds are kept with day and tree",
           run_benches.latest(spot)
-          == {"vvp /tmp/tb_a": (45.1, "2026-12-07", "abc1234")},
+          == {"vvp /tmp/tb_a": (45.1, "2026-12-07", MARK)},
           run_benches.latest(spot))
-    run_benches.keep({"vvp /tmp/tb_b": 2.0}, "2026-12-07", "abc1234", spot)
+    run_benches.keep({"vvp /tmp/tb_b": 2.0}, "2026-12-07", MARK, spot)
     check("a partial run adds to them",
           run_benches.latest(spot)
-          == {"vvp /tmp/tb_a": (45.1, "2026-12-07", "abc1234"),
-              "vvp /tmp/tb_b": (2.0, "2026-12-07", "abc1234")},
+          == {"vvp /tmp/tb_a": (45.1, "2026-12-07", MARK),
+              "vvp /tmp/tb_b": (2.0, "2026-12-07", MARK)},
           run_benches.latest(spot))
-    run_benches.keep({"vvp /tmp/tb_a": 13.4}, "2026-12-07", "def5678", spot)
+    run_benches.keep({"vvp /tmp/tb_a": 13.4}, "2026-12-07", OTHER, spot)
     check("and a step measured again replaces its own",
           run_benches.latest(spot)["vvp /tmp/tb_a"]
-          == (13.4, "2026-12-07", "def5678"), run_benches.latest(spot))
+          == (13.4, "2026-12-07", OTHER), run_benches.latest(spot))
     check("a file that is not there is not an error",
           run_benches.latest(spot + ".gone") == {}, "")
+    # rows written before the stamp was a digest carry a commit instead,
+    # and a commit never equals a tree: one partial run drops them rather
+    # than leaving the file in two formats at once
+    mixed = os.path.join(tempfile.mkdtemp(prefix="drift"), "mixed.txt")
+    with open(mixed, "w", encoding="utf-8") as handle:
+        handle.write("   45.1  2026-12-07  80858c5  vvp /tmp/tb_a\n")
+        handle.write("   12.0  2026-12-07  -  vvp /tmp/tb_b\n")
+    run_benches.keep({"vvp /tmp/tb_c": 3.0}, "2026-12-07",
+                     MARK, mixed)
+    check("a row stamped with a commit is dropped, not carried",
+          "vvp /tmp/tb_a" not in run_benches.latest(mixed),
+          sorted(run_benches.latest(mixed)))
+    check("a row with no tree on it survives the clean-up",
+          run_benches.latest(mixed).get("vvp /tmp/tb_b")
+          == (12.0, "2026-12-07", "-"), run_benches.latest(mixed))
+    check("and the run that did it is written",
+          run_benches.latest(mixed).get("vvp /tmp/tb_c")
+          == (3.0, "2026-12-07", MARK),
+          run_benches.latest(mixed))
     # a sample carries its day, and one older than a week is not the run
     # before: it was a different machine, and confirms nothing
     now = datetime.date(2026, 12, 8)
@@ -288,7 +311,7 @@ def main():
           not run_benches.fresh("") and not run_benches.fresh("yesterday"),
           "")
     old = os.path.join(tempfile.mkdtemp(prefix="drift"), "stale.txt")
-    run_benches.keep({"vvp /tmp/tb_a": 45.1}, "2026-01-01", "abc1234", old)
+    run_benches.keep({"vvp /tmp/tb_a": 45.1}, "2026-01-01", MARK, old)
     check("a sample too old to confirm is not written",
           run_benches.latest(old) == {}, run_benches.latest(old))
     legacy = os.path.join(tempfile.mkdtemp(prefix="drift"), "old.txt")
@@ -302,24 +325,24 @@ def main():
     # change would confirm a move the change itself made, and the closing
     # line names which of the three reasons applies
     check("a sample from this commit and this week confirms",
-          run_benches.confirm((45.0, "2026-12-07", "abc1234"), now,
-                              "abc1234") == "", "")
+          run_benches.confirm((45.0, "2026-12-07", MARK), now,
+                              MARK) == "", "")
     check("one from another tree does not",
           "another tree" in run_benches.confirm(
-              (45.0, "2026-12-07", "abc1234"), now, "def5678"),
-          run_benches.confirm((45.0, "2026-12-07", "abc1234"), now,
-                              "def5678"))
+              (45.0, "2026-12-07", MARK), now, OTHER),
+          run_benches.confirm((45.0, "2026-12-07", MARK), now,
+                              OTHER))
     check("one older than a week does not",
           "older than a week" in run_benches.confirm(
-              (45.0, "2026-11-01", "abc1234"), now, "abc1234"),
-          run_benches.confirm((45.0, "2026-11-01", "abc1234"), now,
-                              "abc1234"))
+              (45.0, "2026-11-01", MARK), now, MARK),
+          run_benches.confirm((45.0, "2026-11-01", MARK), now,
+                              MARK))
     check("a missing one is named as missing",
-          run_benches.confirm(None, now, "abc1234") == "no earlier sample",
-          run_benches.confirm(None, now, "abc1234"))
+          run_benches.confirm(None, now, MARK) == "no earlier sample",
+          run_benches.confirm(None, now, MARK))
     check("a sample with no tree on it still confirms",
           run_benches.confirm((45.0, "2026-12-07", "-"), now,
-                              "abc1234") == "", "")
+                              MARK) == "", "")
 
     # the stamp is the tree that ran, not the commit pointer: a gate that
     # measures a full pass usually runs before its own commit
@@ -362,6 +385,12 @@ def main():
         handle.write("print('two')\n")
     check("a checker change is another tree",
           run_benches.tree(base) != third, run_benches.tree(base))
+    fourth = run_benches.tree(base)
+    with open(os.path.join(base, "tools", "bench_times.txt"), "w",
+              encoding="utf-8") as handle:
+        handle.write("   12.0  2026-12-07  abc123456789  vvp /tmp/tb_x\n")
+    check("the record is not the tree: dating a row moves nothing",
+          run_benches.tree(base) == fourth, run_benches.tree(base))
 
     # a partial refresh keeps every other row, its day included: one-bench
     # runs used to re-date the whole record

@@ -266,7 +266,9 @@ def tree(base=None):
     a rebase and a run before committing all describe the same code,
     which is what the sample is about. A checker's cases are left out:
     a new case does not change how long a step takes, and counting them
-    would reset every sample each time one is added.
+    would reset every sample each time one is added. The record is left
+    out for the same reason the other way round: it moves whenever a run
+    dates it, so hashing it would make every run foreign to the last.
     """
     base = base or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     digest = hashlib.sha1()
@@ -278,7 +280,8 @@ def tree(base=None):
         for dirpath, dirs, names in os.walk(os.path.join(base, folder)):
             dirs[:] = sorted(name for name in dirs if name != "__pycache__")
             for name in sorted(names):
-                if folder == "tools" and name.startswith("test_"):
+                if folder == "tools" and (name.startswith("test_")
+                                          or name.endswith(".txt")):
                     continue
                 full = os.path.join(dirpath, name)
                 digest.update(os.path.relpath(full, base)
@@ -338,6 +341,17 @@ def latest(path=LAST):
     return out
 
 
+def comparable(stamp):
+    """Whether a row's stamp can be compared with a tree digest at all.
+
+    Rows written before the stamp was a digest carry a commit instead,
+    and a commit can never equal a tree: carrying one would mean that
+    step reports `another tree` on every drift, which is the same as
+    having no sample, only noisier.
+    """
+    return stamp == "-" or re.fullmatch(r"[0-9a-f]{12}", stamp) is not None
+
+
 def keep(timing, day, stamp, path=LAST):
     """Add this run's seconds, dated and stamped, to the last ones.
 
@@ -346,6 +360,8 @@ def keep(timing, day, stamp, path=LAST):
     first sample again. A sample older than `SAMPLE_DAYS` is dropped as
     the file is written: it can neither confirm nor deny a move, and to
     keep it would be to keep a number this machine cannot stand behind.
+    A row whose stamp is not a digest is dropped as well, so one partial
+    run leaves the file in one format instead of two.
     """
     seen = latest(path)
     for key, secs in timing.items():
@@ -357,7 +373,7 @@ def keep(timing, day, stamp, path=LAST):
                      "# which only speaks for its own tree\n")
         for key in sorted(seen):
             secs, when, was = seen[key]
-            if fresh(when):
+            if fresh(when) and comparable(was):
                 handle.write("%7.1f  %s  %s  %s\n" % (secs, when, was, key))
 
 
