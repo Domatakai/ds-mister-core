@@ -231,19 +231,47 @@ def main():
     # a step may wander: more than a quarter and more than a few seconds
     # says the record is stale, and less does not
     check("a step within a quarter of its record is quiet",
-          run_benches.drift("tb_a", 33.5, 32.9) == "", "")
+          run_benches.drift("tb_a", 33.5, 32.9, before=33.0) == "", "")
     check("a step far off its record is reported",
           "33.5 s recorded, 45.1 s now" in
-          run_benches.drift("tb_a", 45.1, 33.5),
-          run_benches.drift("tb_a", 45.1, 33.5))
+          run_benches.drift("tb_a", 45.1, 33.5, before=44.0),
+          run_benches.drift("tb_a", 45.1, 33.5, before=44.0))
     check("a tiny step that doubled is quiet",
-          run_benches.drift("tb_b", 0.8, 0.4) == "", "")
+          run_benches.drift("tb_b", 0.8, 0.4, before=0.9) == "", "")
     check("a step with no recorded time is quiet",
-          run_benches.drift("tb_c", 12.0, None) == "", "")
+          run_benches.drift("tb_c", 12.0, None, before=11.0) == "", "")
+    # one run outside the band is contention: this host measured one bench
+    # at 13.4 s and 19.2 s ten minutes apart with nothing changed
+    check("one noisy run is not a move",
+          run_benches.drift("tb_a", 45.1, 33.5, before=33.2) == "", "")
+    check("a second run outside the band is",
+          "after 44.0 s" in run_benches.drift("tb_a", 45.1, 33.5,
+                                              before=44.0),
+          run_benches.drift("tb_a", 45.1, 33.5, before=44.0))
+    check("the first run of a step is never a move",
+          run_benches.drift("tb_a", 45.1, 33.5) == "", "")
     check("a drifted step names the day its record was measured",
           "recorded on 2026-12-04" in
-          run_benches.drift("tb_a", 45.1, 33.5, "2026-12-04"),
-          run_benches.drift("tb_a", 45.1, 33.5, "2026-12-04"))
+          run_benches.drift("tb_a", 45.1, 33.5, "2026-12-04", 44.0),
+          run_benches.drift("tb_a", 45.1, 33.5, "2026-12-04", 44.0))
+    # the second sample lives beside the bench logs, and a partial run adds
+    # to it rather than replacing the steps it did not run
+    where = os.path.join(tempfile.mkdtemp(prefix="drift"), "last.txt")
+    run_benches.keep({"vvp /tmp/tb_a": 45.1}, where)
+    check("the last run's seconds are kept",
+          run_benches.latest(where) == {"vvp /tmp/tb_a": 45.1},
+          run_benches.latest(where))
+    run_benches.keep({"vvp /tmp/tb_b": 2.0}, where)
+    check("a partial run adds to them",
+          run_benches.latest(where)
+          == {"vvp /tmp/tb_a": 45.1, "vvp /tmp/tb_b": 2.0},
+          run_benches.latest(where))
+    run_benches.keep({"vvp /tmp/tb_a": 13.4}, where)
+    check("and a step measured again replaces its own",
+          run_benches.latest(where)["vvp /tmp/tb_a"] == 13.4,
+          run_benches.latest(where))
+    check("a file that is not there is not an error",
+          run_benches.latest(where + ".gone") == {}, "")
 
     # a partial refresh keeps every other row, its day included: one-bench
     # runs used to re-date the whole record

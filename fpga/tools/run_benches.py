@@ -216,24 +216,75 @@ DRIFT = 0.25          # a step this far off its record is worth a line
 DRIFT_FLOOR = 5.0     # ... and this many seconds, so tiny steps stay quiet
 
 
-def drift(name, secs, was, day=None):
+def outside(secs, was):
+    """True when a measurement is past the band a drift line uses.
+
+    More than a quarter and more than a few seconds: below that is the
+    noise of a shared machine, above it is a step that moved. A missing
+    measurement on either side is not a move: there is nothing to be off.
+    """
+    if secs is None or was is None:
+        return False
+    moved = abs(secs - was)
+    return moved >= DRIFT_FLOOR and moved > DRIFT * was
+
+
+def drift(name, secs, was, day=None, before=None):
     """A line when a run is far off its recorded time, '' when it is near.
 
-    The record is a measurement from an earlier run on a shared machine,
-    so a step may wander without anything having changed. More than a
-    quarter and more than a few seconds is no longer noise: the record is
-    stale, and refreshing it is a command. The row's own day is named
-    when it has one: an old number and a fresh one are different things
-    to chase.
+    The record is one measurement from an earlier run on a shared
+    machine, and this host measured one bench at 13.4 s and 19.2 s ten
+    minutes apart without anything changing. So one run outside the band
+    is not a move: the record is called stale only when this run and the
+    one before it are both outside it, and a contention spike prints
+    nothing. The row's own day is named when it has one, because an old
+    number and a fresh one are different things to chase.
     """
-    if was is None:
-        return ""
-    moved = abs(secs - was)
-    if moved < DRIFT_FLOOR or moved <= DRIFT * was:
+    if not outside(secs, was) or not outside(before, was):
         return ""
     when = aged(day)
-    return "drift %s: %.1f s recorded%s, %.1f s now" % (
-        name, was, " on " + when if when else "", secs)
+    return "drift %s: %.1f s recorded%s, %.1f s now after %.1f s" % (
+        name, was, " on " + when if when else "", secs, before)
+
+
+LAST = os.path.join(tempfile.gettempdir(), "benchlogs", "last_times.txt")
+
+
+def latest(path=LAST):
+    """The seconds each step took on its most recent run, by command key.
+
+    A drift line needs two samples and the record holds one, so the last
+    measurement is kept beside the bench logs: this machine's scratch
+    state, not the tree's. A missing file only means the next run is the
+    first sample.
+    """
+    out = {}
+    if not os.path.exists(path):
+        return out
+    with open(path, encoding="utf-8", errors="replace") as handle:
+        for line in handle:
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            secs, key = line.split(None, 1)
+            out[key.strip()] = float(secs)
+    return out
+
+
+def keep(timing, path=LAST):
+    """Add this run's seconds to the last ones, for the next comparison.
+
+    A partial run updates only the steps it ran: overwriting the file
+    with one bench's number would make every other step's next run its
+    first sample again.
+    """
+    seen = latest(path)
+    seen.update(timing)
+    with open(path, "w", encoding="utf-8", newline="\n") as handle:
+        handle.write("# seconds per step on its most recent run, for the\n"
+                     "# drift line's second sample\n")
+        for key in sorted(seen):
+            handle.write("%7.1f  %s\n" % (seen[key], key))
 
 
 def merge(named, recorded, fresh, day):
@@ -570,6 +621,7 @@ def main():
         return 0
     quotes = readme_quotes.quoted(readme_quotes.snippet())
     recorded = {key: (secs, day) for secs, day, key in rows()}
+    before = latest()
     total, failed, passed, over = 0, 0, 0, 0
     timing, late = {}, []
     if a.only:
@@ -618,14 +670,15 @@ def main():
             print("     over cap: %d s allowed, and the step did not"
                   " finish; rerun it, or raise its cap" % limit)
         secs = c.seconds + (r.seconds if r is not None else 0)
+        key = key_of(run or cc)
         if a.measure or a.write_times:
             print("time %-22s %7.1f" % (name, secs))
-            if a.write_times and good:
-                # a step that failed measured the failure, not the bench
-                timing[key_of(run or cc)] = secs
+        if good:
+            # a step that failed measured the failure, not the bench
+            timing[key] = secs
         if good and not a.write_times:
-            was, on = recorded.get(key_of(run or cc), (None, None))
-            trouble = drift(name, secs, was, on)
+            was, on = recorded.get(key, (None, None))
+            trouble = drift(name, secs, was, on, before.get(key))
             if trouble:
                 late.append(name)
                 print("     " + trouble)
@@ -672,6 +725,8 @@ def main():
     if not a.write_times and late:
         print("drift: %d step(s) off the record (%s); refresh it with"
               " --write-times" % (len(late), ", ".join(late)))
+    if timing:
+        keep(timing)
     return 0 if failed == 0 and total else 1
 
 

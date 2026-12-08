@@ -96,6 +96,15 @@ def main():
     check("a passing step prints one line", len(out) == 1, out)
     check("and records nothing", not failed, failed)
 
+    # a pass says how long it took: a silent twenty-six minutes in a push
+    # hook looks like a hung push
+    check("a short pass is counted in seconds",
+          preflight.clock(41) == "41 s", preflight.clock(41))
+    check("a longer one in minutes and seconds",
+          preflight.clock(64) == "1 min 04 s"
+          and preflight.clock(1564.4) == "26 min 04 s",
+          preflight.clock(1564.4))
+
     # a gate of file readers never compiles an RTL file, so both lighter
     # modes keep benches; the whole suite stays behind the largest one
     check("the full gate runs the whole bench suite",

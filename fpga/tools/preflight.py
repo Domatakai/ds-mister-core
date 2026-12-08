@@ -20,17 +20,20 @@ Installing it as this repository's pre-push hook:
 
 The hook is local and is not committed; the suite it runs is the one the
 documentation quotes, so a push cannot silently carry a stale figure or a
-bench nobody compiles. `--fix-quotes` writes the line a step printed back
-into the transcript instead of failing on it, which is what a case count
-that moved needs: the run that disproved the quote is the run that can
-correct it. `--refresh` is that write-back whole: the record, the caps
-and the quotes, from the run that measured them, so a slow host or a new
-case is one command rather than three.
+bench nobody compiles. Every line it prints is flushed, because a hook's
+output is a pipe: a silent twenty-six minutes looks like a hung push.
+`--fix-quotes` writes the line a step printed back into the transcript
+instead of failing on it, which is what a case count that moved needs:
+the run that disproved the quote is the run that can correct it.
+`--refresh` is that write-back whole: the record, the caps and the
+quotes, from the run that measured them, so a slow host or a new case is
+one command rather than three.
 """
 
 import os
 import subprocess
 import sys
+import time
 
 import readme_quotes
 import run_benches
@@ -142,14 +145,34 @@ def detail(lines):
     return [cause, lines[-1]] if cause else lines[-2:]
 
 
+def say(line=""):
+    """Print one line and flush it.
+
+    The gate runs as a hook, so its output goes to a pipe or a file and
+    not to a terminal, and Python buffers that. A full pass then said
+    nothing for the twenty-six minutes it took: the only sign of progress
+    was the log files the suite writes. One flushed line per step is the
+    report, and a reader of a redirected run gets it as it happens.
+    """
+    print(line, flush=True)
+
+
+def clock(secs):
+    """How long a pass took: `41 s`, or `26 min 04 s`."""
+    secs = int(round(secs))
+    if secs < 60:
+        return "%d s" % secs
+    return "%d min %02d s" % (secs // 60, secs % 60)
+
+
 def report(label, result, failed):
     """One guard's line, and its cause again underneath when it failed."""
     ok, lines = result
-    print("%s %-36s %s" % ("ok  " if ok else "FAIL", label,
-                           lines[-1] if lines else "(no output)"))
+    say("%s %-36s %s" % ("ok  " if ok else "FAIL", label,
+                          lines[-1] if lines else "(no output)"))
     if not ok:
         for line in detail(lines)[:-1]:
-            print("     %s" % line)
+            say("     %s" % line)
         failed.append(label)
 
 
@@ -268,7 +291,9 @@ def main():
     quotes = readme_quotes.quoted(snippet)
     doubles = readme_quotes.doubled(snippet)
     failed, stale, fixes = [], [], {}
-    for label, args in plan(which, refresh):
+    steps = plan(which, refresh)
+    began = time.monotonic()
+    for label, args in steps:
         result = run(args)
         report(label, result, failed)
         command = command_of(args)
@@ -276,36 +301,40 @@ def main():
             trouble = readme_quotes.missing(command, result[1], quotes)
             if trouble and fix and result[1]:
                 fixes[command] = result[1][-1]
-                print("     quote updated: %s" % result[1][-1])
+                say("     quote updated: %s" % result[1][-1])
             elif trouble:
                 stale.append(trouble)
     for command in sorted(doubles):
-        print("     %s quotes %d verdicts: %s"
-              % (command, len(doubles[command]),
-                 ", ".join(doubles[command])))
+        say("     %s quotes %d verdicts: %s"
+            % (command, len(doubles[command]),
+               ", ".join(doubles[command])))
     if fixes:
         readme_quotes.rewrite_file(fixes, os.path.join(ROOT, "README.md"))
-        print("     %d quote(s) rewritten in README.md" % len(fixes))
+        say("     %d quote(s) rewritten in README.md" % len(fixes))
     for trouble in stale:
-        print("     " + trouble)
+        say("     " + trouble)
     seen = compared(which)
     unread = [command for command in quotes if command not in seen]
-    print("readme: %d of %d quoted verdict(s) checked, %d stale, %d doubled"
-          % (sum(1 for command in quotes if command in seen), len(quotes),
-             len(stale), len(doubles)))
+    say("readme: %d of %d quoted verdict(s) checked, %d stale, %d doubled"
+        % (sum(1 for command in quotes if command in seen), len(quotes),
+           len(stale), len(doubles)))
     if unread:
-        print("not compared: %d quoted verdict(s) belong to step(s) %s did"
-              " not run" % (len(unread), GATES[which]))
+        say("not compared: %d quoted verdict(s) belong to step(s) %s did"
+            " not run" % (len(unread), GATES[which]))
     if refresh:
-        print("refresh: the record and the caps were written by this run")
+        say("refresh: the record and the caps were written by this run")
+    # a pass that says how long it took cannot read as hung, which is what
+    # a silent twenty-six minutes in a push hook looks like
+    say("time: %s for %d step(s)" % (clock(time.monotonic() - began),
+                                     len(steps)))
     if stale:
         failed.append("README.md counts")
     if doubles:
         failed.append("README.md double quotes")
     if failed:
-        print("\npreflight: FAIL (%s)" % ", ".join(failed))
+        say("\npreflight: FAIL (%s)" % ", ".join(failed))
         return 1
-    print("\npreflight: PASS%s" % PASSES[which])
+    say("\npreflight: PASS%s" % PASSES[which])
     return 0
 
 

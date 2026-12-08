@@ -1498,9 +1498,14 @@ writes it back, so the correction comes from the run rather than from
 a reader comparing two files. `--refresh` is that write-back whole:
 the gate runs as usual, the record is dated with the rows it measured,
 the caps those numbers ask for are written, and the quotes are
-corrected, so a slow host or a new case is one command. The summary
-says how many quoted verdicts were compared and, when a mode leaves
-benches out, how many belong to steps it did not run.
+corrected, so a slow host or a new case is one command. On the full
+gate this dates every row, which is the complete refresh; on `--fast`
+it dates the bench that ran and leaves the rest as they were. The
+summary says how many quoted verdicts were compared and, when a mode
+leaves benches out, how many belong to steps it did not run. Every
+line is flushed as its step ends and the pass closes with `time: 26
+min 04 s`, so a hooked run that is working does not read as one that
+hung.
 The guards include the
 OSD bench's own two halves in one step
 (`check_osd_align.py --rows --quick --pictures`): three frame heights
@@ -1909,9 +1914,13 @@ steps its substrings matched before it starts, since `--only tb_sc` also
 runs `tb_sclk`. A step killed by its own cap prints `SLOW` rather than
 `FAIL`: it did not finish, but nothing in it failed, and the line says
 how long it was allowed. A normal run prints `drift` under any step more
-than a quarter and 5 s off its record, naming the day that row was
-measured and how old it is, so a stale record says so instead of waiting
-for someone to measure again.
+than a quarter and 5 s off its record, and only once the run before it
+measured that step off too: one slow run is contention, and this host
+measured `tb_spu` at 13.4 s and 19.2 s ten minutes apart. The line names
+the day that row was measured and how old it is, so a stale record says
+so instead of waiting for someone to measure again. The second sample
+is a scratch file beside the bench logs in `%TEMP%`, and losing it only
+means the next run is the first one again.
 
 That guard is not decoration. On an 8 GB machine with a 1.75 GB pagefile the
 commit limit is under 10 GB, and a step that walks past it does not fail:
