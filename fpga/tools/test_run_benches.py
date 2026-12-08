@@ -257,21 +257,42 @@ def main():
     # the second sample lives beside the bench logs, and a partial run adds
     # to it rather than replacing the steps it did not run
     where = os.path.join(tempfile.mkdtemp(prefix="drift"), "last.txt")
-    run_benches.keep({"vvp /tmp/tb_a": 45.1}, where)
-    check("the last run's seconds are kept",
-          run_benches.latest(where) == {"vvp /tmp/tb_a": 45.1},
+    run_benches.keep({"vvp /tmp/tb_a": 45.1}, "2026-12-07", where)
+    check("the last run's seconds are kept with their day",
+          run_benches.latest(where)
+          == {"vvp /tmp/tb_a": (45.1, "2026-12-07")},
           run_benches.latest(where))
-    run_benches.keep({"vvp /tmp/tb_b": 2.0}, where)
+    run_benches.keep({"vvp /tmp/tb_b": 2.0}, "2026-12-07", where)
     check("a partial run adds to them",
           run_benches.latest(where)
-          == {"vvp /tmp/tb_a": 45.1, "vvp /tmp/tb_b": 2.0},
+          == {"vvp /tmp/tb_a": (45.1, "2026-12-07"),
+              "vvp /tmp/tb_b": (2.0, "2026-12-07")},
           run_benches.latest(where))
-    run_benches.keep({"vvp /tmp/tb_a": 13.4}, where)
+    run_benches.keep({"vvp /tmp/tb_a": 13.4}, "2026-12-07", where)
     check("and a step measured again replaces its own",
-          run_benches.latest(where)["vvp /tmp/tb_a"] == 13.4,
-          run_benches.latest(where))
+          run_benches.latest(where)["vvp /tmp/tb_a"]
+          == (13.4, "2026-12-07"), run_benches.latest(where))
     check("a file that is not there is not an error",
           run_benches.latest(where + ".gone") == {}, "")
+    # a sample carries its day, and one older than a week is not the run
+    # before: it was a different machine, and confirms nothing
+    now = datetime.date(2026, 12, 8)
+    check("a sample is fresh within the week",
+          run_benches.fresh("2026-12-06", now)
+          and not run_benches.fresh("2026-11-01", now),
+          run_benches.fresh("2026-11-01", now))
+    check("an undated sample is not fresh",
+          not run_benches.fresh("") and not run_benches.fresh("yesterday"),
+          "")
+    old = os.path.join(tempfile.mkdtemp(prefix="drift"), "stale.txt")
+    run_benches.keep({"vvp /tmp/tb_a": 45.1}, "2026-01-01", old)
+    check("a sample too old to confirm is not written",
+          run_benches.latest(old) == {}, run_benches.latest(old))
+    legacy = os.path.join(tempfile.mkdtemp(prefix="drift"), "old.txt")
+    with open(legacy, "w", encoding="utf-8") as handle:
+        handle.write("   13.0  vvp /tmp/tb_spu\n")
+    check("a line with no day is dropped, not misread",
+          run_benches.latest(legacy) == {}, run_benches.latest(legacy))
 
     # a partial refresh keeps every other row, its day included: one-bench
     # runs used to re-date the whole record

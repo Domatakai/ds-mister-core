@@ -36,8 +36,11 @@ moving a step in the snippet cannot hand its number to another. A cap has
 to leave twice its recorded time, and the cases fail when a cap and the
 record disagree. `--only <name> --write-times` refreshes just the rows
 it ran, each with the day it was measured, and a normal run prints
-`drift` under a step that is well off its record. A run narrowed with
-`--only` names the steps its substrings matched before it starts, since
+`drift` under a step that is well off its record -- but only once the
+run before it agrees, since one slow run is contention. A step off only
+once is counted in a closing line rather than left silent. A run
+narrowed with `--only` names the steps its substrings matched before it
+starts, since
 one substring can match several, and a step killed by its own cap says
 `SLOW` rather than `FAIL`: it did not finish, but nothing in it failed.
 `--write-caps` writes the `# cap N` the record asks for into the
@@ -248,15 +251,35 @@ def drift(name, secs, was, day=None, before=None):
 
 
 LAST = os.path.join(tempfile.gettempdir(), "benchlogs", "last_times.txt")
+SAMPLE_DAYS = 7       # a sample older than this is not the run before
+
+
+def fresh(day, today=None):
+    """True when a sample's day can still stand as the run before.
+
+    The two-sample rule compares a run with the run before it, and a
+    sample from last month is a different machine. A week covers a bench
+    measured weekly; a sample older than that cannot vouch for the run
+    after it, so it is dropped rather than counted.
+    """
+    if not day:
+        return False
+    try:
+        then = datetime.date.fromisoformat(day)
+    except ValueError:
+        return False
+    today = today or datetime.date.today()
+    return (today - then).days <= SAMPLE_DAYS
 
 
 def latest(path=LAST):
-    """The seconds each step took on its most recent run, by command key.
+    """The seconds and day each step took on its most recent run.
 
     A drift line needs two samples and the record holds one, so the last
     measurement is kept beside the bench logs: this machine's scratch
     state, not the tree's. A missing file only means the next run is the
-    first sample.
+    first sample, and a line this version cannot read -- an older file
+    with no day on it -- is dropped for the same reason.
     """
     out = {}
     if not os.path.exists(path):
@@ -266,28 +289,40 @@ def latest(path=LAST):
             line = line.strip()
             if not line or line.startswith("#"):
                 continue
-            secs, key = line.split(None, 1)
-            out[key.strip()] = float(secs)
+            try:
+                secs, day, key = line.split(None, 2)
+                # the day is what makes the line a sample: `13.0  vvp
+                # /tmp/tb_spu` would otherwise read "vvp" as its day
+                datetime.date.fromisoformat(day)
+            except ValueError:
+                continue
+            out[key.strip()] = (float(secs), day)
     return out
 
 
-def keep(timing, path=LAST):
-    """Add this run's seconds to the last ones, for the next comparison.
+def keep(timing, day, path=LAST):
+    """Add this run's seconds, dated, to the last ones for the next check.
 
     A partial run updates only the steps it ran: overwriting the file
     with one bench's number would make every other step's next run its
-    first sample again.
+    first sample again. A sample older than `SAMPLE_DAYS` is dropped as
+    the file is written, so what is kept is always usable as the run
+    before the next one.
     """
     seen = latest(path)
-    seen.update(timing)
+    for key, secs in timing.items():
+        seen[key] = (secs, day)
     with open(path, "w", encoding="utf-8", newline="\n") as handle:
-        handle.write("# seconds per step on its most recent run, for the\n"
-                     "# drift line's second sample\n")
+        handle.write("# seconds per step on its most recent run, with the\n"
+                     "# day it was measured: the drift line's second\n"
+                     "# sample, and a week is as old as one may be\n")
         for key in sorted(seen):
-            handle.write("%7.1f  %s\n" % (seen[key], key))
+            secs, when = seen[key]
+            if fresh(when):
+                handle.write("%7.1f  %s  %s\n" % (secs, when, key))
 
 
-def merge(named, recorded, fresh, day):
+def merge(named, recorded, timed, day):
     """The record's rows: fresh numbers where measured, the rest kept.
 
     A partial refresh names one step and has to leave every other row
@@ -301,8 +336,8 @@ def merge(named, recorded, fresh, day):
     keys = [key_of(run or cc) for _, cc, run in named]
     table, missing = [], []
     for (name, _cc, _run), key in zip(named, keys):
-        if key in fresh:
-            table.append((fresh[key], day, key))
+        if key in timed:
+            table.append((timed[key], day, key))
         elif key in recorded:
             secs, was = recorded[key]
             table.append((secs, was, key))
@@ -623,7 +658,7 @@ def main():
     recorded = {key: (secs, day) for secs, day, key in rows()}
     before = latest()
     total, failed, passed, over = 0, 0, 0, 0
-    timing, late = {}, []
+    timing, late, once = {}, [], []
     if a.only:
         # before the first compile: a refresh writes every row it ran
         names = matched(named, a.only)
@@ -678,10 +713,16 @@ def main():
             timing[key] = secs
         if good and not a.write_times:
             was, on = recorded.get(key, (None, None))
-            trouble = drift(name, secs, was, on, before.get(key))
+            seen = before.get(key)
+            was_before = seen[0] if seen and fresh(seen[1]) else None
+            trouble = drift(name, secs, was, on, was_before)
             if trouble:
                 late.append(name)
                 print("     " + trouble)
+            elif outside(secs, was):
+                # off the record once: the closing line says so, or the
+                # run looks like it found nothing at all
+                once.append(name)
         for vname, v in vs:
             print("     %s %s" % (vname, v))
         if said and not timed:
@@ -714,19 +755,22 @@ def main():
         print("times written: %d step(s) to %s (%d refreshed%s)"
               % (len(table), TIMES, len(timing),
                  ", %d dropped" % dropped if dropped else ""))
-    # the write-back comes before the closing line: the suite's summary is
-    # what a caller reads as the step's verdict, so nothing printed after
-    # it can take that place
+    # the write-back and the drift notes come before the closing line: the
+    # suite's summary is what a caller reads as the step's verdict, so
+    # nothing printed after it can take that place
     if a.write_caps:
         wrote_caps(named)
-    print("\n%d step(s), %d passed, %d failed%s"
-          % (total, passed, failed,
-             ", %d over cap" % over if over else ""))
     if not a.write_times and late:
         print("drift: %d step(s) off the record (%s); refresh it with"
               " --write-times" % (len(late), ", ".join(late)))
+    if not a.write_times and once:
+        print("drift: %d step(s) off once and not confirmed (%s); a second"
+              " run decides it" % (len(once), ", ".join(once)))
+    print("\n%d step(s), %d passed, %d failed%s"
+          % (total, passed, failed,
+             ", %d over cap" % over if over else ""))
     if timing:
-        keep(timing)
+        keep(timing, datetime.date.today().isoformat())
     return 0 if failed == 0 and total else 1
 
 
