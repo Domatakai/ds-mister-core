@@ -174,6 +174,8 @@ def main():
           and not preflight.fix_quotes(["--fast"]), "")
     check("--refresh is not a gate size",
           preflight.mode(["--refresh"]) == "full", "")
+    check("--verbose is not a gate size",
+          preflight.mode(["--fast", "--verbose"]) == "fast", "")
     check("a refresh keeps the steps its mode runs",
           [a for _l, a in preflight.plan("fast", True)][:-1]
           == [a for _l, a in preflight.plan("fast")][:-1]
@@ -199,8 +201,9 @@ def main():
     check("a quoted step outside the mode has no comparison",
           any(c not in seen for c in quotes), len(quotes))
     check("the full gate compares every quoted command",
-          not [c for c in quotes if c not in preflight.compared("full")],
-          len(quotes))
+          preflight.unread("full") == [], len(preflight.unread("full")))
+    check("a lighter gate has verdicts to name on request",
+          len(preflight.unread("fast")) > 0, len(preflight.unread("fast")))
 
     # the guard list is the gate, so a file it does not name is a case or a
     # checker that runs in no gate at all: the two lists have to cover the

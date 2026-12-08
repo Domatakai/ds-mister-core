@@ -12,6 +12,8 @@ has iverilog. Three modes, and every one of them compiles something:
   python tools/preflight.py --fast --refresh   # and write back what this
                                                # run measured: the record,
                                                # the caps and the quotes
+  python tools/preflight.py --fast --verbose   # and name the verdicts
+                                               # the mode did not compare
 
 Installing it as this repository's pre-push hook:
 
@@ -275,6 +277,18 @@ def compared(which):
     return keys | suite_quotes(which)
 
 
+def unread(which):
+    """The quoted commands this gate leaves out, in transcript order.
+
+    The count is what tells a reader the gate did not look at the whole
+    transcript; the names are what decides whether the full gate is worth
+    the time it takes, so `--verbose` prints them.
+    """
+    seen = compared(which)
+    quotes = readme_quotes.quoted(readme_quotes.snippet(ROOT))
+    return [command for command in quotes if command not in seen]
+
+
 def main():
     """Every step, and the README's own count for each one that has one.
 
@@ -287,6 +301,7 @@ def main():
     which = mode(argv)
     fix = fix_quotes(argv)
     refresh = refreshing(argv)
+    verbose = "--verbose" in argv
     snippet = readme_quotes.snippet(ROOT)
     quotes = readme_quotes.quoted(snippet)
     doubles = readme_quotes.doubled(snippet)
@@ -314,13 +329,16 @@ def main():
     for trouble in stale:
         say("     " + trouble)
     seen = compared(which)
-    unread = [command for command in quotes if command not in seen]
+    left = unread(which)
     say("readme: %d of %d quoted verdict(s) checked, %d stale, %d doubled"
         % (sum(1 for command in quotes if command in seen), len(quotes),
            len(stale), len(doubles)))
-    if unread:
+    if left:
         say("not compared: %d quoted verdict(s) belong to step(s) %s did"
-            " not run" % (len(unread), GATES[which]))
+            " not run" % (len(left), GATES[which]))
+        if verbose:
+            for command in left:
+                say("     " + command)
     if refresh:
         say("refresh: the record and the caps were written by this run")
     # a pass that says how long it took cannot read as hung, which is what

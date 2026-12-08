@@ -28,6 +28,9 @@ import selftest  # noqa: E402
 cases = selftest.Cases()
 check = cases.check
 
+# the smallest README `snippet()` can read, for the tree cases below
+PAGE = "### Simulation\n\n```bash\n%s\n```\n"
+
 
 def dump_cases():
     """A dump lands in the tree; the step's end takes it to the temp folder."""
@@ -301,8 +304,8 @@ def main():
     check("a sample from this commit and this week confirms",
           run_benches.confirm((45.0, "2026-12-07", "abc1234"), now,
                               "abc1234") == "", "")
-    check("one from another commit does not",
-          "another commit" in run_benches.confirm(
+    check("one from another tree does not",
+          "another tree" in run_benches.confirm(
               (45.0, "2026-12-07", "abc1234"), now, "def5678"),
           run_benches.confirm((45.0, "2026-12-07", "abc1234"), now,
                               "def5678"))
@@ -314,12 +317,37 @@ def main():
     check("a missing one is named as missing",
           run_benches.confirm(None, now, "abc1234") == "no earlier sample",
           run_benches.confirm(None, now, "abc1234"))
-    check("a tree that cannot say its commit still confirms",
+    check("a sample with no tree on it still confirms",
           run_benches.confirm((45.0, "2026-12-07", "-"), now,
                               "abc1234") == "", "")
-    stamp = run_benches.commit()
-    check("the commit is read from the tree or named unknown",
-          stamp == "-" or (len(stamp) >= 4 and " " not in stamp), stamp)
+
+    # the stamp is the tree that ran, not the commit pointer: a gate that
+    # measures a full pass usually runs before its own commit
+    one = run_benches.tree()
+    check("a tree is a short digest of the code that ran",
+          len(one) == 12 and set(one) <= set("0123456789abcdef"), one)
+    check("and the same tree gives the same digest",
+          run_benches.tree() == one, run_benches.tree())
+    base = tempfile.mkdtemp(prefix="tree")
+    with open(os.path.join(base, "README.md"), "w",
+              encoding="utf-8") as handle:
+        handle.write(PAGE % "python tools/check_x.py")
+    os.makedirs(os.path.join(base, "rtl"))
+    source = os.path.join(base, "rtl", "a.sv")
+    with open(source, "w", encoding="utf-8") as handle:
+        handle.write("module a; endmodule\n")
+    first = run_benches.tree(base)
+    check("a tree with nothing touched keeps its digest",
+          run_benches.tree(base) == first, first)
+    with open(source, "w", encoding="utf-8") as handle:
+        handle.write("module a; wire x; endmodule\n")
+    second = run_benches.tree(base)
+    check("a source change is another tree", second != first, second)
+    with open(os.path.join(base, "README.md"), "w",
+              encoding="utf-8") as handle:
+        handle.write(PAGE % "python tools/check_y.py")
+    check("a snippet change is another tree",
+          run_benches.tree(base) != second, run_benches.tree(base))
 
     # a partial refresh keeps every other row, its day included: one-bench
     # runs used to re-date the whole record

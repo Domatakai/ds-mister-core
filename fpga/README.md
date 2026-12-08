@@ -1502,7 +1502,9 @@ corrected, so a slow host or a new case is one command. On the full
 gate this dates every row, which is the complete refresh; on `--fast`
 it dates the bench that ran and leaves the rest as they were. The
 summary says how many quoted verdicts were compared and, when a mode
-leaves benches out, how many belong to steps it did not run. Every
+leaves benches out, how many belong to steps it did not run, and
+`--verbose` names them, which is how a reader decides whether the full
+gate is worth its twenty-six minutes. Every
 line is flushed as its step ends and the pass closes with `time: 26
 min 04 s`, so a hooked run that is working does not read as one that
 hung.
@@ -1920,15 +1922,17 @@ measured `tb_spu` at 13.4 s and 19.2 s ten minutes apart. The line names
 the day that row was measured and how old it is, so a stale record says
 so instead of waiting for someone to measure again. The second sample
 is a scratch file beside the bench logs in `%TEMP%`, dated and
-stamped with the commit it was measured on: one more than a week old
-is dropped rather than counted as the run before, and a sample from
-another commit is never the run before this one, since the bench may
-have changed with the tree. Losing the file only means the next run
-is the first again. A step off its record for the first time is not
-silent: another closing line counts it with the reason it could not
-be confirmed -- `no earlier sample`, `its sample is older than a
-week`, `its sample is from another commit` -- so a run that saw
-something says what it is waiting for.
+stamped with a digest of the tree it was measured on -- the snippet
+and the sources, not the commit pointer, so the gate that runs before
+its own commit still describes the code it ran. A sample more than a
+week old is dropped rather than counted, and one from another tree is
+never the run before this one, since the bench may have changed with
+it. Losing the file only means the next run is the first again. A
+step off its record for the first time is not silent: another closing
+line counts it with the reason it could not be confirmed -- `no
+earlier sample`, `its sample is older than a week`, `its sample is
+from another tree` -- so a run that saw something says what it is
+waiting for.
 
 That guard is not decoration. On an 8 GB machine with a 1.75 GB pagefile the
 commit limit is under 10 GB, and a step that walks past it does not fail:

@@ -48,10 +48,10 @@ snippet, so a refresh and the caps it implies are one command.
 """
 import argparse
 import datetime
+import hashlib
 import os
 import re
 import shutil
-import subprocess
 import sys
 import tempfile
 
@@ -255,25 +255,33 @@ LAST = os.path.join(tempfile.gettempdir(), "benchlogs", "last_times.txt")
 SAMPLE_DAYS = 7       # a sample older than this is not the run before
 
 
-def commit():
-    """The short commit this run measured, or '-' when git cannot say.
+def tree(base=None):
+    """A short digest of what a run measured: the snippet and the sources.
 
-    A sample taken on another commit is not the run before this one: the
-    bench may have changed with the tree, and a slow sample from before a
-    change would confirm a move that the change itself made. A tree with
-    no git answers '-' and is taken at its word, because refusing every
-    sample there would make drift unreportable outside a clone.
+    A commit names a pointer, not a tree: the gate that measures a full
+    pass usually runs before its own commit, so every sample it writes
+    would be foreign to the next run. Hashing the files that decide a
+    bench's time -- the Simulation snippet and the sources under `rtl/`,
+    `tb/` and `sys/` -- makes an amend, a rebase and a run before
+    committing all describe the same code, which is what the sample is
+    about.
     """
-    try:
-        done = subprocess.run(["git", "rev-parse", "--short", "HEAD"],
-                              cwd=os.path.dirname(os.path.abspath(__file__)),
-                              stdout=subprocess.PIPE,
-                              stderr=subprocess.DEVNULL, text=True)
-    except OSError:
-        return "-"
-    if done.returncode != 0:
-        return "-"
-    return done.stdout.strip() or "-"
+    base = base or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    digest = hashlib.sha1()
+    with open(os.path.join(base, "README.md"), encoding="utf-8",
+              errors="replace") as handle:
+        block = snippet(handle.read().replace("\r\n", "\n"))
+    digest.update(block.encode("utf-8"))
+    for folder in ("rtl", "tb", "sys"):
+        for dirpath, dirs, names in os.walk(os.path.join(base, folder)):
+            dirs.sort()
+            for name in sorted(names):
+                full = os.path.join(dirpath, name)
+                digest.update(os.path.relpath(full, base)
+                              .replace("\\", "/").encode("utf-8"))
+                with open(full, "rb") as handle:
+                    digest.update(handle.read())
+    return digest.hexdigest()[:12]
 
 
 def fresh(day, today=None):
@@ -326,7 +334,7 @@ def latest(path=LAST):
     return out
 
 
-def keep(timing, day, where, path=LAST):
+def keep(timing, day, stamp, path=LAST):
     """Add this run's seconds, dated and stamped, to the last ones.
 
     A partial run updates only the steps it ran: overwriting the file
@@ -337,33 +345,33 @@ def keep(timing, day, where, path=LAST):
     """
     seen = latest(path)
     for key, secs in timing.items():
-        seen[key] = (secs, day, where)
+        seen[key] = (secs, day, stamp)
     with open(path, "w", encoding="utf-8", newline="\n") as handle:
         handle.write("# seconds per step on its most recent run, with the\n"
-                     "# day and commit it was measured on: the drift\n"
-                     "# line's second sample, which a week is as old as\n"
-                     "# and which only speaks for its own commit\n")
+                     "# day and tree it was measured on: the drift line's\n"
+                     "# second sample, which a week is as old as and\n"
+                     "# which only speaks for its own tree\n")
         for key in sorted(seen):
             secs, when, was = seen[key]
             if fresh(when):
                 handle.write("%7.1f  %s  %s  %s\n" % (secs, when, was, key))
 
 
-def confirm(seen, today, where):
+def confirm(seen, today, stamp):
     """Why a sample cannot confirm a move: '', or the reason it cannot.
 
     The closing line names a step off its record only once, and this is
     what it is waiting for. A sample that is missing, a week old, or from
-    another commit is not the run before this one; the reason is carried
-    so the line says which, rather than leaving a reader to guess.
+    another tree is not the run before this one; the reason is carried so
+    the line says which, rather than leaving a reader to guess.
     """
     if not seen:
         return "no earlier sample"
     _secs, day, was = seen
     if not fresh(day, today):
         return "its sample is older than a week"
-    if was != "-" and where != "-" and was != where:
-        return "its sample is from another commit"
+    if was != "-" and stamp != "-" and was != stamp:
+        return "its sample is from another tree"
     return ""
 
 
@@ -702,7 +710,7 @@ def main():
     quotes = readme_quotes.quoted(readme_quotes.snippet())
     recorded = {key: (secs, day) for secs, day, key in rows()}
     before = latest()
-    today, where = datetime.date.today(), commit()
+    today, stamp = datetime.date.today(), tree()
     total, failed, passed, over = 0, 0, 0, 0
     timing, late, once = {}, [], []
     if a.only:
@@ -760,7 +768,7 @@ def main():
         if good and not a.write_times:
             was, on = recorded.get(key, (None, None))
             seen = before.get(key)
-            why = confirm(seen, today, where)
+            why = confirm(seen, today, stamp)
             was_before = None if why else seen[0]
             trouble = drift(name, secs, was, on, was_before)
             if trouble:
@@ -817,7 +825,7 @@ def main():
           % (total, passed, failed,
              ", %d over cap" % over if over else ""))
     if timing:
-        keep(timing, today.isoformat(), where)
+        keep(timing, today.isoformat(), stamp)
     return 0 if failed == 0 and total else 1
 
 
