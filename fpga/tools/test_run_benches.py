@@ -348,6 +348,20 @@ def main():
         handle.write(PAGE % "python tools/check_y.py")
     check("a snippet change is another tree",
           run_benches.tree(base) != second, run_benches.tree(base))
+    os.makedirs(os.path.join(base, "tools"))
+    checker = os.path.join(base, "tools", "check_x.py")
+    with open(checker, "w", encoding="utf-8") as handle:
+        handle.write("print('one')\n")
+    third = run_benches.tree(base)
+    with open(os.path.join(base, "tools", "test_check_x.py"), "w",
+              encoding="utf-8") as handle:
+        handle.write("print('a case')\n")
+    check("a new case does not move the tree",
+          run_benches.tree(base) == third, run_benches.tree(base))
+    with open(checker, "w", encoding="utf-8") as handle:
+        handle.write("print('two')\n")
+    check("a checker change is another tree",
+          run_benches.tree(base) != third, run_benches.tree(base))
 
     # a partial refresh keeps every other row, its day included: one-bench
     # runs used to re-date the whole record

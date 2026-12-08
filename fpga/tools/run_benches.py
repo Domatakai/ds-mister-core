@@ -261,10 +261,12 @@ def tree(base=None):
     A commit names a pointer, not a tree: the gate that measures a full
     pass usually runs before its own commit, so every sample it writes
     would be foreign to the next run. Hashing the files that decide a
-    bench's time -- the Simulation snippet and the sources under `rtl/`,
-    `tb/` and `sys/` -- makes an amend, a rebase and a run before
-    committing all describe the same code, which is what the sample is
-    about.
+    bench's time -- the Simulation snippet, the sources under `rtl/`,
+    `tb/` and `sys/`, and the checkers under `tools/` -- makes an amend,
+    a rebase and a run before committing all describe the same code,
+    which is what the sample is about. A checker's cases are left out:
+    a new case does not change how long a step takes, and counting them
+    would reset every sample each time one is added.
     """
     base = base or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     digest = hashlib.sha1()
@@ -272,10 +274,12 @@ def tree(base=None):
               errors="replace") as handle:
         block = snippet(handle.read().replace("\r\n", "\n"))
     digest.update(block.encode("utf-8"))
-    for folder in ("rtl", "tb", "sys"):
+    for folder in ("rtl", "tb", "sys", "tools"):
         for dirpath, dirs, names in os.walk(os.path.join(base, folder)):
-            dirs.sort()
+            dirs[:] = sorted(name for name in dirs if name != "__pycache__")
             for name in sorted(names):
+                if folder == "tools" and name.startswith("test_"):
+                    continue
                 full = os.path.join(dirpath, name)
                 digest.update(os.path.relpath(full, base)
                               .replace("\\", "/").encode("utf-8"))

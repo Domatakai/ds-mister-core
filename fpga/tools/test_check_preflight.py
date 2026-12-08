@@ -204,6 +204,23 @@ def main():
           preflight.unread("full") == [], len(preflight.unread("full")))
     check("a lighter gate has verdicts to name on request",
           len(preflight.unread("fast")) > 0, len(preflight.unread("fast")))
+    check("a sim is grouped by its bench prefix",
+          preflight.family("vvp /tmp/tb_spu") == "vvp /tmp/tb_*",
+          preflight.family("vvp /tmp/tb_spu"))
+    check("a python step is grouped by its script",
+          preflight.family("python tools/check_x.py --fast")
+          == "python tools/check_x.py",
+          preflight.family("python tools/check_x.py --fast"))
+    check("anything else is grouped by its program",
+          preflight.family("git status") == "git", "")
+    biggest = preflight.groups(preflight.unread("fast"))[0]
+    check("the fast gate's sims are the largest group",
+          biggest[0] == "vvp /tmp/tb_*"
+          and len(biggest[1]) == len(preflight.unread("fast")), biggest[0])
+    check("every skipped verdict lands in a group",
+          sum(len(members) for _name, members in
+              preflight.groups(preflight.unread("fast")))
+          == len(preflight.unread("fast")), "")
 
     # the guard list is the gate, so a file it does not name is a case or a
     # checker that runs in no gate at all: the two lists have to cover the

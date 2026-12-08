@@ -277,12 +277,40 @@ def compared(which):
     return keys | suite_quotes(which)
 
 
+def family(command):
+    """The shape a quoted command shares with its siblings.
+
+    Fifty-two sims in a column is a wall, and most of them differ only in
+    which bench they run: the group is what a reader scans to decide
+    whether the full gate is worth its half hour. A `vvp` sim is named by
+    the bench prefix it shares, a python step by the script without its
+    arguments, and anything else by its program.
+    """
+    words = command.split()
+    if not words:
+        return command
+    if words[0] == "vvp" and len(words) > 1:
+        stem = os.path.basename(words[1])
+        return "vvp /tmp/%s_*" % stem.split("_")[0]
+    if words[0].startswith("python") and len(words) > 1:
+        return "%s %s" % (words[0], words[1])
+    return words[0]
+
+
+def groups(commands):
+    """The commands collected by family, the largest group first."""
+    by = {}
+    for command in commands:
+        by.setdefault(family(command), []).append(command)
+    return sorted(by.items(), key=lambda pair: (-len(pair[1]), pair[0]))
+
+
 def unread(which):
     """The quoted commands this gate leaves out, in transcript order.
 
     The count is what tells a reader the gate did not look at the whole
-    transcript; the names are what decides whether the full gate is worth
-    the time it takes, so `--verbose` prints them.
+    transcript; the families are what decides whether the full gate is
+    worth the time it takes, so `--verbose` groups and prints them.
     """
     seen = compared(which)
     quotes = readme_quotes.quoted(readme_quotes.snippet(ROOT))
@@ -337,8 +365,11 @@ def main():
         say("not compared: %d quoted verdict(s) belong to step(s) %s did"
             " not run" % (len(left), GATES[which]))
         if verbose:
-            for command in left:
-                say("     " + command)
+            for name, members in groups(left):
+                if len(members) == 1 and members[0] != name:
+                    say("   %3d  %s" % (1, members[0]))
+                else:
+                    say("   %3d  %s" % (len(members), name))
     if refresh:
         say("refresh: the record and the caps were written by this run")
     # a pass that says how long it took cannot read as hung, which is what
