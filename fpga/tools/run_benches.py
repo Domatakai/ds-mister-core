@@ -254,12 +254,42 @@ def drift(name, secs, was, day=None, before=None):
 LAST = os.path.join(tempfile.gettempdir(), "benchlogs", "last_times.txt")
 SAMPLE_DAYS = 7       # a sample older than this is not the run before
 NAMED = 12            # dropped rows named under the count, then a count
+
+
+def dropped(kept, gone):
+    """The lines a run prints about the samples it could not keep.
+
+    The count names the reasons, and the rows under it say which bench
+    lost its second sample; past `NAMED` the rest are only counted,
+    because a first migration can drop all seventy-four at once.
+    """
+    if not gone:
+        return []
+    reasons = {}
+    for _key, why in gone:
+        reasons[why] = reasons.get(why, 0) + 1
+    lines = ["samples: %d kept, %d dropped (%s)" % (
+        kept, len(gone),
+        ", ".join("%d %s" % (count, why)
+                  for why, count in sorted(reasons.items())))]
+    for key, why in gone[:NAMED]:
+        lines.append("     %s (%s)" % (key, why))
+    if len(gone) > NAMED:
+        lines.append("     and %d more" % (len(gone) - NAMED))
+    return lines
 # tools no step runs: a helper a reader calls by hand, or a generator
 # whose output is already counted as RTL, cannot move a step's time, and
 # counting one would reset every sample for a change no bench can feel
-HELPERS = ("confstr_len.py", "gen_fw_default.py", "gen_save_blank.py",
-           "gen_spu_vectors.py", "memreport.py", "osd_align_model.py",
-           "quartus_log.py")
+HELPERS = ("confstr_len.py", "gen_arm9_programs.py", "gen_clk_program.py",
+           "gen_cp15_program.py", "gen_fw_default.py",
+           "gen_save_blank.py", "gen_spu_vectors.py", "gen_tcm_program.py",
+           "memreport.py", "osd_align_model.py", "quartus_log.py")
+
+# modules the steps import rather than steps of their own: counted, since
+# a change to one can move what a step does, but not named as a helper
+SUPPORT = ("bench_guard.py", "bump_build_id.py", "doc_report_check.py",
+           "preflight.py", "quartus_status.py", "readme_quotes.py",
+           "selftest.py")
 
 
 def tree(base=None):
@@ -854,8 +884,8 @@ def main():
         raise SystemExit("run_benches: no step matched %s"
                          % ", ".join(repr(p) for p in a.only))
     if a.write_times:
-        table, missing, dropped = merge(named, recorded, timing,
-                                        datetime.date.today().isoformat())
+        table, missing, pruned = merge(named, recorded, timing,
+                                       datetime.date.today().isoformat())
         if missing:
             raise SystemExit("run_benches: --write-times has no time for"
                              " %s; run those steps too, or without --only"
@@ -864,7 +894,7 @@ def main():
             handle.write(record(table))
         print("times written: %d step(s) to %s (%d refreshed%s)"
               % (len(table), TIMES, len(timing),
-                 ", %d dropped" % dropped if dropped else ""))
+                 ", %d dropped" % pruned if pruned else ""))
     # the write-back and the drift notes come before the closing line: the
     # suite's summary is what a caller reads as the step's verdict, so
     # nothing printed after it can take that place
@@ -878,18 +908,8 @@ def main():
               " run decides it" % (len(once), ", ".join(once)))
     if timing:
         kept, gone = keep(timing, today.isoformat(), stamp)
-        if gone:
-            reasons = {}
-            for _key, why in gone:
-                reasons[why] = reasons.get(why, 0) + 1
-            print("samples: %d kept, %d dropped (%s)"
-                  % (kept, len(gone),
-                     ", ".join("%d %s" % (count, why)
-                               for why, count in sorted(reasons.items()))))
-            for key, why in gone[:NAMED]:
-                print("     %s (%s)" % (key, why))
-            if len(gone) > NAMED:
-                print("     and %d more" % (len(gone) - NAMED))
+        for line in dropped(kept, gone):
+            print(line)
     print("tree: %s" % stamp)
     print("\n%d step(s), %d passed, %d failed%s"
           % (total, passed, failed,

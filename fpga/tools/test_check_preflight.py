@@ -14,12 +14,14 @@ calls `detail()` or `report()` on a list of lines.
 import contextlib
 import io
 import os
+import re
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import preflight
 import readme_quotes
+import run_benches
 import selftest
 
 cases = selftest.Cases()
@@ -254,6 +256,27 @@ def main():
     check("every guard names a file that is here", not absent, absent)
     check("a suite-only checker says why",
           all(preflight.UNGUARDED.values()), preflight.UNGUARDED)
+
+    # the digest counts the scripts a step can run, so every tool has to
+    # be one of those, a case, a module a step imports or a named helper:
+    # anything else would be counted or skipped by guess, and the helper
+    # list is the only place that decision lives
+    steps = set(script for script, _ in preflight.GUARDS)
+    steps.add("run_benches.py")
+    readme = os.path.join(os.path.dirname(HERE), "README.md")
+    for _name, cc, run in run_benches.steps(readme):
+        steps.update(re.findall(r"tools/([A-Za-z0-9_]+\.py)",
+                                "%s %s" % (cc, run or "")))
+    loose = [f for f in files if f not in steps
+             and not f.startswith("test_")
+             and f not in run_benches.SUPPORT
+             and f not in run_benches.HELPERS]
+    check("every tool is a step, a case, a module or a helper",
+          not loose, loose)
+    absent = [f for f in run_benches.HELPERS if f not in files]
+    check("every helper names a file that is here", not absent, absent)
+    both = [f for f in run_benches.HELPERS if f in run_benches.SUPPORT]
+    check("a helper is not also called a module", not both, both)
 
     return cases.finish("test_check_preflight")
 

@@ -1521,11 +1521,12 @@ a simulation. Its cases read that record rather than restating it, without
 starting a simulator, and the gate's own failure report has cases of its own. A
 failing suite names every bench that failed, with the cause lines each printed
 under its verdict, and the guard list is checked against `tools/`: every
-checker is a guard or named as a suite-only step, and every case file is a
-step, so a new one cannot sit outside the gate. A bench step ends with its
-count, so the gate prints that step's own `tree:` and `samples:` lines above
-its verdict: the digest it measured and the rows it dropped are in neither the
-verdict nor anywhere else.
+checker is a guard or named as a suite-only step, every case file is a step and
+every other tool is a module a step imports or a helper the digest leaves out,
+so neither a new file nor a stale helper can sit outside the gate. A bench step
+ends with its count, so the gate prints that step's own `tree:` and `samples:`
+lines above its verdict: the digest it measured and the rows it dropped are in
+neither the verdict nor anywhere else.
 
 `python fpga/tools/selftest.py` runs those case files as one pass -- a
 line per file with its own verdict and count, then the run's verdict --
@@ -1927,13 +1928,14 @@ is never the run before this one, since the bench may have changed with it. A
 row stamped with a commit rather than a digest is dropped as well, which is how
 one partial run leaves the file in one format: a commit never equals a tree, so
 keeping it would report `another tree` forever. A run that drops rows prints
-how many, why and which, so the file never shrinks without a word. Losing the
-file only means the next run is the first again. A step off its record for the
-first time is not silent: another closing line counts it with the reason it
-could not be confirmed -- `no earlier sample`, `its sample is older than a
-week`, `its sample is from another tree` -- so a run that saw something says
-what it is waiting for. The closing summary names the tree it measured (`tree:
-<digest>`), so a report can say which code the numbers belong to.
+how many, why and which -- twelve named, the rest counted -- so the file never
+shrinks without a word. Losing the file only means the next run is the first
+again. A step off its record for the first time is not silent: another closing
+line counts it with the reason it could not be confirmed -- `no earlier
+sample`, `its sample is older than a week`, `its sample is from another tree`
+-- so a run that saw something says what it is waiting for. The closing summary
+names the tree it measured (`tree: <digest>`), so a report can say which code
+the numbers belong to.
 
 That guard is not decoration. On an 8 GB machine with a 1.75 GB pagefile the
 commit limit is under 10 GB, and a step that walks past it does not fail:

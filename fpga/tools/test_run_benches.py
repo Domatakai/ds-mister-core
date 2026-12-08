@@ -314,6 +314,18 @@ def main():
     _kept, gone = run_benches.keep({"vvp /tmp/tb_a": 3.0}, "2026-12-07",
                                    MARK, again)
     check("a step measured again is not a drop", gone == [], gone)
+    # a first migration can drop all seventy-four rows at once, so the
+    # list of names stops at twelve and the count carries the rest
+    many = [("vvp /tmp/tb_%02d" % n, "older than a week") for n in range(15)]
+    lines = run_benches.dropped(2, many)
+    check("the cap names twelve rows",
+          len([line for line in lines if "tb_" in line]) == 12, len(lines))
+    check("and counts the rest", lines[-1].strip() == "and 3 more", lines[-1])
+    check("the count names its reasons",
+          lines[0] == "samples: 2 kept, 15 dropped (15 older than a week)",
+          lines[0])
+    check("a run that kept everything says nothing",
+          run_benches.dropped(74, []) == [], run_benches.dropped(74, []))
     foreign = os.path.join(tempfile.mkdtemp(prefix="drift"), "foreign.txt")
     with open(foreign, "w", encoding="utf-8") as handle:
         handle.write("   45.1  2026-12-07  80858c5  vvp /tmp/tb_a\n")
