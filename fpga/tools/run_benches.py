@@ -253,6 +253,7 @@ def drift(name, secs, was, day=None, before=None):
 
 LAST = os.path.join(tempfile.gettempdir(), "benchlogs", "last_times.txt")
 SAMPLE_DAYS = 7       # a sample older than this is not the run before
+RECORDS = ("bench_times.txt",)   # the record is not code: a run dates it
 
 
 def tree(base=None):
@@ -281,7 +282,7 @@ def tree(base=None):
             dirs[:] = sorted(name for name in dirs if name != "__pycache__")
             for name in sorted(names):
                 if folder == "tools" and (name.startswith("test_")
-                                          or name.endswith(".txt")):
+                                          or name in RECORDS):
                     continue
                 full = os.path.join(dirpath, name)
                 digest.update(os.path.relpath(full, base)
@@ -309,16 +310,16 @@ def fresh(day, today=None):
     return (today - then).days <= SAMPLE_DAYS
 
 
-def latest(path=LAST):
-    """The seconds, day and commit each step took on its most recent run.
+def samples(path=LAST):
+    """Every row of the sample file this version can read, in file order.
 
-    A drift line needs two samples and the record holds one, so the last
-    measurement is kept beside the bench logs: this machine's scratch
-    state, not the tree's. A missing file only means the next run is the
-    first sample, and a line this version cannot read -- an older file
-    with no day and commit on it -- is dropped for the same reason.
+    A missing file only means the next run is the first sample, and a
+    line that does not read as one -- an older file with no day on it --
+    is dropped without a word: guessing at it would be worse than not
+    having it. Whether the stamp is one this version can compare is not
+    asked here; `latest()` asks, and `keep()` counts what it leaves out.
     """
-    out = {}
+    out = []
     if not os.path.exists(path):
         return out
     with open(path, encoding="utf-8", errors="replace") as handle:
@@ -328,28 +329,42 @@ def latest(path=LAST):
                 continue
             try:
                 secs, day, where, key = line.split(None, 3)
-                # the day and the commit are what make the line a sample:
+                # the day and the tree are what make the line a sample:
                 # `13.0  vvp /tmp/tb_spu` would otherwise read "vvp" as
-                # its day, and `13.0  -  vvp  x` as "vvp" its commit
+                # its day, and `13.0  -  vvp  x` as "vvp" its tree
                 datetime.date.fromisoformat(day)
                 secs = float(secs)
             except ValueError:
                 continue
-            if where != "-" and not re.match(r"[0-9a-f]{4,40}$", where):
-                continue
-            out[key.strip()] = (secs, day, where)
+            out.append((secs, day, where, key.strip()))
     return out
 
 
-def comparable(stamp):
-    """Whether a row's stamp can be compared with a tree digest at all.
+def stamped(where):
+    """Whether a stamp is a tree digest this version can compare.
 
     Rows written before the stamp was a digest carry a commit instead,
     and a commit can never equal a tree: carrying one would mean that
     step reports `another tree` on every drift, which is the same as
-    having no sample, only noisier.
+    having no sample, only noisier. `-` is a tree that could not say
+    which it was, and is taken at its word.
     """
-    return stamp == "-" or re.fullmatch(r"[0-9a-f]{12}", stamp) is not None
+    return where == "-" or re.fullmatch(r"[0-9a-f]{12}", where) is not None
+
+
+def latest(path=LAST):
+    """The seconds, day and tree each step took on its most recent run.
+
+    A drift line needs two samples and the record holds one, so the last
+    measurement is kept beside the bench logs: this machine's scratch
+    state, not the tree's. A row whose stamp is a commit rather than a
+    digest is not read at all, so it can neither confirm nor deny a move.
+    """
+    out = {}
+    for secs, day, where, key in samples(path):
+        if stamped(where):
+            out[key] = (secs, day, where)
+    return out
 
 
 def keep(timing, day, stamp, path=LAST):
@@ -361,9 +376,21 @@ def keep(timing, day, stamp, path=LAST):
     the file is written: it can neither confirm nor deny a move, and to
     keep it would be to keep a number this machine cannot stand behind.
     A row whose stamp is not a digest is dropped as well, so one partial
-    run leaves the file in one format instead of two.
+    run leaves the file in one format instead of two. What went is
+    counted by reason and handed back, so a run that loses samples can
+    say so rather than shrinking the file quietly.
     """
-    seen = latest(path)
+    seen, gone = {}, {}
+    for _secs, when, was, key in samples(path):
+        if key in timing:
+            continue          # this run measured it, so its old row is moot
+        why = "" if fresh(when) else "older than a week"
+        if not why and not stamped(was):
+            why = "stamped with a commit"
+        if why:
+            gone[why] = gone.get(why, 0) + 1
+        else:
+            seen[key] = (_secs, when, was)
     for key, secs in timing.items():
         seen[key] = (secs, day, stamp)
     with open(path, "w", encoding="utf-8", newline="\n") as handle:
@@ -373,8 +400,9 @@ def keep(timing, day, stamp, path=LAST):
                      "# which only speaks for its own tree\n")
         for key in sorted(seen):
             secs, when, was = seen[key]
-            if fresh(when) and comparable(was):
+            if fresh(when) and stamped(was):
                 handle.write("%7.1f  %s  %s  %s\n" % (secs, when, was, key))
+    return len(seen), gone
 
 
 def confirm(seen, today, stamp):
@@ -841,11 +869,17 @@ def main():
     if not a.write_times and once:
         print("drift: %d step(s) off once and not confirmed (%s); a second"
               " run decides it" % (len(once), ", ".join(once)))
+    if timing:
+        kept, gone = keep(timing, today.isoformat(), stamp)
+        if gone:
+            print("samples: %d kept, %d dropped (%s)"
+                  % (kept, sum(gone.values()),
+                     ", ".join("%d %s" % (count, why)
+                               for why, count in sorted(gone.items()))))
+    print("tree: %s" % stamp)
     print("\n%d step(s), %d passed, %d failed%s"
           % (total, passed, failed,
              ", %d over cap" % over if over else ""))
-    if timing:
-        keep(timing, today.isoformat(), stamp)
     return 0 if failed == 0 and total else 1
 
 

@@ -1897,45 +1897,44 @@ a `$display` loop cannot fill memory, and each one is killed if available RAM
 falls below `--min-free` (default 600 MB) or it runs past `--max-seconds`.
 A simulation's `.vcd` dump is moved into `%TEMP%/benchlogs/vcd` when its step
 ends, so the dumps the ARM9 benches write do not pile up in the tree.
-A step passes only when its last verdict is a PASS and none failed, so a
-failed banner that carries a count cannot hide behind an earlier PASS.
-`--measure` prints `time <step> <seconds>` for each step, and
-`--write-times` writes those numbers into `tools/bench_times.txt` keyed by
-the command that runs each step, so adding or moving a step in this
-snippet cannot hand its number to another. Each row carries the day it
-was measured. A cap is twice the time the step took on this host, not a
-round number, and `test_run_benches.py` holds every cap to the record,
-so a bench that outgrew its cap fails a case rather than a run;
-`--write-caps` writes the `# cap N` the record asks for back into this
-snippet, so a refresh and the caps it implies are one command.
-`--check-caps` asks the same
-question and writes nothing, failing when a cap and the record
-disagree.
-`--only <name> --write-times` refreshes just the rows it ran, each with
-today's date, and keeps every other row as it was, and the run names the
-steps its substrings matched before it starts, since `--only tb_sc` also
-runs `tb_sclk`. A step killed by its own cap prints `SLOW` rather than
-`FAIL`: it did not finish, but nothing in it failed, and the line says
-how long it was allowed. A normal run prints `drift` under any step more
-than a quarter and 5 s off its record, and only once the run before it
-measured that step off too: one slow run is contention, and this host
-measured `tb_spu` at 13.4 s and 19.2 s ten minutes apart. The line names
-the day that row was measured and how old it is, so a stale record says
-so instead of waiting for someone to measure again. The second sample
-is a scratch file beside the bench logs in `%TEMP%`, dated and stamped with a
-digest of the tree it was measured on -- the snippet, the sources and the
-checkers, not the commit pointer, so the gate that runs before its own commit
-still describes the code it ran. The record is not in it, since dating a row
-would move the digest that dates the row. A sample more than a week old is
-dropped rather than counted, and one from another tree is never the run before
-this one, since the bench may have changed with it. A row stamped with a commit
-rather than a digest is dropped as well, which is how one partial run leaves
-the file in one format: a commit never equals a tree, so keeping it would
-report `another tree` forever. Losing the file only means the next run is the
-first again. A step off its record for the first time is not silent: another
-closing line counts it with the reason it could not be confirmed -- `no earlier
-sample`, `its sample is older than a week`, `its sample is from another tree`
--- so a run that saw something says what it is waiting for.
+A step passes only when its last verdict is a PASS and none failed, so a failed
+banner that carries a count cannot hide behind an earlier PASS. `--measure`
+prints `time <step> <seconds>` for each step, and `--write-times` writes those
+numbers into `tools/bench_times.txt` keyed by the command that runs each step,
+so adding or moving a step in this snippet cannot hand its number to another.
+Each row carries the day it was measured. A cap is twice the time the step took
+on this host, not a round number, and `test_run_benches.py` holds every cap to
+the record, so a bench that outgrew its cap fails a case rather than a run;
+`--write-caps` writes the `# cap N` the record asks for back into this snippet,
+so a refresh and the caps it implies are one command. `--check-caps` asks the
+same question and writes nothing, failing when a cap and the record disagree.
+`--only <name> --write-times` refreshes just the rows it ran, each with today's
+date, and keeps every other row as it was, and the run names the steps its
+substrings matched before it starts, since `--only tb_sc` also runs `tb_sclk`.
+A step killed by its own cap prints `SLOW` rather than `FAIL`: it did not
+finish, but nothing in it failed, and the line says how long it was allowed. A
+normal run prints `drift` under any step more than a quarter and 5 s off its
+record, and only once the run before it measured that step off too: one slow
+run is contention, and this host measured `tb_spu` at 13.4 s and 19.2 s ten
+minutes apart. The line names the day that row was measured and how old it is,
+so a stale record says so instead of waiting for someone to measure again. The
+second sample is a scratch file beside the bench logs in `%TEMP%`, dated and
+stamped with a digest of the tree it was measured on -- the snippet, the
+sources and the checkers, not the commit pointer, so the gate that runs before
+its own commit still describes the code it ran. The record is not in it, since
+dating a row would move the digest that dates the row. A sample more than a
+week old is dropped rather than counted, and one from another tree is never the
+run before this one, since the bench may have changed with it. A row stamped
+with a commit rather than a digest is dropped as well, which is how one partial
+run leaves the file in one format: a commit never equals a tree, so keeping it
+would report `another tree` forever. A run that drops rows prints how many and
+why, so the file never shrinks without a word. Losing the file only means the
+next run is the first again. A step off its record for the first time is not
+silent: another closing line counts it with the reason it could not be
+confirmed -- `no earlier sample`, `its sample is older than a week`, `its
+sample is from another tree` -- so a run that saw something says what it is
+waiting for. The closing summary names the tree it measured (`tree: <digest>`),
+so a report can say which code the numbers belong to.
 
 That guard is not decoration. On an 8 GB machine with a 1.75 GB pagefile the
 commit limit is under 10 GB, and a step that walks past it does not fail:
