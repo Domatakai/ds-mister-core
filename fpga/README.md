@@ -1919,12 +1919,16 @@ measured that step off too: one slow run is contention, and this host
 measured `tb_spu` at 13.4 s and 19.2 s ten minutes apart. The line names
 the day that row was measured and how old it is, so a stale record says
 so instead of waiting for someone to measure again. The second sample
-is a dated scratch file beside the bench logs in `%TEMP%`; one more
-than a week old is dropped rather than counted as the run before, and
-losing the file only means the next run is the first one again. A
-step off its record for the first time is not silent: another closing
-line counts it, `drift: 2 step(s) off once and not confirmed`, so a
-run that saw something says what it is waiting for.
+is a scratch file beside the bench logs in `%TEMP%`, dated and
+stamped with the commit it was measured on: one more than a week old
+is dropped rather than counted as the run before, and a sample from
+another commit is never the run before this one, since the bench may
+have changed with the tree. Losing the file only means the next run
+is the first again. A step off its record for the first time is not
+silent: another closing line counts it with the reason it could not
+be confirmed -- `no earlier sample`, `its sample is older than a
+week`, `its sample is from another commit` -- so a run that saw
+something says what it is waiting for.
 
 That guard is not decoration. On an 8 GB machine with a 1.75 GB pagefile the
 commit limit is under 10 GB, and a step that walks past it does not fail:

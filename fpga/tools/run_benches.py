@@ -51,6 +51,7 @@ import datetime
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 
@@ -254,6 +255,27 @@ LAST = os.path.join(tempfile.gettempdir(), "benchlogs", "last_times.txt")
 SAMPLE_DAYS = 7       # a sample older than this is not the run before
 
 
+def commit():
+    """The short commit this run measured, or '-' when git cannot say.
+
+    A sample taken on another commit is not the run before this one: the
+    bench may have changed with the tree, and a slow sample from before a
+    change would confirm a move that the change itself made. A tree with
+    no git answers '-' and is taken at its word, because refusing every
+    sample there would make drift unreportable outside a clone.
+    """
+    try:
+        done = subprocess.run(["git", "rev-parse", "--short", "HEAD"],
+                              cwd=os.path.dirname(os.path.abspath(__file__)),
+                              stdout=subprocess.PIPE,
+                              stderr=subprocess.DEVNULL, text=True)
+    except OSError:
+        return "-"
+    if done.returncode != 0:
+        return "-"
+    return done.stdout.strip() or "-"
+
+
 def fresh(day, today=None):
     """True when a sample's day can still stand as the run before.
 
@@ -273,13 +295,13 @@ def fresh(day, today=None):
 
 
 def latest(path=LAST):
-    """The seconds and day each step took on its most recent run.
+    """The seconds, day and commit each step took on its most recent run.
 
     A drift line needs two samples and the record holds one, so the last
     measurement is kept beside the bench logs: this machine's scratch
     state, not the tree's. A missing file only means the next run is the
     first sample, and a line this version cannot read -- an older file
-    with no day on it -- is dropped for the same reason.
+    with no day and commit on it -- is dropped for the same reason.
     """
     out = {}
     if not os.path.exists(path):
@@ -290,36 +312,59 @@ def latest(path=LAST):
             if not line or line.startswith("#"):
                 continue
             try:
-                secs, day, key = line.split(None, 2)
-                # the day is what makes the line a sample: `13.0  vvp
-                # /tmp/tb_spu` would otherwise read "vvp" as its day
+                secs, day, where, key = line.split(None, 3)
+                # the day and the commit are what make the line a sample:
+                # `13.0  vvp /tmp/tb_spu` would otherwise read "vvp" as
+                # its day, and `13.0  -  vvp  x` as "vvp" its commit
                 datetime.date.fromisoformat(day)
+                secs = float(secs)
             except ValueError:
                 continue
-            out[key.strip()] = (float(secs), day)
+            if where != "-" and not re.match(r"[0-9a-f]{4,40}$", where):
+                continue
+            out[key.strip()] = (secs, day, where)
     return out
 
 
-def keep(timing, day, path=LAST):
-    """Add this run's seconds, dated, to the last ones for the next check.
+def keep(timing, day, where, path=LAST):
+    """Add this run's seconds, dated and stamped, to the last ones.
 
     A partial run updates only the steps it ran: overwriting the file
     with one bench's number would make every other step's next run its
     first sample again. A sample older than `SAMPLE_DAYS` is dropped as
-    the file is written, so what is kept is always usable as the run
-    before the next one.
+    the file is written: it can neither confirm nor deny a move, and to
+    keep it would be to keep a number this machine cannot stand behind.
     """
     seen = latest(path)
     for key, secs in timing.items():
-        seen[key] = (secs, day)
+        seen[key] = (secs, day, where)
     with open(path, "w", encoding="utf-8", newline="\n") as handle:
         handle.write("# seconds per step on its most recent run, with the\n"
-                     "# day it was measured: the drift line's second\n"
-                     "# sample, and a week is as old as one may be\n")
+                     "# day and commit it was measured on: the drift\n"
+                     "# line's second sample, which a week is as old as\n"
+                     "# and which only speaks for its own commit\n")
         for key in sorted(seen):
-            secs, when = seen[key]
+            secs, when, was = seen[key]
             if fresh(when):
-                handle.write("%7.1f  %s  %s\n" % (secs, when, key))
+                handle.write("%7.1f  %s  %s  %s\n" % (secs, when, was, key))
+
+
+def confirm(seen, today, where):
+    """Why a sample cannot confirm a move: '', or the reason it cannot.
+
+    The closing line names a step off its record only once, and this is
+    what it is waiting for. A sample that is missing, a week old, or from
+    another commit is not the run before this one; the reason is carried
+    so the line says which, rather than leaving a reader to guess.
+    """
+    if not seen:
+        return "no earlier sample"
+    _secs, day, was = seen
+    if not fresh(day, today):
+        return "its sample is older than a week"
+    if was != "-" and where != "-" and was != where:
+        return "its sample is from another commit"
+    return ""
 
 
 def merge(named, recorded, timed, day):
@@ -657,6 +702,7 @@ def main():
     quotes = readme_quotes.quoted(readme_quotes.snippet())
     recorded = {key: (secs, day) for secs, day, key in rows()}
     before = latest()
+    today, where = datetime.date.today(), commit()
     total, failed, passed, over = 0, 0, 0, 0
     timing, late, once = {}, [], []
     if a.only:
@@ -714,15 +760,16 @@ def main():
         if good and not a.write_times:
             was, on = recorded.get(key, (None, None))
             seen = before.get(key)
-            was_before = seen[0] if seen and fresh(seen[1]) else None
+            why = confirm(seen, today, where)
+            was_before = None if why else seen[0]
             trouble = drift(name, secs, was, on, was_before)
             if trouble:
                 late.append(name)
                 print("     " + trouble)
             elif outside(secs, was):
-                # off the record once: the closing line says so, or the
-                # run looks like it found nothing at all
-                once.append(name)
+                # off the record once: the closing line says so, with the
+                # reason, or the run looks like it found nothing at all
+                once.append("%s: %s" % (name, why))
         for vname, v in vs:
             print("     %s %s" % (vname, v))
         if said and not timed:
@@ -770,7 +817,7 @@ def main():
           % (total, passed, failed,
              ", %d over cap" % over if over else ""))
     if timing:
-        keep(timing, datetime.date.today().isoformat())
+        keep(timing, today.isoformat(), where)
     return 0 if failed == 0 and total else 1
 
 

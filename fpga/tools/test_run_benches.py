@@ -256,24 +256,24 @@ def main():
           run_benches.drift("tb_a", 45.1, 33.5, "2026-12-04", 44.0))
     # the second sample lives beside the bench logs, and a partial run adds
     # to it rather than replacing the steps it did not run
-    where = os.path.join(tempfile.mkdtemp(prefix="drift"), "last.txt")
-    run_benches.keep({"vvp /tmp/tb_a": 45.1}, "2026-12-07", where)
-    check("the last run's seconds are kept with their day",
-          run_benches.latest(where)
-          == {"vvp /tmp/tb_a": (45.1, "2026-12-07")},
-          run_benches.latest(where))
-    run_benches.keep({"vvp /tmp/tb_b": 2.0}, "2026-12-07", where)
+    spot = os.path.join(tempfile.mkdtemp(prefix="drift"), "last.txt")
+    run_benches.keep({"vvp /tmp/tb_a": 45.1}, "2026-12-07", "abc1234", spot)
+    check("the last run's seconds are kept with day and commit",
+          run_benches.latest(spot)
+          == {"vvp /tmp/tb_a": (45.1, "2026-12-07", "abc1234")},
+          run_benches.latest(spot))
+    run_benches.keep({"vvp /tmp/tb_b": 2.0}, "2026-12-07", "abc1234", spot)
     check("a partial run adds to them",
-          run_benches.latest(where)
-          == {"vvp /tmp/tb_a": (45.1, "2026-12-07"),
-              "vvp /tmp/tb_b": (2.0, "2026-12-07")},
-          run_benches.latest(where))
-    run_benches.keep({"vvp /tmp/tb_a": 13.4}, "2026-12-07", where)
+          run_benches.latest(spot)
+          == {"vvp /tmp/tb_a": (45.1, "2026-12-07", "abc1234"),
+              "vvp /tmp/tb_b": (2.0, "2026-12-07", "abc1234")},
+          run_benches.latest(spot))
+    run_benches.keep({"vvp /tmp/tb_a": 13.4}, "2026-12-07", "def5678", spot)
     check("and a step measured again replaces its own",
-          run_benches.latest(where)["vvp /tmp/tb_a"]
-          == (13.4, "2026-12-07"), run_benches.latest(where))
+          run_benches.latest(spot)["vvp /tmp/tb_a"]
+          == (13.4, "2026-12-07", "def5678"), run_benches.latest(spot))
     check("a file that is not there is not an error",
-          run_benches.latest(where + ".gone") == {}, "")
+          run_benches.latest(spot + ".gone") == {}, "")
     # a sample carries its day, and one older than a week is not the run
     # before: it was a different machine, and confirms nothing
     now = datetime.date(2026, 12, 8)
@@ -285,14 +285,41 @@ def main():
           not run_benches.fresh("") and not run_benches.fresh("yesterday"),
           "")
     old = os.path.join(tempfile.mkdtemp(prefix="drift"), "stale.txt")
-    run_benches.keep({"vvp /tmp/tb_a": 45.1}, "2026-01-01", old)
+    run_benches.keep({"vvp /tmp/tb_a": 45.1}, "2026-01-01", "abc1234", old)
     check("a sample too old to confirm is not written",
           run_benches.latest(old) == {}, run_benches.latest(old))
     legacy = os.path.join(tempfile.mkdtemp(prefix="drift"), "old.txt")
     with open(legacy, "w", encoding="utf-8") as handle:
         handle.write("   13.0  vvp /tmp/tb_spu\n")
-    check("a line with no day is dropped, not misread",
+        handle.write("   13.0  2026-12-07  vvp  /tmp/tb_x\n")
+    check("a line with no day and commit is dropped, not misread",
           run_benches.latest(legacy) == {}, run_benches.latest(legacy))
+
+    # a sample only speaks for its own commit: a slow number from before a
+    # change would confirm a move the change itself made, and the closing
+    # line names which of the three reasons applies
+    check("a sample from this commit and this week confirms",
+          run_benches.confirm((45.0, "2026-12-07", "abc1234"), now,
+                              "abc1234") == "", "")
+    check("one from another commit does not",
+          "another commit" in run_benches.confirm(
+              (45.0, "2026-12-07", "abc1234"), now, "def5678"),
+          run_benches.confirm((45.0, "2026-12-07", "abc1234"), now,
+                              "def5678"))
+    check("one older than a week does not",
+          "older than a week" in run_benches.confirm(
+              (45.0, "2026-11-01", "abc1234"), now, "abc1234"),
+          run_benches.confirm((45.0, "2026-11-01", "abc1234"), now,
+                              "abc1234"))
+    check("a missing one is named as missing",
+          run_benches.confirm(None, now, "abc1234") == "no earlier sample",
+          run_benches.confirm(None, now, "abc1234"))
+    check("a tree that cannot say its commit still confirms",
+          run_benches.confirm((45.0, "2026-12-07", "-"), now,
+                              "abc1234") == "", "")
+    stamp = run_benches.commit()
+    check("the commit is read from the tree or named unknown",
+          stamp == "-" or (len(stamp) >= 4 and " " not in stamp), stamp)
 
     # a partial refresh keeps every other row, its day included: one-bench
     # runs used to re-date the whole record
