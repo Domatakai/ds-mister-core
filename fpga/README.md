@@ -1434,9 +1434,11 @@ a file a rewrite replaced would otherwise sit there with nothing running
 its tests. The PLL files Quartus generates are named as IP rather than
 left to look like a gap. Its cases live in `test_check_benches.py`: an
 unrun bench, a drifted binary name, a compile that is never run, and a
-source in no build. A checker that names an `rtl/` source no build
-holds is printed as a note, because the readmemh scope only knows what
-the guard declares.
+source in no build. A checker that names an `rtl/` or `tb/` source no build
+holds is printed as a note, because the readmemh scope only knows what the
+guard declares: a prepared variant is a build too, and an undeclared
+one would read as a bench nothing runs. `sys/` is left alone, since the
+framework compiles it from a list this repository does not have.
 
 `python fpga/tools/check_readmemh.py` reads every literal `$readmemh`
 path in the files a bench compiles or a build lists -- the Simulation
@@ -1450,7 +1452,9 @@ relative to the folder a simulation starts in, which is why the suite
 cannot move its working directory: `rtl/cart/save_blank.hex` is how the
 save benches find their blank part. A file the build writes is named
 with its reason instead -- `cfgstr.hex` is read only when `CONF_STR` is
-empty, and this tree always passes one. Its cases live in
+empty, and this tree always passes one. A `.vhd` file is not read as
+a `.v` one: the suffix ends where the name does, or `sys/ascal.vhd`
+would look like a source `sys/ascal.v` that no build holds. Its cases live in
 `test_check_readmemh.py`, including a pass over the real tree.
 
 `python fpga/tools/check_style.py` holds the tools to the width the
@@ -1491,7 +1495,12 @@ what it covered, so a green `--fast` cannot read as the whole suite.
 `--fix-quotes` turns a stale quoted
 count into an edit: the step that just printed its own correct line
 writes it back, so the correction comes from the run rather than from
-a reader comparing two files.
+a reader comparing two files. `--refresh` is that write-back whole:
+the gate runs as usual, the record is dated with the rows it measured,
+the caps those numbers ask for are written, and the quotes are
+corrected, so a slow host or a new case is one command. The summary
+says how many quoted verdicts were compared and, when a mode leaves
+benches out, how many belong to steps it did not run.
 The guards include the
 OSD bench's own two halves in one step
 (`check_osd_align.py --rows --quick --pictures`): three frame heights
@@ -2264,7 +2273,7 @@ python tools/test_check_memmap.py
 python tools/test_check_docs.py
 # test_check_docs: PASS (25 cases)
 python tools/test_check_benches.py
-# test_check_benches: PASS (16 cases)
+# test_check_benches: PASS (18 cases)
 python tools/test_check_style.py
 # test_check_style: PASS (12 cases)
 

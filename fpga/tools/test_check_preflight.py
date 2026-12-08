@@ -19,6 +19,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import preflight
+import readme_quotes
 import selftest
 
 cases = selftest.Cases()
@@ -152,6 +153,45 @@ def main():
           len(preflight.plan("full")) == len(preflight.GUARDS) + 1
           and preflight.plan("full")[-1][0].startswith("run_benches.py"),
           len(preflight.plan("full")))
+
+    # one command for the whole write-back: the steps are unchanged, so the
+    # record and the caps come from what this run itself measured
+    check("--refresh writes the record back",
+          preflight.refreshing(["--refresh"])
+          and not preflight.refreshing(["--fix-quotes"]), "")
+    check("--refresh corrects the quotes too",
+          preflight.fix_quotes(["--refresh"])
+          and preflight.fix_quotes(["--fix-quotes"])
+          and not preflight.fix_quotes(["--fast"]), "")
+    check("--refresh is not a gate size",
+          preflight.mode(["--refresh"]) == "full", "")
+    check("a refresh keeps the steps its mode runs",
+          [a for _l, a in preflight.plan("fast", True)][:-1]
+          == [a for _l, a in preflight.plan("fast")][:-1]
+          and preflight.bench_args("fast", True)
+          == ["--only", "tb_spu", "--write-times", "--write-caps"],
+          preflight.bench_args("fast", True))
+    check("the full refresh writes the whole record",
+          preflight.bench_args("full", True)
+          == ["--write-times", "--write-caps"],
+          preflight.bench_args("full", True))
+
+    # a quote belongs to a guard or to a bench, so the run says how many it
+    # compared and how many belong to steps the chosen mode did not run
+    seen = preflight.compared("fast")
+    check("the fast gate compares the SPU bench's quote",
+          "vvp /tmp/tb_spu" in seen, "")
+    check("and a guard's quote", "python tools/check_docs.py" in seen, "")
+    quotes = readme_quotes.quoted(readme_quotes.snippet(preflight.ROOT))
+    fast_seen = set(c for c in quotes if c in seen)
+    full_seen = set(c for c in quotes if c in preflight.compared("full"))
+    check("a lighter gate compares less of the transcript",
+          fast_seen < full_seen, len(full_seen) - len(fast_seen))
+    check("a quoted step outside the mode has no comparison",
+          any(c not in seen for c in quotes), len(quotes))
+    check("the full gate compares every quoted command",
+          not [c for c in quotes if c not in preflight.compared("full")],
+          len(quotes))
 
     # the guard list is the gate, so a file it does not name is a case or a
     # checker that runs in no gate at all: the two lists have to cover the

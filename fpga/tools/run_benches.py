@@ -646,9 +646,6 @@ def main():
                 print("     (no output; see %s)" % logs)
         sys.stdout.flush()
 
-    print("\n%d step(s), %d passed, %d failed%s"
-          % (total, passed, failed,
-             ", %d over cap" % over if over else ""))
     if a.only and not total:
         raise SystemExit("run_benches: no step matched %s"
                          % ", ".join(repr(p) for p in a.only))
@@ -664,11 +661,17 @@ def main():
         print("times written: %d step(s) to %s (%d refreshed%s)"
               % (len(table), TIMES, len(timing),
                  ", %d dropped" % dropped if dropped else ""))
-    elif late:
-        print("drift: %d step(s) off the record (%s); refresh it with"
-              " --write-times" % (len(late), ", ".join(late)))
+    # the write-back comes before the closing line: the suite's summary is
+    # what a caller reads as the step's verdict, so nothing printed after
+    # it can take that place
     if a.write_caps:
         wrote_caps(named)
+    print("\n%d step(s), %d passed, %d failed%s"
+          % (total, passed, failed,
+             ", %d over cap" % over if over else ""))
+    if not a.write_times and late:
+        print("drift: %d step(s) off the record (%s); refresh it with"
+              " --write-times" % (len(late), ", ".join(late)))
     return 0 if failed == 0 and total else 1
 
 

@@ -9,6 +9,9 @@ has iverilog. Three modes, and every one of them compiles something:
   python tools/preflight.py --fast    # the guards and the SPU bench, a
                                       # few minutes: the OSD bench is
                                       # most of it
+  python tools/preflight.py --fast --refresh   # and write back what this
+                                               # run measured: the record,
+                                               # the caps and the quotes
 
 Installing it as this repository's pre-push hook:
 
@@ -20,7 +23,9 @@ documentation quotes, so a push cannot silently carry a stale figure or a
 bench nobody compiles. `--fix-quotes` writes the line a step printed back
 into the transcript instead of failing on it, which is what a case count
 that moved needs: the run that disproved the quote is the run that can
-correct it.
+correct it. `--refresh` is that write-back whole: the record, the caps
+and the quotes, from the run that measured them, so a slow host or a new
+case is one command rather than three.
 """
 
 import os
@@ -28,6 +33,7 @@ import subprocess
 import sys
 
 import readme_quotes
+import run_benches
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 GUARDS = [
@@ -85,6 +91,14 @@ PASSES = {
     "medium": " (guards, the SPU bench and the ARM9 benches)",
 }
 
+# The same words for the verdicts the run did not compare: a gate that
+# leaves benches out has to say how much of the transcript that is.
+GATES = {
+    "full": "the full gate",
+    "fast": "the --fast gate",
+    "medium": "the --medium gate",
+}
+
 
 def run(args):
     """Run one step; return (ok, its output lines)."""
@@ -139,7 +153,7 @@ def report(label, result, failed):
         failed.append(label)
 
 
-def bench_args(mode):
+def bench_args(mode, refresh=False):
     """The bench step: the whole suite, or the benches a mode keeps.
 
     A gate made only of file readers is a gate that never compiles an RTL
@@ -148,10 +162,15 @@ def bench_args(mode):
     the three ARM9 benches -- where a change to the CPU, the RTL that moves
     most often, is measured -- for about five minutes more; the rest stay
     behind the full suite, where the long simulations belong.
+
+    `refresh` adds the write-back flags: the suite still runs the same
+    steps, and `--write-times --write-caps` writes the record from what
+    they measured, with `--only` refreshing only the rows it ran.
     """
-    return {"fast": ["--only", "tb_spu"],
+    args = {"fast": ["--only", "tb_spu"],
             "medium": ["--only", "tb_spu", "--only", "tb_arm9"],
             "full": []}[mode]
+    return args + (["--write-times", "--write-caps"] if refresh else [])
 
 
 def mode(argv):
@@ -172,7 +191,7 @@ def command_of(args):
     return ("python " + " ".join(args)).replace(os.sep, "/")
 
 
-def plan(which="full"):
+def plan(which="full", refresh=False):
     """Every step the gate runs, in order, as (label, arguments).
 
     The mode is part of the label: the same checker twice with different
@@ -182,10 +201,55 @@ def plan(which="full"):
     for script, extra in GUARDS:
         label = script + (" " + " ".join(extra) if extra else "")
         steps.append((label, [os.path.join("tools", script)] + extra))
-    args = bench_args(which)
+    args = bench_args(which, refresh)
     steps.append(("run_benches.py" + (" " + " ".join(args) if args else ""),
                   [os.path.join("tools", "run_benches.py")] + args))
     return steps
+
+
+def refreshing(argv):
+    """Whether this run writes the record back: `--refresh`.
+
+    The steps are the mode's own; the flags it adds are the ones the
+    suite already takes, so the one-command form cannot write something
+    `--write-times` and `--write-caps` would not.
+    """
+    return "--refresh" in argv
+
+
+def fix_quotes(argv):
+    """Whether a stale quote is corrected instead of failing the gate."""
+    return "--fix-quotes" in argv or refreshing(argv)
+
+
+def suite_quotes(which):
+    """The quoted commands the bench step compares by running them.
+
+    `run_benches.py` holds each bench's transcript line to the log its
+    step has just written, so a quoted `vvp` command under a step this
+    gate runs is compared -- by the suite, not by the loop in `main`,
+    which only sees the guards. The steps it runs are the snippet's own,
+    narrowed by the mode's `--only` flags.
+    """
+    named = run_benches.steps(os.path.join(ROOT, "README.md"))
+    args = bench_args(which)
+    only = [args[i + 1] for i, a in enumerate(args) if a == "--only"]
+    picked = (set(run_benches.matched(named, only)) if only
+              else set(name for name, _cc, _run in named))
+    return set(" ".join(run.split()) for name, _cc, run in named
+               if run and name in picked)
+
+
+def compared(which):
+    """Every quoted command this gate compares, whichever step holds it.
+
+    A guard is compared by the loop in `main` as it runs, a bench by the
+    suite step. The difference between this set and the transcript is
+    what the run has to say it did not look at, so a green `--fast`
+    names the benches it left out instead of reading as the whole suite.
+    """
+    keys = set(command_of(args) for _label, args in plan(which))
+    return keys | suite_quotes(which)
 
 
 def main():
@@ -196,18 +260,19 @@ def main():
     stale -- and the step that knows the real count is already running, so
     comparing costs nothing but the line it prints.
     """
-    which = mode(sys.argv[1:])
-    fix = "--fix-quotes" in sys.argv[1:]
+    argv = sys.argv[1:]
+    which = mode(argv)
+    fix = fix_quotes(argv)
+    refresh = refreshing(argv)
     snippet = readme_quotes.snippet(ROOT)
     quotes = readme_quotes.quoted(snippet)
     doubles = readme_quotes.doubled(snippet)
-    failed, stale, checked, fixes = [], [], 0, {}
-    for label, args in plan(which):
+    failed, stale, fixes = [], [], {}
+    for label, args in plan(which, refresh):
         result = run(args)
         report(label, result, failed)
         command = command_of(args)
         if command in quotes:
-            checked += 1
             trouble = readme_quotes.missing(command, result[1], quotes)
             if trouble and fix and result[1]:
                 fixes[command] = result[1][-1]
@@ -223,8 +288,16 @@ def main():
         print("     %d quote(s) rewritten in README.md" % len(fixes))
     for trouble in stale:
         print("     " + trouble)
+    seen = compared(which)
+    unread = [command for command in quotes if command not in seen]
     print("readme: %d of %d quoted verdict(s) checked, %d stale, %d doubled"
-          % (checked, len(quotes), len(stale), len(doubles)))
+          % (sum(1 for command in quotes if command in seen), len(quotes),
+             len(stale), len(doubles)))
+    if unread:
+        print("not compared: %d quoted verdict(s) belong to step(s) %s did"
+              " not run" % (len(unread), GATES[which]))
+    if refresh:
+        print("refresh: the record and the caps were written by this run")
     if stale:
         failed.append("README.md counts")
     if doubles:

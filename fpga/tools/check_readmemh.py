@@ -52,7 +52,10 @@ SUFFIXES = (".sv", ".v")
 # path written inside a checker -- the OSD checker patches `sys/osd.v` and
 # compiles a variant, which neither list contains.
 LISTS = ("files.qip", "NDS.qsf")
-SOURCE = re.compile(r"(?:rtl|tb|sys)/[A-Za-z0-9_/]+\.(?:sv|v)")
+# The suffix has to end where the name does: `sys/ascal.vhd` is VHDL, and a
+# loose `\.v` read it as a source `sys/ascal.v` that no build holds.
+SOURCE = re.compile(r"(?:rtl|tb|sys)/[A-Za-z0-9_/]+\."
+                    r"(?:sv|v)(?![A-Za-z0-9_])")
 
 
 def calls(text):
@@ -106,7 +109,12 @@ def walked(root=ROOT):
 
 
 def named(text):
-    """The source paths a build list or a command line names."""
+    """The source paths a build list or a command line names.
+
+    Only `.sv` and `.v` end a name: a `.vhd` file is a different toolchain
+    and is not a build's source, so `sys/ascal.vhd` must not be read as
+    the `sys/ascal.v` of a build that never names it.
+    """
     return set(SOURCE.findall(text))
 
 

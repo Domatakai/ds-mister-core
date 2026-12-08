@@ -28,6 +28,17 @@ cases = selftest.Cases()
 check = cases.check
 
 
+# a VHDL file is not a source this tree builds: a loose `\.v` read
+# `sys/ascal.vhd` as `sys/ascal.v`, a file no build holds
+check("a .vhd file is not read as a .v source",
+      check_readmemh.named("ghdl sys/ascal.vhd tb/tb_ascal_stage.vhd")
+      == set(), check_readmemh.named("ghdl sys/ascal.vhd"))
+check("a source is still named where its name ends",
+      check_readmemh.named("iverilog rtl/a.sv tb/tb_x.v")
+      == {"rtl/a.sv", "tb/tb_x.v"},
+      check_readmemh.named("iverilog rtl/a.sv tb/tb_x.v"))
+
+
 def scope_cases():
     """A tree where one file is in the build and one is not."""
     root = tempfile.mkdtemp(prefix="readmemh")

@@ -83,7 +83,16 @@ check("IP is not noted as undeclared",
 check("a checker naming the framework's folder is not asked about",
       check_benches.undeclared({"check_x.py": {"sys/osd.v"}}, set()) == [],
       "")
-check("the real checkers name no rtl source outside a build",
+# a checker that prepares a bench variant is a build too, so the bench it
+# compiles has to be declared; a gap there reads as a bench nobody runs
+check("a checker naming a bench no build compiles is noted",
+      check_benches.undeclared({"check_x.py": {"tb/tb_x.sv"}}, set())
+      == ["check_x.py names tb/tb_x.sv, which no build holds"],
+      check_benches.undeclared({"check_x.py": {"tb/tb_x.sv"}}, set()))
+check("a bench a step compiles is not noted",
+      check_benches.undeclared({"check_x.py": {"tb/tb_a.sv"}},
+                               {"tb/tb_a.sv"}) == [], "")
+check("the real checkers name no rtl or tb source outside a build",
       check_benches.undeclared(check_benches.mentions(),
                                check_readmemh.built()) == [],
       check_benches.undeclared(check_benches.mentions(),
