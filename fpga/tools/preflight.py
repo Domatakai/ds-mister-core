@@ -180,6 +180,17 @@ def step_time(secs):
     return "     time: %s" % clock(secs)
 
 
+def slowest_name(timed):
+    """The slowest step by itself, for the row a pass leaves behind.
+
+    The close names it with its time; the log has room for the name only,
+    and that is enough to say which step a slow pass spent its time in.
+    """
+    if not timed:
+        return "-"
+    return max(timed, key=lambda pair: pair[0])[1]
+
+
 def slowest(timed):
     """The step that took most of the pass, for the closing line.
 
@@ -201,37 +212,76 @@ GATE_LOG = os.path.join(tempfile.gettempdir(), "benchlogs", "gate_times.txt")
 PASS_KEEP = 20
 # And a window in days: a quarter is long enough to see a slow host, short
 # enough that a row from last year does not set the low end of the range.
+# README states the same window in the sentence that states the range, and
+# the gate fails if the two numbers are not the one number.
 PASS_DAYS = 90
 
 
-def passages(path=GATE_LOG):
-    """Every pass this machine has timed: (seconds, day, outcome, mode).
+def reading(path=GATE_LOG):
+    """Every pass the log holds, and the lines that did not read as one.
 
     A failed pass is in the log too: it ran the suite and took the time a
     push would wait, so leaving it out would make the range look better
     than the machine is. The mode is the gate that ran, and a row written
     before it had a mode is a full pass: that was the only kind logged.
+
+    A line a reader cannot parse is returned instead of skipped: a hand
+    edit or an older format is then reported, rather than quietly making
+    the log look shorter than it is.
+    """
+    out, bad = [], []
+    if not os.path.exists(path):
+        return out, bad
+    with open(path, encoding="utf-8", errors="replace") as handle:
+        for line in handle:
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            parts = line.split(None, 4)
+            if len(parts) < 2:
+                bad.append(line)
+                continue
+            secs, day = parts[0], parts[1]
+            outcome = parts[2].strip() if len(parts) > 2 else "ok"
+            mode = parts[3].strip() if len(parts) > 3 else "full"
+            slow = parts[4].strip() if len(parts) > 4 else "-"
+            try:
+                secs = float(secs)
+                datetime.date.fromisoformat(day)
+            except ValueError:
+                bad.append(line)
+                continue
+            out.append((secs, day, outcome or "ok", mode or "full",
+                        slow or "-"))
+    return out, bad
+
+
+def passages(path=GATE_LOG):
+    """Every pass this machine has timed, as (seconds, day, outcome,
+    mode, slow step).
+
+    The third field is the outcome of a pass that ran, and the fifth is
+    the step that took most of it -- the same name the close of one run
+    prints, so a row that grew can be asked which step months later.
+    """
+    return reading(path)[0]
+
+
+def notes(path=GATE_LOG):
+    """The comment lines a log carries: what it is and where it came from.
+
+    The first rows of the log beside the bench samples were written by
+    hand from older gate logs, and a comment naming that is the only
+    record of it. A rewrite writes those lines back, so remembering it
+    does not depend on nobody touching the file again.
     """
     out = []
     if not os.path.exists(path):
         return out
     with open(path, encoding="utf-8", errors="replace") as handle:
         for line in handle:
-            line = line.strip()
-            if not line or line.startswith("#"):
-                continue
-            parts = line.split(None, 3)
-            if len(parts) < 2:
-                continue
-            secs, day = parts[0], parts[1]
-            outcome = parts[2].strip() if len(parts) > 2 else "ok"
-            mode = parts[3].strip() if len(parts) > 3 else "full"
-            try:
-                secs = float(secs)
-                datetime.date.fromisoformat(day)
-            except ValueError:
-                continue
-            out.append((secs, day, outcome or "ok", mode or "full"))
+            if line.startswith("#"):
+                out.append(line.rstrip("\r\n"))
     return out
 
 
@@ -243,7 +293,8 @@ def recent(day, today):
         return False
 
 
-def remember_pass(secs, path=GATE_LOG, day=None, outcome="ok", mode="full"):
+def remember_pass(secs, path=GATE_LOG, day=None, outcome="ok", mode="full",
+                  slow="-"):
     """Add this pass to the log; return (rows, dropped older ones).
 
     The log keeps the newest `PASS_KEEP` rows of each mode: a fast row
@@ -251,13 +302,19 @@ def remember_pass(secs, path=GATE_LOG, day=None, outcome="ok", mode="full"):
     than `PASS_DAYS` goes whatever its mode, so a pass from last year
     cannot set the low end of the range. What it drops is counted, so the
     file never shrinks without a word.
+
+    The comment lines the file already carries are written back as they
+    were, because the note saying which rows came from older logs is the
+    only record of that, and a rewrite must not be what erases it. A line
+    that does not read as a pass is kept too, as a comment: a hand edit is
+    reported once and never deleted.
     """
     day = day or datetime.date.today().isoformat()
     today = datetime.date.fromisoformat(day)
-    old = passages(path)
+    old, unreadable = reading(path)
     rows = [row for row in old if recent(row[1], today)]
     aged = len(old) - len(rows)
-    rows.append((secs, day, outcome, mode))
+    rows.append((secs, day, outcome, mode, slow or "-"))
     totals = {}
     for row in rows:
         totals[row[3]] = totals.get(row[3], 0) + 1
@@ -272,13 +329,18 @@ def remember_pass(secs, path=GATE_LOG, day=None, outcome="ok", mode="full"):
     folder = os.path.dirname(path)
     if folder and not os.path.isdir(folder):
         os.makedirs(folder, exist_ok=True)
+    header = notes(path) or [
+        "# seconds, day, outcome, mode and slow step for each gate,",
+        "# oldest first: the range README states is checked against",
+        "# the full passes here"]
     with open(path, "w", encoding="utf-8", newline="\n") as handle:
-        handle.write("# seconds, day, outcome and mode for each gate, oldest\n"
-                     "# first: the range README states is checked against\n"
-                     "# the full passes here\n")
-        for when_secs, when_day, how, kind in kept:
-            handle.write("%7.1f  %s  %s  %s\n"
-                         % (when_secs, when_day, how, kind))
+        for line in header:
+            handle.write(line + "\n")
+        for when_secs, when_day, how, kind, slow_step in kept:
+            handle.write("%7.1f  %s  %s  %s  %s\n"
+                         % (when_secs, when_day, how, kind, slow_step))
+        for line in unreadable:
+            handle.write("# unreadable: %s\n" % line)
     return kept, dropped
 
 
@@ -288,6 +350,29 @@ def claimed(text):
     return (int(found.group(1)), int(found.group(2))) if found else None
 
 
+def window_days(text):
+    """The pass window README states beside the range, in days.
+
+    The log drops a row past `PASS_DAYS`, so a range made of another
+    window than the document promises is a claim about rows the gate no
+    longer keeps. The number in the prose is the one the code uses, or
+    the gate fails, which is how the two stay one fact.
+
+    Other windows are in the document -- the bench samples keep their own
+    -- so the one taken is the first after the range's sentence, which is
+    where the range's window is written.
+    """
+    spot = re.search(r"\d+ to \d+ minutes on this machine", text)
+    found = list(re.finditer(r"the last (\d+) days", text))
+    if not found:
+        return None
+    if spot is not None:
+        after = [m for m in found if m.start() > spot.end()]
+        if after:
+            return int(min(after, key=lambda m: m.start()).group(1))
+    return int(found[0].group(1))
+
+
 def span_fits(rows, claim):
     """Whether every logged pass fits the claim, and the span it covers.
 
@@ -295,7 +380,8 @@ def span_fits(rows, claim):
     too: a pass of 25 min 53 s is the 26 the README promises, and a pass
     of 45 minutes is not.
     """
-    full = [secs for secs, _day, _how, mode in rows if mode == "full"]
+    full = [secs for secs, _day, _how, mode, _slow in rows
+            if mode == "full"]
     if not full:
         return False, "no full pass logged"
     low = int(round(min(full) / 60.0))
@@ -549,29 +635,41 @@ def main():
         failed.append("README.md counts")
     if doubles:
         failed.append("README.md double quotes")
+    unreadable = len(reading(GATE_LOG)[1])
     rows, older = remember_pass(total, day=today.isoformat(),
                                 outcome="fail" if failed else "ok",
-                                mode=which)
+                                mode=which, slow=slowest_name(timed))
     if older:
         say("passes: dropped %d older pass(es) of this kind, kept the"
             " newest %d" % (older, len([row for row in rows
                                         if row[3] == which])))
+    if unreadable:
+        say("passes: %d log line(s) did not read as a pass; kept as"
+            " comments" % unreadable)
     with open(os.path.join(ROOT, "README.md"), encoding="utf-8",
               errors="replace") as handle:
-        claim = claimed(handle.read())
+        text = handle.read()
+    claim = claimed(text)
+    window = window_days(text)
     fits, span = span_fits(rows, claim)
     full = [row for row in rows if row[3] == "full"]
-    bad = sum(1 for _s, _d, how, _m in full if how != "ok")
+    bad = sum(1 for _s, _d, how, _m, _slow in full if how != "ok")
     says = "%d to %d minutes" % claim if claim else "no range"
     if not full:
-        say("passes: no full pass logged; README says %s -- run the full"
-            " gate once" % says)
+        say("passes: no full pass on this machine's log yet, so %s is"
+            " unproven here, not stale -- run the full gate once" % says)
     else:
         say("passes: %d full pass(es) logged%s, %s; README says %s%s"
             % (len(full), ", %d failed" % bad if bad else "", span,
                says, "" if fits else " -- README's range is stale"))
+    if window != PASS_DAYS:
+        say("passes: README says the range covers %s; PASS_DAYS is %d"
+            % ("the last %d days" % window if window else "no window",
+               PASS_DAYS))
+        failed.append("README.md's pass window")
     if not fits:
-        failed.append("the gate's range")
+        failed.append("no full pass on this machine" if not full
+                      else "the gate's range")
     if failed:
         say("\npreflight: FAIL (%s)" % ", ".join(failed))
         return 1

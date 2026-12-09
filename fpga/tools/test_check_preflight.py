@@ -41,7 +41,7 @@ def printed(fn, *args):
 def loop_case():
     """main() times each step, names the slowest, and logs a failed pass."""
     names = ("plan", "run", "compared", "unread", "remember_pass",
-             "passages")
+             "passages", "window_days")
     saved = {name: getattr(preflight, name) for name in names}
     preflight.plan = lambda which="full", refresh=False: [
         ("a.py", ["tools/a.py"]), ("b.py", ["tools/b.py"])]
@@ -53,8 +53,9 @@ def loop_case():
         # the log is stubbed before the first run: a case must not write
         # the machine's own pass log
         preflight.remember_pass = lambda secs, **k: (
-            logged.append((k.get("outcome"), k.get("mode")))
-            or ([(1600.0, "2026-12-09", k.get("outcome"), "full")], 0))
+            logged.append((k.get("outcome"), k.get("mode"), k.get("slow")))
+            or ([(1600.0, "2026-12-09", k.get("outcome"), "full",
+                  k.get("slow"))], 0))
         preflight.run = lambda args: (True, ["%s: PASS" % args[0][-4:-3]])
         sys.argv = ["preflight.py", "--fast"]
         buf = io.StringIO()
@@ -69,6 +70,8 @@ def loop_case():
               re.search(r"slowest: [ab]\.py 0 s", out) is not None,
               lines[-4:])
         check("a loop with no failure passes", code == 0, code)
+        check("and logs the step that took most of it",
+              logged[-1][2] in ("a.py", "b.py"), logged[-1])
 
         preflight.run = lambda args: (False, ["FAIL x"])
         sys.argv = ["preflight.py"]
@@ -77,14 +80,14 @@ def loop_case():
             code = preflight.main()
         said = buf.getvalue()
         check("a failed full pass is logged as failed",
-              logged[-1] == ("fail", "full") and code == 1,
+              logged[-1][:2] == ("fail", "full") and code == 1,
               (logged, code))
         check("and the close counts it", "1 full pass(es) logged, 1 failed"
               in said, said[-200:])
 
         preflight.run = lambda args: (True, ["a: PASS"])
         preflight.remember_pass = lambda secs, **k: (
-            [(2700.0, "2026-12-09", "ok", "full")], 0)
+            [(2700.0, "2026-12-09", "ok", "full", "a.py")], 0)
         sys.argv = ["preflight.py", "--fast"]
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
@@ -103,6 +106,21 @@ def loop_case():
         check("an empty log fails the fast gate too",
               code == 1 and "run the full gate once" in said,
               said[-200:])
+        check("and says the range is unproven, not stale",
+              "unproven" in said
+              and "no full pass on this machine" in said, said[-300:])
+
+        preflight.remember_pass = lambda secs, **k: (
+            [(1600.0, "2026-12-09", "ok", "full", "a.py")], 0)
+        preflight.window_days = lambda text: 30
+        sys.argv = ["preflight.py", "--fast"]
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            code = preflight.main()
+        said = buf.getvalue()
+        check("a window the code does not use fails the gate",
+              code == 1 and "README.md's pass window" in said,
+              said[-300:])
     finally:
         sys.argv = argv
         for name, fn in saved.items():
@@ -219,27 +237,44 @@ def main():
                             " machine, and") == (26, 41),
           preflight.claimed("the whole suite -- 26 to 41 minutes on this"
                             " machine, and"))
-    passes = [(1553.0, "2026-12-08", "ok", "full"),
-              (2482.4, "2026-12-09", "ok", "full")]
+    # the window the range is made of is stated in the same paragraph, and
+    # the code's own number is the one the docs have to carry
+    prose = "the whole suite -- 26 to 41 minutes on this machine, from"
+    check("the window beside the range is read in days",
+          preflight.window_days(prose + " the last 90 days,") == 90,
+          preflight.window_days(prose + " the last 90 days,"))
+    check("a claim with no window says so",
+          preflight.window_days("26 to 41 minutes") is None, "")
+    other = ("the rbf is told apart within the last 30 days, and the"
+             " suite takes 26 to 41 minutes on this machine, from the"
+             " last 90 days")
+    check("a window earlier in the document is not the range's",
+          preflight.window_days(other) == 90, preflight.window_days(other))
+    passes = [(1553.0, "2026-12-08", "ok", "full", "check_osd_align.py"),
+              (2482.4, "2026-12-09", "ok", "full", "run_benches.py")]
     check("a logged pass inside the range fits",
           preflight.span_fits(passes, (26, 41))
           == (True, "26 to 41 minutes"),
           preflight.span_fits(passes, (26, 41)))
     check("a pass outside it does not",
-          preflight.span_fits([(2700.0, "2026-12-09", "ok", "full")],
+          preflight.span_fits([(2700.0, "2026-12-09", "ok", "full", "-")],
                               (26, 41))[0] is False,
-          preflight.span_fits([(2700.0, "2026-12-09", "ok", "full")],
+          preflight.span_fits([(2700.0, "2026-12-09", "ok", "full", "-")],
                               (26, 41)))
     check("a failed pass is counted, so it can fail the claim",
-          preflight.span_fits([(2600.0, "2026-12-09", "fail", "full")],
+          preflight.span_fits([(2600.0, "2026-12-09", "fail", "full",
+                                "-")],
                               (26, 41)) == (False, "43 to 43 minutes"),
-          preflight.span_fits([(2600.0, "2026-12-09", "fail", "full")],
+          preflight.span_fits([(2600.0, "2026-12-09", "fail", "full",
+                                "-")],
                               (26, 41)))
     check("a fast row is not the suite, and holds nothing",
-          preflight.span_fits([(167.0, "2026-12-09", "ok", "fast")],
+          preflight.span_fits([(167.0, "2026-12-09", "ok", "fast",
+                                "run_benches.py")],
                               (26, 41))
           == (False, "no full pass logged"),
-          preflight.span_fits([(167.0, "2026-12-09", "ok", "fast")],
+          preflight.span_fits([(167.0, "2026-12-09", "ok", "fast",
+                                "run_benches.py")],
                               (26, 41)))
     check("an empty log fails the claim instead of passing it",
           preflight.span_fits([], (26, 41))
@@ -252,8 +287,8 @@ def main():
         rows, dropped = preflight.remember_pass(
             2482.4, path, day="2026-12-09", outcome="fail")
         check("a full pass is added to the log, oldest first",
-              rows == [(1553.0, "2026-12-08", "ok", "full"),
-                       (2482.4, "2026-12-09", "fail", "full")], rows)
+              rows == [(1553.0, "2026-12-08", "ok", "full", "-"),
+                       (2482.4, "2026-12-09", "fail", "full", "-")], rows)
         check("a short log drops nothing", dropped == 0, dropped)
         trim = os.path.join(folder, "trim.txt")
         for number in range(preflight.PASS_KEEP + 1):
@@ -283,10 +318,43 @@ def main():
                                               day="2026-12-09")
         check("a row older than the window is dropped",
               aged == 1 and fresh == [(1600.0, "2026-12-09", "ok",
-                                       "full")], fresh)
+                                       "full", "-")], fresh)
         inside = preflight.remember_pass(1500.0, old, day="2026-12-09")
         check("and a row inside it stays",
               len(inside[0]) == 2 and inside[1] == 0, inside)
+        # the step a pass spent its time in goes in the row, so a slow
+        # pass can be asked which step months later
+        slow = os.path.join(folder, "slow.txt")
+        preflight.remember_pass(1600.0, slow, day="2026-12-09",
+                                slow="run_benches.py --only tb_spu")
+        check("the slow step is kept in its row",
+              preflight.passages(slow)
+              == [(1600.0, "2026-12-09", "ok", "full",
+                   "run_benches.py --only tb_spu")],
+              preflight.passages(slow))
+        # the header is where the log says where its first rows came from,
+        # so a rewrite writes it back rather than replacing it
+        note = os.path.join(folder, "note.txt")
+        with open(note, "w", encoding="utf-8") as handle:
+            handle.write("# rows seeded from the older gate logs\n"
+                         " 1500.0  2026-12-01  ok  full\n")
+        preflight.remember_pass(1600.0, note, day="2026-12-09")
+        check("the log's own comment header is written back",
+              preflight.notes(note)
+              == ["# rows seeded from the older gate logs"],
+              preflight.notes(note))
+        broken = os.path.join(folder, "broken.txt")
+        with open(broken, "w", encoding="utf-8") as handle:
+            handle.write("2122.0  when  ok  full\n")
+        check("a line that does not read as a pass is reported",
+              preflight.reading(broken)[1] == ["2122.0  when  ok  full"],
+              preflight.reading(broken))
+        preflight.remember_pass(1600.0, broken, day="2026-12-09")
+        check("and kept as a comment instead of dropped",
+              preflight.reading(broken)[1] == []
+              and any("2122.0" in line for line in
+                      preflight.notes(broken)),
+              preflight.notes(broken))
     finally:
         shutil.rmtree(folder, ignore_errors=True)
 

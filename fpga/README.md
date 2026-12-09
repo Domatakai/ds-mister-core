@@ -1484,11 +1484,12 @@ rather than a failure.
 
 `python fpga/tools/preflight.py` is the gate in front of a push. It runs
 the checkers, each one's cases and then benches, in one of three sizes:
-the whole suite -- 26 to 41 minutes on this machine, and
-no Quartus anywhere in it -- or `--fast`, the SPU bench alone, or
-`--medium`, the SPU bench and the three ARM9 benches. Every size runs at
-least one bench, because a gate made only of file readers never compiles
-an RTL file; the long simulations stay on the full side of the flags.
+the whole suite -- 26 to 41 minutes on this machine, from the full passes
+of the last 90 days, and no Quartus anywhere in it -- or `--fast`, the SPU
+bench alone, or `--medium`, the SPU bench and the three ARM9 benches.
+Every size runs at least one bench, because a gate made only of file
+readers never compiles an RTL file; the long simulations stay on the full
+side of the flags.
 `--medium` is worth running by hand when `rtl/cpu` has changed: the ARM9
 core is what moves most often, and its three benches are about five
 minutes. A pass names what it covered, so a green `--fast` cannot read
@@ -1511,14 +1512,20 @@ and the pass closes with `time: 41 min 22 s` and the slowest step's name, so
 a hooked run that is working does not read as one that hung and a step that
 grew is named rather than folded into the total. Each full pass, passing or
 not, adds its own time to a scratch log beside the bench samples, dated with
-the day the gate began and tagged with the mode that ran. The log keeps the
-newest twenty of each mode -- a fast row cannot push out the full passes the
-range is made of -- and drops rows older than a quarter, counting everything
-it drops. The close prints how many full passes it holds, how many failed and
-the span they cover, so the range above is checked against a measurement
-rather than kept by hand -- on every run, not only a full one: a pass outside
-the range fails the gate that reads it, and so does a log with no full pass,
-so a fresh machine has to run the full gate once before its fast gate passes.
+the day the gate began, tagged with the mode that ran and with the step that
+took most of it. The log keeps the newest twenty of each mode -- a fast row
+cannot push out the full passes the range is made of -- and drops rows older
+than a quarter, counting everything it drops. The close prints how many full
+passes it holds, how many failed and the span they cover, so the range above
+is checked against a measurement rather than kept by hand -- on every run,
+not only a full one: a pass outside the range fails the gate that reads it.
+A log with no full pass fails for a reason of its own: nothing here has tried
+this machine, so the range is unproven rather than stale, and one full run is
+what proves it. The quarter is in the prose as well: the gate reads the
+window out of this paragraph and fails when `PASS_DAYS` and the document
+disagree. A line that does not read as a pass is reported and kept as a
+comment, and the log's own comment header is written back on every rewrite,
+so the note saying which rows came from older logs is not lost.
 The guards include
 the OSD bench's own two halves in one step (`check_osd_align.py --rows --quick
 --pictures`): three frame heights and the enable's parity, then the picture
