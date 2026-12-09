@@ -199,6 +199,9 @@ GATE_LOG = os.path.join(tempfile.gettempdir(), "benchlogs", "gate_times.txt")
 # The newest passes only: a range is about this machine now, and a row
 # from months ago describes a different one.
 PASS_KEEP = 20
+# And a window in days: a quarter is long enough to see a slow host, short
+# enough that a row from last year does not set the low end of the range.
+PASS_DAYS = 90
 
 
 def passages(path=GATE_LOG):
@@ -232,20 +235,34 @@ def passages(path=GATE_LOG):
     return out
 
 
+def recent(day, today):
+    """Whether a row's day is inside the window the log keeps."""
+    try:
+        return (today - datetime.date.fromisoformat(day)).days <= PASS_DAYS
+    except (TypeError, ValueError):
+        return False
+
+
 def remember_pass(secs, path=GATE_LOG, day=None, outcome="ok", mode="full"):
     """Add this pass to the log; return (rows, dropped older ones).
 
     The log keeps the newest `PASS_KEEP` rows of each mode: a fast row
-    cannot push out the full passes the range is made of. What it drops
-    is counted, so the file never shrinks without a word.
+    cannot push out the full passes the range is made of. A row older
+    than `PASS_DAYS` goes whatever its mode, so a pass from last year
+    cannot set the low end of the range. What it drops is counted, so the
+    file never shrinks without a word.
     """
     day = day or datetime.date.today().isoformat()
-    rows = passages(path) + [(secs, day, outcome, mode)]
+    today = datetime.date.fromisoformat(day)
+    old = passages(path)
+    rows = [row for row in old if recent(row[1], today)]
+    aged = len(old) - len(rows)
+    rows.append((secs, day, outcome, mode))
     totals = {}
     for row in rows:
         totals[row[3]] = totals.get(row[3], 0) + 1
     room = {kind: total - PASS_KEEP for kind, total in totals.items()}
-    kept, dropped = [], 0
+    kept, dropped = [], aged
     for row in rows:
         if room.get(row[3], 0) > 0:
             room[row[3]] -= 1
@@ -280,7 +297,7 @@ def span_fits(rows, claim):
     """
     full = [secs for secs, _day, _how, mode in rows if mode == "full"]
     if not full:
-        return True, "no full pass logged"
+        return False, "no full pass logged"
     low = int(round(min(full) / 60.0))
     high = int(round(max(full) / 60.0))
     lo, hi = claim or (0, 0)
@@ -545,10 +562,14 @@ def main():
     fits, span = span_fits(rows, claim)
     full = [row for row in rows if row[3] == "full"]
     bad = sum(1 for _s, _d, how, _m in full if how != "ok")
-    say("passes: %d full pass(es) logged%s, %s; README says %s%s"
-        % (len(full), ", %d failed" % bad if bad else "", span,
-           "%d to %d minutes" % claim if claim else "no range",
-           "" if fits else " -- README's range is stale"))
+    says = "%d to %d minutes" % claim if claim else "no range"
+    if not full:
+        say("passes: no full pass logged; README says %s -- run the full"
+            " gate once" % says)
+    else:
+        say("passes: %d full pass(es) logged%s, %s; README says %s%s"
+            % (len(full), ", %d failed" % bad if bad else "", span,
+               says, "" if fits else " -- README's range is stale"))
     if not fits:
         failed.append("the gate's range")
     if failed:

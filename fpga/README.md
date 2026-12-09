@@ -1513,11 +1513,12 @@ grew is named rather than folded into the total. Each full pass, passing or
 not, adds its own time to a scratch log beside the bench samples, dated with
 the day the gate began and tagged with the mode that ran. The log keeps the
 newest twenty of each mode -- a fast row cannot push out the full passes the
-range is made of -- and counts the ones it drops; the close prints how many
-full passes it holds, how many failed and the span they cover, so the range
-above is checked against a measurement rather than kept by hand -- on every
-run, not only a full one: a pass outside the range fails the gate that reads
-it.
+range is made of -- and drops rows older than a quarter, counting everything
+it drops. The close prints how many full passes it holds, how many failed and
+the span they cover, so the range above is checked against a measurement
+rather than kept by hand -- on every run, not only a full one: a pass outside
+the range fails the gate that reads it, and so does a log with no full pass,
+so a fresh machine has to run the full gate once before its fast gate passes.
 The guards include
 the OSD bench's own two halves in one step (`check_osd_align.py --rows --quick
 --pictures`): three frame heights and the enable's parity, then the picture

@@ -54,8 +54,7 @@ def loop_case():
         # the machine's own pass log
         preflight.remember_pass = lambda secs, **k: (
             logged.append((k.get("outcome"), k.get("mode")))
-            or ([(1600.0, "2026-12-09", k.get("outcome"),
-                  k.get("mode"))], 0))
+            or ([(1600.0, "2026-12-09", k.get("outcome"), "full")], 0))
         preflight.run = lambda args: (True, ["%s: PASS" % args[0][-4:-3]])
         sys.argv = ["preflight.py", "--fast"]
         buf = io.StringIO()
@@ -93,6 +92,17 @@ def loop_case():
         said = buf.getvalue()
         check("a pass outside the range fails the fast gate",
               code == 1 and "the gate's range" in said, said[-200:])
+
+        preflight.run = lambda args: (True, ["a: PASS"])
+        preflight.remember_pass = lambda secs, **k: ([], 0)
+        sys.argv = ["preflight.py", "--fast"]
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            code = preflight.main()
+        said = buf.getvalue()
+        check("an empty log fails the fast gate too",
+              code == 1 and "run the full gate once" in said,
+              said[-200:])
     finally:
         sys.argv = argv
         for name, fn in saved.items():
@@ -100,6 +110,9 @@ def loop_case():
 
 
 def main():
+    # no case may write the machine's own pass log: a stubbed run that
+    # forgets to stub `remember_pass` would add a row here
+    before = preflight.passages()
     # the verdict is the last line and names a failure by itself, so the
     # lines above it are the only ones that can carry a cause
     check("a cause in the tail is kept",
@@ -222,15 +235,15 @@ def main():
                               (26, 41)) == (False, "43 to 43 minutes"),
           preflight.span_fits([(2600.0, "2026-12-09", "fail", "full")],
                               (26, 41)))
-    check("a fast row is not the suite",
+    check("a fast row is not the suite, and holds nothing",
           preflight.span_fits([(167.0, "2026-12-09", "ok", "fast")],
                               (26, 41))
-          == (True, "no full pass logged"),
+          == (False, "no full pass logged"),
           preflight.span_fits([(167.0, "2026-12-09", "ok", "fast")],
                               (26, 41)))
-    check("no pass logged fits nothing and says so",
+    check("an empty log fails the claim instead of passing it",
           preflight.span_fits([], (26, 41))
-          == (True, "no full pass logged"),
+          == (False, "no full pass logged"),
           preflight.span_fits([], (26, 41)))
     folder = tempfile.mkdtemp(prefix="ndsgate")
     path = os.path.join(folder, "gate_times.txt")
@@ -263,6 +276,17 @@ def main():
               rows[-1][2] == "fail", rows)
         check("and reads back as the same rows",
               preflight.passages(path) == rows, preflight.passages(path))
+        old = os.path.join(folder, "old.txt")
+        with open(old, "w", encoding="utf-8") as handle:
+            handle.write(" 1600.0  2020-01-01  ok  full\n")
+        fresh, aged = preflight.remember_pass(1600.0, old,
+                                              day="2026-12-09")
+        check("a row older than the window is dropped",
+              aged == 1 and fresh == [(1600.0, "2026-12-09", "ok",
+                                       "full")], fresh)
+        inside = preflight.remember_pass(1500.0, old, day="2026-12-09")
+        check("and a row inside it stays",
+              len(inside[0]) == 2 and inside[1] == 0, inside)
     finally:
         shutil.rmtree(folder, ignore_errors=True)
 
@@ -420,6 +444,8 @@ def main():
     check("a helper is not also called a module", not both, both)
 
     loop_case()
+    check("no case writes the machine's pass log",
+          preflight.passages() == before, preflight.passages())
     return cases.finish("test_check_preflight")
 
 
