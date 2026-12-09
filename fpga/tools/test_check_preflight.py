@@ -40,7 +40,8 @@ def printed(fn, *args):
 
 def loop_case():
     """main() times each step, names the slowest, and logs a failed pass."""
-    names = ("plan", "run", "compared", "unread", "remember_pass")
+    names = ("plan", "run", "compared", "unread", "remember_pass",
+             "passages")
     saved = {name: getattr(preflight, name) for name in names}
     preflight.plan = lambda which="full", refresh=False: [
         ("a.py", ["tools/a.py"]), ("b.py", ["tools/b.py"])]
@@ -59,13 +60,14 @@ def loop_case():
               [line for line in lines if line.startswith("     time: ")]
               == ["     time: 0 s", "     time: 0 s"], lines)
         check("and names the slowest at the close",
-              "slowest: a.py 0 s" in out, lines[-4:])
+              re.search(r"slowest: [ab]\.py 0 s", out) is not None,
+              lines[-4:])
         check("a loop with no failure passes", code == 0, code)
 
         logged = []
         preflight.remember_pass = lambda secs, **k: (
             logged.append(k.get("outcome"))
-            or [(secs, "2026-12-09", k.get("outcome"))])
+            or ([(secs, "2026-12-09", k.get("outcome"))], 0))
         preflight.run = lambda args: (False, ["FAIL x"])
         sys.argv = ["preflight.py"]
         buf = io.StringIO()
@@ -76,6 +78,16 @@ def loop_case():
               logged == ["fail"] and code == 1, (logged, code))
         check("and the close counts it", "1 full pass(es) logged, 1 failed"
               in said, said[-200:])
+
+        preflight.run = lambda args: (True, ["a: PASS"])
+        preflight.passages = lambda: [(2700.0, "2026-12-09", "ok")]
+        sys.argv = ["preflight.py", "--fast"]
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            code = preflight.main()
+        said = buf.getvalue()
+        check("a pass outside the range fails the fast gate",
+              code == 1 and "the gate's range" in said, said[-200:])
     finally:
         sys.argv = argv
         for name, fn in saved.items():
@@ -212,11 +224,20 @@ def main():
     path = os.path.join(folder, "gate_times.txt")
     try:
         preflight.remember_pass(1553.0, path, day="2026-12-08")
-        rows = preflight.remember_pass(2482.4, path, day="2026-12-09",
-                                       outcome="fail")
+        rows, dropped = preflight.remember_pass(
+            2482.4, path, day="2026-12-09", outcome="fail")
         check("a full pass is added to the log, oldest first",
               rows == [(1553.0, "2026-12-08", "ok"),
                        (2482.4, "2026-12-09", "fail")], rows)
+        check("a short log drops nothing", dropped == 0, dropped)
+        trim = os.path.join(folder, "trim.txt")
+        for number in range(preflight.PASS_KEEP + 1):
+            kept, lost = preflight.remember_pass(
+                float(number), trim, day="2026-12-09")
+        check("the log keeps the newest passes",
+              len(kept) == preflight.PASS_KEEP, len(kept))
+        check("and counts the ones it drops",
+              lost == 1 and kept[0][0] == 1.0, (lost, kept[0]))
         check("and a failed one is logged as failed",
               rows[-1][2] == "fail", rows)
         check("and reads back as the same rows",

@@ -441,6 +441,13 @@ def main():
           run_benches.drift("tb_b", 0.8, 0.4, before=0.9) == "", "")
     check("a step with no recorded time is quiet",
           run_benches.drift("tb_c", 12.0, None, before=11.0) == "", "")
+    # `-` is a row written when the run could not say which tree it
+    # measured: it can neither match nor contradict the next run
+    check("a row with no tree can confirm a move",
+          run_benches.confirm((33.5, "2026-12-07", "-"),
+                              datetime.date(2026, 12, 9), OTHER) == "",
+          run_benches.confirm((33.5, "2026-12-07", "-"),
+                              datetime.date(2026, 12, 9), OTHER))
     # one run outside the band is contention: this host measured one bench
     # at 13.4 s and 19.2 s ten minutes apart with nothing changed
     check("one noisy run is not a move",

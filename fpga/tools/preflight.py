@@ -196,6 +196,9 @@ def slowest(timed):
 # The full pass's own time, kept beside the bench samples: the README
 # states a range, and a range nothing measures is a claim that rots.
 GATE_LOG = os.path.join(tempfile.gettempdir(), "benchlogs", "gate_times.txt")
+# The newest passes only: a range is about this machine now, and a row
+# from months ago describes a different one.
+PASS_KEEP = 20
 
 
 def passages(path=GATE_LOG):
@@ -228,9 +231,16 @@ def passages(path=GATE_LOG):
 
 
 def remember_pass(secs, path=GATE_LOG, day=None, outcome="ok"):
-    """Add this full pass to the log, and return every row in it."""
+    """Add this full pass to the log; return (rows, dropped older ones).
+
+    The log keeps the newest `PASS_KEEP` passes: a range is about the
+    machine now. What it drops is counted, so the file never shrinks
+    without a word.
+    """
     day = day or datetime.date.today().isoformat()
     rows = passages(path) + [(secs, day, outcome)]
+    dropped = max(0, len(rows) - PASS_KEEP)
+    rows = rows[dropped:]
     folder = os.path.dirname(path)
     if folder and not os.path.isdir(folder):
         os.makedirs(folder, exist_ok=True)
@@ -240,7 +250,7 @@ def remember_pass(secs, path=GATE_LOG, day=None, outcome="ok"):
                      "# these\n")
         for when_secs, when_day, how in rows:
             handle.write("%7.1f  %s  %s\n" % (when_secs, when_day, how))
-    return rows
+    return rows, dropped
 
 
 def claimed(text):
@@ -507,16 +517,24 @@ def main():
     if doubles:
         failed.append("README.md double quotes")
     if which == "full":
-        rows = remember_pass(total, outcome="fail" if failed else "ok")
-        with open(os.path.join(ROOT, "README.md"), encoding="utf-8",
-                  errors="replace") as handle:
-            claim = claimed(handle.read())
-        fits, span = span_fits(rows, claim)
-        bad = sum(1 for _s, _d, how in rows if how != "ok")
-        say("passes: %d full pass(es) logged%s, %s; README says %s%s"
-            % (len(rows), ", %d failed" % bad if bad else "", span,
-               "%d to %d minutes" % claim if claim else "no range",
-               "" if fits else " -- stale"))
+        rows, older = remember_pass(total,
+                                    outcome="fail" if failed else "ok")
+        if older:
+            say("passes: dropped %d older pass(es), kept the newest %d"
+                % (older, len(rows)))
+    else:
+        rows = passages()
+    with open(os.path.join(ROOT, "README.md"), encoding="utf-8",
+              errors="replace") as handle:
+        claim = claimed(handle.read())
+    fits, span = span_fits(rows, claim)
+    bad = sum(1 for _s, _d, how in rows if how != "ok")
+    say("passes: %d full pass(es) logged%s, %s; README says %s%s"
+        % (len(rows), ", %d failed" % bad if bad else "", span,
+           "%d to %d minutes" % claim if claim else "no range",
+           "" if fits else " -- README's range is stale"))
+    if not fits:
+        failed.append("the gate's range")
     if failed:
         say("\npreflight: FAIL (%s)" % ", ".join(failed))
         return 1

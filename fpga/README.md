@@ -1510,9 +1510,12 @@ flushed as its step ends; each step's own `time:` line follows its verdict,
 and the pass closes with `time: 41 min 22 s` and the slowest step's name, so
 a hooked run that is working does not read as one that hung and a step that
 grew is named rather than folded into the total. Each full pass, passing or
-not, adds its own time to a scratch log beside the bench samples, and the close
-prints how many passes it holds and how many failed, so the range above is
-checked against a measurement rather than kept by hand. The guards include
+not, adds its own time to a scratch log beside the bench samples. The log keeps
+the newest twenty and counts the ones it drops; the close prints how many
+passes it holds, how many failed and the span they cover, so the range above
+is checked against a measurement rather than kept by hand -- on every run,
+not only a full one: a pass outside the range fails the gate that reads it.
+The guards include
 the OSD bench's own two halves in one step (`check_osd_align.py --rows --quick
 --pictures`): three frame heights and the enable's parity, then the picture
 runs -- the bar across the overlay's edge, the band inside it, the fill pair,
@@ -1936,7 +1939,10 @@ more than a week old is dropped rather than counted, and one from another tree
 is never the run before this one, since the bench may have changed with it. A
 row stamped with a commit rather than a digest is dropped as well, which is how
 one partial run leaves the file in one format: a commit never equals a tree, so
-keeping it would report `another tree` forever. A run that drops rows prints
+keeping it would report `another tree` forever. A row stamped `-` is kept
+instead: it means the run could not say which tree it measured, so it neither
+matches nor contradicts the next one, and `--restamp` gives it this tree's
+digest. A run that drops rows prints
 how many, why and which -- twelve named, the rest counted -- so the file never
 shrinks without a word. Losing the file only means the next run is the first
 again. `--restamp` gives the samples it keeps this tree's digest and writes
