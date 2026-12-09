@@ -199,7 +199,12 @@ GATE_LOG = os.path.join(tempfile.gettempdir(), "benchlogs", "gate_times.txt")
 
 
 def passages(path=GATE_LOG):
-    """Every full pass this machine has timed: (seconds, day), oldest first."""
+    """Every full pass this machine has timed: (seconds, day, outcome).
+
+    A failed pass is in the log too: it ran the suite and took the time a
+    push would wait, so leaving it out would make the range look better
+    than the machine is. The outcome says which it was.
+    """
     out = []
     if not os.path.exists(path):
         return out
@@ -208,28 +213,33 @@ def passages(path=GATE_LOG):
             line = line.strip()
             if not line or line.startswith("#"):
                 continue
+            parts = line.split(None, 2)
+            if len(parts) < 2:
+                continue
+            secs, day = parts[0], parts[1]
+            outcome = parts[2].strip() if len(parts) > 2 else "ok"
             try:
-                secs, day = line.split(None, 1)
-                secs, day = float(secs), day.strip()
+                secs = float(secs)
                 datetime.date.fromisoformat(day)
             except ValueError:
                 continue
-            out.append((secs, day))
+            out.append((secs, day, outcome or "ok"))
     return out
 
 
-def remember_pass(secs, path=GATE_LOG, day=None):
+def remember_pass(secs, path=GATE_LOG, day=None, outcome="ok"):
     """Add this full pass to the log, and return every row in it."""
     day = day or datetime.date.today().isoformat()
-    rows = passages(path) + [(secs, day)]
+    rows = passages(path) + [(secs, day, outcome)]
     folder = os.path.dirname(path)
     if folder and not os.path.isdir(folder):
         os.makedirs(folder, exist_ok=True)
     with open(path, "w", encoding="utf-8", newline="\n") as handle:
-        handle.write("# seconds and day for each full gate, oldest first:\n"
-                     "# the range README states is checked against these\n")
-        for when_secs, when_day in rows:
-            handle.write("%7.1f  %s\n" % (when_secs, when_day))
+        handle.write("# seconds, day and outcome for each full gate, oldest\n"
+                     "# first: the range README states is checked against\n"
+                     "# these\n")
+        for when_secs, when_day, how in rows:
+            handle.write("%7.1f  %s  %s\n" % (when_secs, when_day, how))
     return rows
 
 
@@ -248,8 +258,8 @@ def span_fits(rows, claim):
     """
     if not rows:
         return True, "no full pass logged"
-    low = int(round(min(secs for secs, _day in rows) / 60.0))
-    high = int(round(max(secs for secs, _day in rows) / 60.0))
+    low = int(round(min(secs for secs, _day, _how in rows) / 60.0))
+    high = int(round(max(secs for secs, _day, _how in rows) / 60.0))
     lo, hi = claim or (0, 0)
     return (lo <= low and high <= hi,
             "%d to %d minutes" % (low, high))
@@ -492,20 +502,21 @@ def main():
     total = time.monotonic() - began
     tail = "; slowest: " + slowest(timed) if timed else ""
     say("time: %s for %d step(s)%s" % (clock(total), len(steps), tail))
-    if which == "full" and not failed:
-        rows = remember_pass(total)
-        with open(os.path.join(ROOT, "README.md"), encoding="utf-8",
-                  errors="replace") as handle:
-            claim = claimed(handle.read())
-        fits, span = span_fits(rows, claim)
-        say("passes: %d full pass(es) logged, %s; README says %s%s"
-            % (len(rows), span,
-               "%d to %d minutes" % claim if claim else "no range",
-               "" if fits else " -- stale"))
     if stale:
         failed.append("README.md counts")
     if doubles:
         failed.append("README.md double quotes")
+    if which == "full":
+        rows = remember_pass(total, outcome="fail" if failed else "ok")
+        with open(os.path.join(ROOT, "README.md"), encoding="utf-8",
+                  errors="replace") as handle:
+            claim = claimed(handle.read())
+        fits, span = span_fits(rows, claim)
+        bad = sum(1 for _s, _d, how in rows if how != "ok")
+        say("passes: %d full pass(es) logged%s, %s; README says %s%s"
+            % (len(rows), ", %d failed" % bad if bad else "", span,
+               "%d to %d minutes" % claim if claim else "no range",
+               "" if fits else " -- stale"))
     if failed:
         say("\npreflight: FAIL (%s)" % ", ".join(failed))
         return 1

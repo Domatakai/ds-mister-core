@@ -302,11 +302,19 @@ HELPERS = {
     "quartus_log.py": "reads a Quartus log's timing and area lines",
 }
 
-# modules the steps import rather than steps of their own: counted, since
-# a change to one can move what a step does, but not named as a helper
-SUPPORT = ("bench_guard.py", "bump_build_id.py", "doc_report_check.py",
-           "preflight.py", "quartus_status.py", "readme_quotes.py",
-           "selftest.py")
+# Modules the steps import rather than steps of their own: counted, since
+# a change to one can move what a step does, but not named as a helper.
+# Each says what it does for a step, and one added without a reason fails
+# its case, so the list cannot grow by guess.
+SUPPORT = {
+    "bench_guard.py": "runs each step and kills it past its cap",
+    "bump_build_id.py": "stamps the build id a step reads",
+    "doc_report_check.py": "compares the report a step writes",
+    "preflight.py": "runs the steps this digest describes",
+    "quartus_status.py": "reads the Quartus fit the area step checks",
+    "readme_quotes.py": "holds each quote to the log its step wrote",
+    "selftest.py": "counts and prints the cases a test file ran",
+}
 
 
 def tree(base=None):

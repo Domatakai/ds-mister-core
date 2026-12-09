@@ -39,32 +39,47 @@ def printed(fn, *args):
 
 
 def loop_case():
-    """main() times each step it runs and names the slowest at the close."""
-    saved = {name: getattr(preflight, name)
-             for name in ("plan", "run", "compared", "unread")}
+    """main() times each step, names the slowest, and logs a failed pass."""
+    names = ("plan", "run", "compared", "unread", "remember_pass")
+    saved = {name: getattr(preflight, name) for name in names}
     preflight.plan = lambda which="full", refresh=False: [
         ("a.py", ["tools/a.py"]), ("b.py", ["tools/b.py"])]
-    preflight.run = lambda args: (True, ["%s: PASS" % args[0][-4:-3]])
     preflight.compared = lambda which: set()
     preflight.unread = lambda which: []
     argv = sys.argv
-    sys.argv = ["preflight.py", "--fast"]
     try:
+        preflight.run = lambda args: (True, ["%s: PASS" % args[0][-4:-3]])
+        sys.argv = ["preflight.py", "--fast"]
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
             code = preflight.main()
         out = buf.getvalue()
+        lines = out.splitlines()
+        check("main times every step it runs",
+              [line for line in lines if line.startswith("     time: ")]
+              == ["     time: 0 s", "     time: 0 s"], lines)
+        check("and names the slowest at the close",
+              "slowest: a.py 0 s" in out, lines[-4:])
+        check("a loop with no failure passes", code == 0, code)
+
+        logged = []
+        preflight.remember_pass = lambda secs, **k: (
+            logged.append(k.get("outcome"))
+            or [(secs, "2026-12-09", k.get("outcome"))])
+        preflight.run = lambda args: (False, ["FAIL x"])
+        sys.argv = ["preflight.py"]
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            code = preflight.main()
+        said = buf.getvalue()
+        check("a failed full pass is logged as failed",
+              logged == ["fail"] and code == 1, (logged, code))
+        check("and the close counts it", "1 full pass(es) logged, 1 failed"
+              in said, said[-200:])
     finally:
         sys.argv = argv
         for name, fn in saved.items():
             setattr(preflight, name, fn)
-    lines = out.splitlines()
-    check("main times every step it runs",
-          [line for line in lines if line.startswith("     time: ")]
-          == ["     time: 0 s", "     time: 0 s"], lines)
-    check("and names the slowest at the close",
-          "slowest: a.py 0 s" in out, lines[-4:])
-    check("a loop with no failure passes", code == 0, code)
 
 
 def main():
@@ -174,15 +189,21 @@ def main():
                             " machine, and") == (26, 41),
           preflight.claimed("the whole suite -- 26 to 41 minutes on this"
                             " machine, and"))
+    passes = [(1553.0, "2026-12-08", "ok"),
+              (2482.4, "2026-12-09", "ok")]
     check("a logged pass inside the range fits",
-          preflight.span_fits([(1553.0, "2026-12-08"),
-                               (2482.4, "2026-12-09")], (26, 41))
+          preflight.span_fits(passes, (26, 41))
           == (True, "26 to 41 minutes"),
-          preflight.span_fits([(1553.0, "2026-12-08"),
-                               (2482.4, "2026-12-09")], (26, 41)))
+          preflight.span_fits(passes, (26, 41)))
     check("a pass outside it does not",
-          preflight.span_fits([(2700.0, "2026-12-09")], (26, 41))[0]
-          is False, preflight.span_fits([(2700.0, "2026-12-09")], (26, 41)))
+          preflight.span_fits([(2700.0, "2026-12-09", "ok")], (26, 41))[0]
+          is False, preflight.span_fits([(2700.0, "2026-12-09", "ok")],
+                                        (26, 41)))
+    check("a failed pass is counted, so it can fail the claim",
+          preflight.span_fits([(2600.0, "2026-12-09", "fail")],
+                              (26, 41)) == (False, "43 to 43 minutes"),
+          preflight.span_fits([(2600.0, "2026-12-09", "fail")],
+                              (26, 41)))
     check("no pass logged fits nothing and says so",
           preflight.span_fits([], (26, 41))
           == (True, "no full pass logged"),
@@ -191,10 +212,13 @@ def main():
     path = os.path.join(folder, "gate_times.txt")
     try:
         preflight.remember_pass(1553.0, path, day="2026-12-08")
-        rows = preflight.remember_pass(2482.4, path, day="2026-12-09")
+        rows = preflight.remember_pass(2482.4, path, day="2026-12-09",
+                                       outcome="fail")
         check("a full pass is added to the log, oldest first",
-              rows == [(1553.0, "2026-12-08"),
-                       (2482.4, "2026-12-09")], rows)
+              rows == [(1553.0, "2026-12-08", "ok"),
+                       (2482.4, "2026-12-09", "fail")], rows)
+        check("and a failed one is logged as failed",
+              rows[-1][2] == "fail", rows)
         check("and reads back as the same rows",
               preflight.passages(path) == rows, preflight.passages(path))
     finally:

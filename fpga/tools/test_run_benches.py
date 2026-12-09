@@ -85,18 +85,23 @@ def restamp_cases():
             handle.write("   13.0  2026-12-07  abc123456789  vvp /tmp/tb_a\n"
                          "   19.0  2026-11-01  abc123456789  vvp /tmp/tb_b\n"
                          "   20.0  2026-12-07  39cd259       vvp /tmp/tb_c\n"
-                         "   21.0  2026-12-07  111111111111  vvp /tmp/tb_d\n")
+                         "   21.0  2026-12-07  111111111111  vvp /tmp/tb_d\n"
+                         "   22.0  2026-12-07  -             vvp /tmp/tb_e\n")
         kept, gone, was = run_benches.restamp(
             path, stamp=OTHER, today=datetime.date(2026, 12, 9))
-        check("a restamp moves only the tree", kept == 2,
+        check("a restamp moves only the tree", kept == 3,
               run_benches.samples(path))
         check("and keeps the number and the day",
               run_benches.samples(path)
               == [(13.0, "2026-12-07", OTHER, "vvp /tmp/tb_a"),
-                  (21.0, "2026-12-07", OTHER, "vvp /tmp/tb_d")],
+                  (21.0, "2026-12-07", OTHER, "vvp /tmp/tb_d"),
+                  (22.0, "2026-12-07", OTHER, "vvp /tmp/tb_e")],
               run_benches.samples(path))
+        check("and a row with no tree comes too",
+              (22.0, "2026-12-07", OTHER, "vvp /tmp/tb_e")
+              in run_benches.samples(path), run_benches.samples(path))
         check("and names the trees it moved them from",
-              was == ["111111111111", "abc123456789"], was)
+              was == ["-", "111111111111", "abc123456789"], was)
         check("an old row is dropped with its reason",
               ("vvp /tmp/tb_b", "older than a week") in gone, gone)
         check("and a commit-stamped row too",
@@ -638,6 +643,10 @@ def main():
           all(len(why.split()) >= 5
               for why in run_benches.HELPERS.values()),
           run_benches.HELPERS)
+    check("every module says what it does for a step",
+          all(len(why.split()) >= 5
+              for why in run_benches.SUPPORT.values()),
+          run_benches.SUPPORT)
 
     # a partial refresh keeps every other row, its day included: one-bench
     # runs used to re-date the whole record
