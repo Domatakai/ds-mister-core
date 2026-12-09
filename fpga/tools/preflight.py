@@ -32,9 +32,12 @@ quotes, from the run that measured them, so a slow host or a new case is
 one command rather than three.
 """
 
+import datetime
 import os
+import re
 import subprocess
 import sys
+import tempfile
 import time
 
 import readme_quotes
@@ -188,6 +191,68 @@ def slowest(timed):
         return ""
     secs, label = max(timed, key=lambda pair: pair[0])
     return "%s %s" % (label, clock(secs))
+
+
+# The full pass's own time, kept beside the bench samples: the README
+# states a range, and a range nothing measures is a claim that rots.
+GATE_LOG = os.path.join(tempfile.gettempdir(), "benchlogs", "gate_times.txt")
+
+
+def passages(path=GATE_LOG):
+    """Every full pass this machine has timed: (seconds, day), oldest first."""
+    out = []
+    if not os.path.exists(path):
+        return out
+    with open(path, encoding="utf-8", errors="replace") as handle:
+        for line in handle:
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            try:
+                secs, day = line.split(None, 1)
+                secs, day = float(secs), day.strip()
+                datetime.date.fromisoformat(day)
+            except ValueError:
+                continue
+            out.append((secs, day))
+    return out
+
+
+def remember_pass(secs, path=GATE_LOG, day=None):
+    """Add this full pass to the log, and return every row in it."""
+    day = day or datetime.date.today().isoformat()
+    rows = passages(path) + [(secs, day)]
+    folder = os.path.dirname(path)
+    if folder and not os.path.isdir(folder):
+        os.makedirs(folder, exist_ok=True)
+    with open(path, "w", encoding="utf-8", newline="\n") as handle:
+        handle.write("# seconds and day for each full gate, oldest first:\n"
+                     "# the range README states is checked against these\n")
+        for when_secs, when_day in rows:
+            handle.write("%7.1f  %s\n" % (when_secs, when_day))
+    return rows
+
+
+def claimed(text):
+    """The full pass's range as README states it: (low, high) in minutes."""
+    found = re.search(r"(\d+) to (\d+) minutes on this machine", text)
+    return (int(found.group(1)), int(found.group(2))) if found else None
+
+
+def span_fits(rows, claim):
+    """Whether every logged pass fits the claim, and the span it covers.
+
+    The claim is whole minutes, so the span is rounded to whole minutes
+    too: a pass of 25 min 53 s is the 26 the README promises, and a pass
+    of 45 minutes is not.
+    """
+    if not rows:
+        return True, "no full pass logged"
+    low = int(round(min(secs for secs, _day in rows) / 60.0))
+    high = int(round(max(secs for secs, _day in rows) / 60.0))
+    lo, hi = claim or (0, 0)
+    return (lo <= low and high <= hi,
+            "%d to %d minutes" % (low, high))
 
 
 def kept(lines):
@@ -424,9 +489,19 @@ def main():
         say("refresh: the record and the caps were written by this run")
     # a pass that says how long it took cannot read as hung, which is what
     # a silent forty minutes in a push hook looks like
+    total = time.monotonic() - began
     tail = "; slowest: " + slowest(timed) if timed else ""
-    say("time: %s for %d step(s)%s" % (clock(time.monotonic() - began),
-                                       len(steps), tail))
+    say("time: %s for %d step(s)%s" % (clock(total), len(steps), tail))
+    if which == "full" and not failed:
+        rows = remember_pass(total)
+        with open(os.path.join(ROOT, "README.md"), encoding="utf-8",
+                  errors="replace") as handle:
+            claim = claimed(handle.read())
+        fits, span = span_fits(rows, claim)
+        say("passes: %d full pass(es) logged, %s; README says %s%s"
+            % (len(rows), span,
+               "%d to %d minutes" % claim if claim else "no range",
+               "" if fits else " -- stale"))
     if stale:
         failed.append("README.md counts")
     if doubles:

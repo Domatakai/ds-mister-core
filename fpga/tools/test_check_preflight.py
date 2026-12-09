@@ -15,7 +15,9 @@ import contextlib
 import io
 import os
 import re
+import shutil
 import sys
+import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -34,6 +36,35 @@ def printed(fn, *args):
     with contextlib.redirect_stdout(buf):
         fn(*args)
     return buf.getvalue().splitlines()
+
+
+def loop_case():
+    """main() times each step it runs and names the slowest at the close."""
+    saved = {name: getattr(preflight, name)
+             for name in ("plan", "run", "compared", "unread")}
+    preflight.plan = lambda which="full", refresh=False: [
+        ("a.py", ["tools/a.py"]), ("b.py", ["tools/b.py"])]
+    preflight.run = lambda args: (True, ["%s: PASS" % args[0][-4:-3]])
+    preflight.compared = lambda which: set()
+    preflight.unread = lambda which: []
+    argv = sys.argv
+    sys.argv = ["preflight.py", "--fast"]
+    try:
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            code = preflight.main()
+        out = buf.getvalue()
+    finally:
+        sys.argv = argv
+        for name, fn in saved.items():
+            setattr(preflight, name, fn)
+    lines = out.splitlines()
+    check("main times every step it runs",
+          [line for line in lines if line.startswith("     time: ")]
+          == ["     time: 0 s", "     time: 0 s"], lines)
+    check("and names the slowest at the close",
+          "slowest: a.py 0 s" in out, lines[-4:])
+    check("a loop with no failure passes", code == 0, code)
 
 
 def main():
@@ -135,6 +166,39 @@ def main():
                              (200.0, "run_benches.py")]))
     check("a pass with no steps names none",
           preflight.slowest([]) == "", preflight.slowest([]))
+
+    # the README states a range for a full pass, and the log beside the
+    # bench samples is what holds it: a pass outside the range says so
+    check("the README's range is read as two numbers",
+          preflight.claimed("the whole suite -- 26 to 41 minutes on this"
+                            " machine, and") == (26, 41),
+          preflight.claimed("the whole suite -- 26 to 41 minutes on this"
+                            " machine, and"))
+    check("a logged pass inside the range fits",
+          preflight.span_fits([(1553.0, "2026-12-08"),
+                               (2482.4, "2026-12-09")], (26, 41))
+          == (True, "26 to 41 minutes"),
+          preflight.span_fits([(1553.0, "2026-12-08"),
+                               (2482.4, "2026-12-09")], (26, 41)))
+    check("a pass outside it does not",
+          preflight.span_fits([(2700.0, "2026-12-09")], (26, 41))[0]
+          is False, preflight.span_fits([(2700.0, "2026-12-09")], (26, 41)))
+    check("no pass logged fits nothing and says so",
+          preflight.span_fits([], (26, 41))
+          == (True, "no full pass logged"),
+          preflight.span_fits([], (26, 41)))
+    folder = tempfile.mkdtemp(prefix="ndsgate")
+    path = os.path.join(folder, "gate_times.txt")
+    try:
+        preflight.remember_pass(1553.0, path, day="2026-12-08")
+        rows = preflight.remember_pass(2482.4, path, day="2026-12-09")
+        check("a full pass is added to the log, oldest first",
+              rows == [(1553.0, "2026-12-08"),
+                       (2482.4, "2026-12-09")], rows)
+        check("and reads back as the same rows",
+              preflight.passages(path) == rows, preflight.passages(path))
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
 
     # a gate of file readers never compiles an RTL file, so both lighter
     # modes keep benches; the whole suite stays behind the largest one
@@ -289,6 +353,7 @@ def main():
     both = [f for f in run_benches.HELPERS if f in run_benches.SUPPORT]
     check("a helper is not also called a module", not both, both)
 
+    loop_case()
     return cases.finish("test_check_preflight")
 
 

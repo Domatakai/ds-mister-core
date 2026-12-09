@@ -84,15 +84,19 @@ def restamp_cases():
         with open(path, "w", encoding="utf-8") as handle:
             handle.write("   13.0  2026-12-07  abc123456789  vvp /tmp/tb_a\n"
                          "   19.0  2026-11-01  abc123456789  vvp /tmp/tb_b\n"
-                         "   20.0  2026-12-07  39cd259       vvp /tmp/tb_c\n")
-        kept, gone = run_benches.restamp(
+                         "   20.0  2026-12-07  39cd259       vvp /tmp/tb_c\n"
+                         "   21.0  2026-12-07  111111111111  vvp /tmp/tb_d\n")
+        kept, gone, was = run_benches.restamp(
             path, stamp=OTHER, today=datetime.date(2026, 12, 9))
-        check("a restamp moves only the tree", kept == 1,
+        check("a restamp moves only the tree", kept == 2,
               run_benches.samples(path))
         check("and keeps the number and the day",
               run_benches.samples(path)
-              == [(13.0, "2026-12-07", OTHER, "vvp /tmp/tb_a")],
+              == [(13.0, "2026-12-07", OTHER, "vvp /tmp/tb_a"),
+                  (21.0, "2026-12-07", OTHER, "vvp /tmp/tb_d")],
               run_benches.samples(path))
+        check("and names the trees it moved them from",
+              was == ["111111111111", "abc123456789"], was)
         check("an old row is dropped with its reason",
               ("vvp /tmp/tb_b", "older than a week") in gone, gone)
         check("and a commit-stamped row too",
@@ -115,7 +119,7 @@ def main_cases():
     with open(readme, "w", encoding="utf-8") as handle:
         handle.write(PAGE % "python tools/check_x.py")
 
-    state = {"ok": True, "gone": [], "runs": 0}
+    state = {"ok": True, "gone": [], "runs": 0, "secs": 12.3}
 
     class Done:
         """A step's result, with the verdict a real log would hold."""
@@ -131,7 +135,7 @@ def main_cases():
 
     def guard(_cc, log, *_a, **_k):
         state["runs"] += 1
-        return Done(state["ok"], 12.3, log)
+        return Done(state["ok"], state["secs"], log)
 
     # only the writes are stubbed: `rows()` reads the real record, and a
     # stub for it would also feed the `measured()` this case reads back
@@ -183,6 +187,15 @@ def main_cases():
               "has no time for" in stopped and not os.path.exists(record),
               stopped)
 
+        # the record the cap writes read: the shipped OSD row, so the
+        # number the cases expect is the one the record holds
+        osd_key = "python tools/check_osd_align.py"
+        shipped = run_benches.measured(
+            os.path.join(HERE, "bench_times.txt"))[osd_key]
+        with open(run_benches.TIMES, "w", encoding="utf-8") as handle:
+            handle.write(run_benches.record(
+                [(shipped, "2026-12-07", osd_key)]))
+
         # a cap write alone is a quiet run: no bench starts, and the
         # snippet the record disagrees with is the only thing written
         state["runs"] = 0
@@ -202,11 +215,29 @@ def main_cases():
               code == 0 and want is not None
               and "%s  # cap %d" % (key, want) in written, written)
 
+        # and a cap write can ride a run: the step runs, its time is
+        # written, and the cap that time asks for follows in the same pass
+        state["runs"] = 0
+        state["ok"] = True
+        state["secs"] = 308.5
+        with open(readme, "w", encoding="utf-8") as handle:
+            handle.write(PAGE % "python tools/check_x.py")
+        sys.argv = ["run_benches.py", "--only", "check_x", "--write-times",
+                    "--write-caps"]
+        with contextlib.redirect_stdout(io.StringIO()):
+            code = run_benches.main()
+        with open(readme, encoding="utf-8") as handle:
+            written = handle.read()
+        check("a cap write rides the run it measured",
+              code == 0 and state["runs"] == 1
+              and "python tools/check_x.py  # cap 660" in written,
+              (state["runs"], written))
+
         # `--restamp` writes no bench: it is a command of its own, and a
         # run may not claim its samples for a tree it did not measure
         state["runs"] = 0
         real_restamp = run_benches.restamp
-        run_benches.restamp = lambda *a, **k: (0, [])
+        run_benches.restamp = lambda *a, **k: (0, [], [])
         try:
             sys.argv = ["run_benches.py", "--restamp"]
             with contextlib.redirect_stdout(io.StringIO()):
@@ -600,6 +631,13 @@ def main():
         handle.write("   12.0  2026-12-07  abc123456789  vvp /tmp/tb_x\n")
     check("the record is not the tree: dating a row moves nothing",
           run_benches.tree(base) == fourth, run_benches.tree(base))
+
+    # a helper is left out of the digest, so each one has to say why a
+    # change to it cannot move a step's time: a name alone is a guess
+    check("every helper says why it is not the tree",
+          all(len(why.split()) >= 5
+              for why in run_benches.HELPERS.values()),
+          run_benches.HELPERS)
 
     # a partial refresh keeps every other row, its day included: one-bench
     # runs used to re-date the whole record

@@ -191,14 +191,16 @@ def rows(path=TIMES):
     return out
 
 
-def measured(path=TIMES):
+def measured(path=None):
     """The seconds each step took, by the key of the command it ran.
 
     A cap is a measurement, not a preference: it is twice the recorded
     run. `--measure` prints the lines, and this reads them back so that
-    the cases can hold every cap to the record.
+    the cases can hold every cap to the record. The path is read when
+    the call is made, not when this is defined, so a run that writes a
+    record elsewhere reads that one back.
     """
-    return {key: secs for secs, _day, key in rows(path)}
+    return {key: secs for secs, _day, key in rows(path or TIMES)}
 
 
 def aged(day, today=None):
@@ -282,10 +284,23 @@ def dropped(kept, gone):
 # tools no step runs: a helper a reader calls by hand, or a generator
 # whose output is already counted as RTL, cannot move a step's time, and
 # counting one would reset every sample for a change no bench can feel
-HELPERS = ("confstr_len.py", "gen_arm9_programs.py", "gen_clk_program.py",
-           "gen_cp15_program.py", "gen_fw_default.py",
-           "gen_save_blank.py", "gen_spu_vectors.py", "gen_tcm_program.py",
-           "memreport.py", "osd_align_model.py", "quartus_log.py")
+# Scripts a reader runs or a step calls, not steps of their own: naming
+# one here leaves it out of the digest, so each carries the reason a
+# change to it cannot move a step's time. A helper added without one
+# fails its case rather than quietly resetting every sample.
+HELPERS = {
+    "confstr_len.py": "measures the strnlen constant the firmware uses",
+    "gen_arm9_programs.py": "writes the ARM9 programs a bench loads",
+    "gen_clk_program.py": "writes the clock program a bench steps through",
+    "gen_cp15_program.py": "writes the CP15 program the cache bench runs",
+    "gen_fw_default.py": "writes the firmware words a bench starts from",
+    "gen_save_blank.py": "writes the blank save the save bench mounts",
+    "gen_spu_vectors.py": "writes the sound vectors the SPU bench compares",
+    "gen_tcm_program.py": "writes the TCM program the memory bench runs",
+    "memreport.py": "prints where memory went when a build is stopped",
+    "osd_align_model.py": "models the OSD height and ladder the checker holds",
+    "quartus_log.py": "reads a Quartus log's timing and area lines",
+}
 
 # modules the steps import rather than steps of their own: counted, since
 # a change to one can move what a step does, but not named as a helper
@@ -459,7 +474,7 @@ def restamp(path=LAST, stamp=None, today=None):
     """
     today = today or datetime.date.today()
     stamp = stamp or tree()
-    rows, gone = [], []
+    rows, gone, froms = [], [], set()
     for secs, day, was, key in samples(path):
         why = "" if fresh(day, today) else "older than a week"
         if not why and not stamped(was):
@@ -468,14 +483,16 @@ def restamp(path=LAST, stamp=None, today=None):
             gone.append((key, why))
         else:
             rows.append((secs, day, stamp, key))
+            froms.add(was)
     save(rows, path)
-    return len(rows), gone
+    return len(rows), gone, sorted(froms)
 
 
 def restamp_now(path=LAST):
     """The `--restamp` command: how many rows moved, and which were lost."""
-    kept, gone = restamp(path)
-    print("restamped: %d sample(s) to %s" % (kept, tree()))
+    kept, gone, was = restamp(path)
+    print("restamped: %d sample(s) to %s%s"
+          % (kept, tree(), " from " + ", ".join(was) if was else ""))
     for line in dropped(kept, gone):
         print(line)
     return 0

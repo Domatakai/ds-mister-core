@@ -1484,7 +1484,7 @@ rather than a failure.
 
 `python fpga/tools/preflight.py` is the gate in front of a push. It runs
 the checkers, each one's cases and then benches, in one of three sizes:
-the whole suite -- twenty-six to forty-one minutes on this machine, and
+the whole suite -- 26 to 41 minutes on this machine, and
 no Quartus anywhere in it -- or `--fast`, the SPU bench alone, or
 `--medium`, the SPU bench and the three ARM9 benches. Every size runs at
 least one bench, because a gate made only of file readers never compiles
@@ -1509,7 +1509,10 @@ decides whether the full gate is worth its half hour or more. Every line is
 flushed as its step ends; each step's own `time:` line follows its verdict,
 and the pass closes with `time: 41 min 22 s` and the slowest step's name, so
 a hooked run that is working does not read as one that hung and a step that
-grew is named rather than folded into the total. The guards include
+grew is named rather than folded into the total. Each full pass adds its own
+time to a scratch log beside the bench samples, and the close prints how many
+passes it holds and the span they cover, so the range above is checked against
+a measurement rather than kept by hand. The guards include
 the OSD bench's own two halves in one step (`check_osd_align.py --rows --quick
 --pictures`): three frame heights and the enable's parity, then the picture
 runs -- the bar across the overlay's edge, the band inside it, the fill pair,
@@ -1919,13 +1922,15 @@ normal run prints `drift` under any step more than a quarter and 5 s off its
 record, and only once the run before it measured that step off too: one slow
 run is contention, and this host measured `tb_spu` at 13.4 s and 19.2 s ten
 minutes apart. The line names the day that row was measured and how old it is,
-so a stale record says so instead of waiting for someone to measure again. The
+so a stale record says so instead of waiting for someone to measure again.
 The second sample is a scratch file beside the bench logs in `%TEMP%`, dated
 and stamped with a digest of the tree it was measured on -- the snippet, the
 sources and the scripts a step can run, not the commit pointer, so the gate
 that runs before its own commit still describes the code it ran. A case file, a
 helper called by hand and the record are not in it: none of them can move a
-step time, and dating a row would move a digest that dates the row. A sample
+step time, and dating a row would move a digest that dates the row. Each
+helper in that list carries the reason it cannot move a time, and a helper
+added without one fails its case, so the list cannot grow by guess. A sample
 more than a week old is dropped rather than counted, and one from another tree
 is never the run before this one, since the bench may have changed with it. A
 row stamped with a commit rather than a digest is dropped as well, which is how
