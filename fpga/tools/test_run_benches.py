@@ -76,6 +76,31 @@ def quote_cases():
           run_benches.stale(None, "", quotes))
 
 
+def restamp_cases():
+    """`--restamp` moves the stamp, not the number or the day."""
+    folder = tempfile.mkdtemp(prefix="ndsrestamp")
+    path = os.path.join(folder, "last.txt")
+    try:
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write("   13.0  2026-12-07  abc123456789  vvp /tmp/tb_a\n"
+                         "   19.0  2026-11-01  abc123456789  vvp /tmp/tb_b\n"
+                         "   20.0  2026-12-07  39cd259       vvp /tmp/tb_c\n")
+        kept, gone = run_benches.restamp(
+            path, stamp=OTHER, today=datetime.date(2026, 12, 9))
+        check("a restamp moves only the tree", kept == 1,
+              run_benches.samples(path))
+        check("and keeps the number and the day",
+              run_benches.samples(path)
+              == [(13.0, "2026-12-07", OTHER, "vvp /tmp/tb_a")],
+              run_benches.samples(path))
+        check("an old row is dropped with its reason",
+              ("vvp /tmp/tb_b", "older than a week") in gone, gone)
+        check("and a commit-stamped row too",
+              ("vvp /tmp/tb_c", "stamped with a commit") in gone, gone)
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
 def main_cases():
     """The record is written by main(), not only by record() and merge().
 
@@ -163,23 +188,41 @@ def main_cases():
         state["runs"] = 0
         state["ok"] = True
         with open(readme, "w", encoding="utf-8") as handle:
-            handle.write(PAGE % "python tools/check_x.py")
-        real_measured = run_benches.measured
-        run_benches.measured = lambda path=None: {
-            "python tools/check_x.py": 200.0}
+            handle.write(PAGE % "python tools/check_osd_align.py")
+        sys.argv = ["run_benches.py", "--write-caps"]
+        with contextlib.redirect_stdout(io.StringIO()):
+            code = run_benches.main()
+        with open(readme, encoding="utf-8") as handle:
+            written = handle.read()
+        key = "python tools/check_osd_align.py"
+        want = run_benches.cap_wanted(run_benches.measured()[key])
+        check("a cap write alone runs no bench", state["runs"] == 0,
+              state["runs"])
+        check("and writes the cap the shipped record asks for",
+              code == 0 and want is not None
+              and "%s  # cap %d" % (key, want) in written, written)
+
+        # `--restamp` writes no bench: it is a command of its own, and a
+        # run may not claim its samples for a tree it did not measure
+        state["runs"] = 0
+        real_restamp = run_benches.restamp
+        run_benches.restamp = lambda *a, **k: (0, [])
         try:
-            sys.argv = ["run_benches.py", "--write-caps"]
+            sys.argv = ["run_benches.py", "--restamp"]
             with contextlib.redirect_stdout(io.StringIO()):
                 code = run_benches.main()
         finally:
-            run_benches.measured = real_measured
-        with open(readme, encoding="utf-8") as handle:
-            written = handle.read()
-        check("a cap write alone runs no bench", state["runs"] == 0,
-              state["runs"])
-        check("and writes the cap the record asks for",
-              code == 0 and "python tools/check_x.py  # cap 420"
-              in written, written)
+            run_benches.restamp = real_restamp
+        check("--restamp alone runs no bench",
+              code == 0 and state["runs"] == 0, state["runs"])
+        refused = ""
+        sys.argv = ["run_benches.py", "--restamp", "--only", "tb_x"]
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                run_benches.main()
+        except SystemExit as why:
+            refused = str(why)
+        check("--restamp with a run is refused", "alone" in refused, refused)
     finally:
         bench_guard.run = old_run
         sys.argv = old_argv
@@ -192,6 +235,7 @@ def main_cases():
 def main():
     quote_cases()
     dump_cases()
+    restamp_cases()
     main_cases()
     check("a line without a cap has none",
           run_benches.cap_of("python tools/check_memmap.py") is None,
@@ -279,8 +323,8 @@ def main():
     check("the ceiling leaves room above the longest cap",
           run_benches.MAX_CAP > biggest,
           (run_benches.MAX_CAP, biggest))
-    check("the ceiling is four times the default",
-          run_benches.MAX_CAP == 4 * run_benches.DEFAULT_SECONDS,
+    check("the ceiling is twelve times the default",
+          run_benches.MAX_CAP == 12 * run_benches.DEFAULT_SECONDS,
           (run_benches.MAX_CAP, run_benches.DEFAULT_SECONDS))
 
     # the default is one number, not two: the parser has to use the constant
@@ -644,6 +688,9 @@ def main():
     check("the caps can be asked about without writing them",
           run_benches.parser().parse_args(["--check-caps"]).check_caps
           and not run_benches.parser().parse_args([]).check_caps, "")
+    check("--restamp is a flag, and not the default",
+          run_benches.parser().parse_args(["--restamp"]).restamp
+          and not run_benches.parser().parse_args([]).restamp, "")
     said = io.StringIO()
     with contextlib.redirect_stdout(said):
         rc = run_benches.check_caps_now(steps)

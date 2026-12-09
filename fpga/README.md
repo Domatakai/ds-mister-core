@@ -1933,8 +1933,12 @@ one partial run leaves the file in one format: a commit never equals a tree, so
 keeping it would report `another tree` forever. A run that drops rows prints
 how many, why and which -- twelve named, the rest counted -- so the file never
 shrinks without a word. Losing the file only means the next run is the first
-again. A step off its record for the first time is not silent: another closing
-line counts it with the reason it could not be confirmed -- `no earlier
+again. `--restamp` gives the samples it keeps this tree's digest and writes
+no bench: a change under `tools/` moves the digest without moving a time, and
+a reader who knows the bench did not change can say so instead of waiting for
+the next run to be that step's first sample again. A step off its record for
+the first time is not silent: another closing line counts it with the reason
+it could not be confirmed -- `no earlier
 sample`, `its sample is older than a week`, `its sample is from another tree`
 -- so a run that saw something says what it is waiting for. The closing summary
 names the tree it measured (`tree: <digest>`), so a report can say which code
@@ -1953,6 +1957,7 @@ the next reboot.
 
   python tools/run_benches.py                # all of them, guarded
   python tools/run_benches.py --only tb_spu  # one bench (repeatable)
+  python tools/run_benches.py --restamp      # stamp the saved samples
   python tools/run_benches.py --only tb_sc --write-times  # refresh one
 
 Run the steps by hand with the commands below; each comment shows the verdict

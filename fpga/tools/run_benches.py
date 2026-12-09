@@ -27,6 +27,7 @@ cannot move and the file has to.
   python tools/run_benches.py --write-times     # and refresh the record
   python tools/run_benches.py --write-caps      # the caps it asks for
   python tools/run_benches.py --check-caps      # and whether they agree
+  python tools/run_benches.py --restamp         # stamp the last samples
   python tools/run_benches.py --only tb_sc --write-times  # just tb_sc
 
 A cap is not picked: `--measure` prints `time <step> <seconds>` for a run
@@ -133,11 +134,12 @@ def matched(named, only):
 
 DEFAULT_SECONDS = 300     # what a bench is expected to take
 
-# A step may take four times that: twenty minutes, twice the longest cap
-# the record holds, and a step that wants more is not a bench. The ceiling
-# is derived so that raising the default raises it too, and the suite's own
-# cases check it against the snippet.
-MAX_CAP = 4 * DEFAULT_SECONDS
+# A step may take twelve times that: an hour, which covers a step that
+# runs the whole suite -- 41 min 22 s on the last full pass -- and still
+# keeps a typo like `# cap 60000` out. Four times that was 1200 s, less
+# than a full pass, and the ceiling is derived so that raising the default
+# raises it too.
+MAX_CAP = 12 * DEFAULT_SECONDS
 
 
 HEADROOM = 2          # a cap leaves twice the time the step measured
@@ -404,6 +406,17 @@ def latest(path=LAST):
     return out
 
 
+def save(rows, path=LAST):
+    """Write the sample file: (seconds, day, tree, key) rows, by key."""
+    with open(path, "w", encoding="utf-8", newline="\n") as handle:
+        handle.write("# seconds per step on its most recent run, with the\n"
+                     "# day and tree it was measured on: the drift line's\n"
+                     "# second sample, which a week is as old as and\n"
+                     "# which only speaks for its own tree\n")
+        for secs, when, was, key in sorted(rows, key=lambda row: row[3]):
+            handle.write("%7.1f  %s  %s  %s\n" % (secs, when, was, key))
+
+
 def keep(timing, day, stamp, path=LAST):
     """Add this run's seconds, dated and stamped, to the last ones.
 
@@ -430,16 +443,42 @@ def keep(timing, day, stamp, path=LAST):
             seen[key] = (_secs, when, was)
     for key, secs in timing.items():
         seen[key] = (secs, day, stamp)
-    with open(path, "w", encoding="utf-8", newline="\n") as handle:
-        handle.write("# seconds per step on its most recent run, with the\n"
-                     "# day and tree it was measured on: the drift line's\n"
-                     "# second sample, which a week is as old as and\n"
-                     "# which only speaks for its own tree\n")
-        for key in sorted(seen):
-            secs, when, was = seen[key]
-            if fresh(when) and stamped(was):
-                handle.write("%7.1f  %s  %s  %s\n" % (secs, when, was, key))
+    save([(secs, when, was, key)
+          for key, (secs, when, was) in seen.items()], path)
     return len(seen), gone
+
+
+def restamp(path=LAST, stamp=None, today=None):
+    """Stamp every fresh sample with this tree, keeping its number and day.
+
+    A change under `tools/` moves the digest without changing a bench, so
+    the next run cannot confirm a drift it should have seen. That is a
+    claim about the bench, not about the clock: the rows it moves are
+    counted, and a sample too old or stamped with a commit is dropped as
+    a run would drop it rather than carried under a new name.
+    """
+    today = today or datetime.date.today()
+    stamp = stamp or tree()
+    rows, gone = [], []
+    for secs, day, was, key in samples(path):
+        why = "" if fresh(day, today) else "older than a week"
+        if not why and not stamped(was):
+            why = "stamped with a commit"
+        if why:
+            gone.append((key, why))
+        else:
+            rows.append((secs, day, stamp, key))
+    save(rows, path)
+    return len(rows), gone
+
+
+def restamp_now(path=LAST):
+    """The `--restamp` command: how many rows moved, and which were lost."""
+    kept, gone = restamp(path)
+    print("restamped: %d sample(s) to %s" % (kept, tree()))
+    for line in dropped(kept, gone):
+        print(line)
+    return 0
 
 
 def confirm(seen, today, stamp):
@@ -771,6 +810,9 @@ def parser():
                     help="write the snippet's '# cap N' from the record")
     ap.add_argument("--check-caps", action="store_true",
                     help="report caps the record disagrees with, write none")
+    ap.add_argument("--restamp", action="store_true",
+                    help="stamp the saved samples with this tree, and run"
+                    " nothing")
     return ap
 
 
@@ -785,6 +827,11 @@ def main():
     named = steps("README.md")
     check_caps(named)
     quiet = not (a.write_times or a.only or a.measure)
+    if a.restamp:
+        if not quiet:
+            raise SystemExit("run_benches: --restamp writes no sample from"
+                             " a run; give it alone")
+        return restamp_now()
     if a.check_caps and quiet:
         # a cap is derived from the record, so the question runs nothing
         return check_caps_now(named)
