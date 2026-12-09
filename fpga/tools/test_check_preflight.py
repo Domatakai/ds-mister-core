@@ -124,6 +124,17 @@ def main():
           preflight.clock(64) == "1 min 04 s"
           and preflight.clock(2482.4) == "41 min 22 s",
           preflight.clock(2482.4))
+    check("a step prints its own time under its verdict",
+          preflight.step_time(3.1) == "     time: 3 s",
+          preflight.step_time(3.1))
+    check("the slowest step is named with its time",
+          preflight.slowest([(12.0, "check_docs.py"),
+                             (200.0, "run_benches.py")])
+          == "run_benches.py 3 min 20 s",
+          preflight.slowest([(12.0, "check_docs.py"),
+                             (200.0, "run_benches.py")]))
+    check("a pass with no steps names none",
+          preflight.slowest([]) == "", preflight.slowest([]))
 
     # a gate of file readers never compiles an RTL file, so both lighter
     # modes keep benches; the whole suite stays behind the largest one

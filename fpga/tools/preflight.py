@@ -167,6 +167,29 @@ def clock(secs):
     return "%d min %02d s" % (secs // 60, secs % 60)
 
 
+def step_time(secs):
+    """A step's own line: how long it took, under its verdict.
+
+    The pass's total says forty minutes went somewhere; only a line per
+    step says where, so a step that grew is a number to read rather than
+    a difference to guess at from two runs.
+    """
+    return "     time: %s" % clock(secs)
+
+
+def slowest(timed):
+    """The step that took most of the pass, for the closing line.
+
+    One long simulation is most of a full gate, and the total alone
+    cannot say which step it was. The name and its own time are printed
+    beside the total, so the answer is on the last line of the log.
+    """
+    if not timed:
+        return ""
+    secs, label = max(timed, key=lambda pair: pair[0])
+    return "%s %s" % (label, clock(secs))
+
+
 def kept(lines):
     """A bench step's own account of the run, which its verdict leaves out.
 
@@ -358,9 +381,14 @@ def main():
     failed, stale, fixes = [], [], {}
     steps = plan(which, refresh)
     began = time.monotonic()
+    timed = []
     for label, args in steps:
+        at = time.monotonic()
         result = run(args)
+        secs = time.monotonic() - at
         report(label, result, failed)
+        say(step_time(secs))
+        timed.append((secs, label))
         command = command_of(args)
         if command in quotes:
             trouble = readme_quotes.missing(command, result[1], quotes)
@@ -396,8 +424,9 @@ def main():
         say("refresh: the record and the caps were written by this run")
     # a pass that says how long it took cannot read as hung, which is what
     # a silent forty minutes in a push hook looks like
-    say("time: %s for %d step(s)" % (clock(time.monotonic() - began),
-                                     len(steps)))
+    tail = "; slowest: " + slowest(timed) if timed else ""
+    say("time: %s for %d step(s)%s" % (clock(time.monotonic() - began),
+                                       len(steps), tail))
     if stale:
         failed.append("README.md counts")
     if doubles:

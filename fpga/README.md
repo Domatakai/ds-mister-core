@@ -1506,8 +1506,10 @@ summary says how many quoted verdicts were compared and, when a mode leaves
 benches out, how many belong to steps it did not run, and `--verbose` groups
 them -- fifty-two sims as one `vvp /tmp/tb_*` line -- which is how a reader
 decides whether the full gate is worth its half hour or more. Every line is
-flushed as its step ends and the pass closes with `time: 41 min 22 s`, so a
-hooked run that is working does not read as one that hung. The guards include
+flushed as its step ends; each step's own `time:` line follows its verdict,
+and the pass closes with `time: 41 min 22 s` and the slowest step's name, so
+a hooked run that is working does not read as one that hung and a step that
+grew is named rather than folded into the total. The guards include
 the OSD bench's own two halves in one step (`check_osd_align.py --rows --quick
 --pictures`): three frame heights and the enable's parity, then the picture
 runs -- the bar across the overlay's edge, the band inside it, the fill pair,

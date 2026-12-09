@@ -90,7 +90,7 @@ def main_cases():
     with open(readme, "w", encoding="utf-8") as handle:
         handle.write(PAGE % "python tools/check_x.py")
 
-    state = {"ok": True, "gone": []}
+    state = {"ok": True, "gone": [], "runs": 0}
 
     class Done:
         """A step's result, with the verdict a real log would hold."""
@@ -105,6 +105,7 @@ def main_cases():
             return "%d s" % self.seconds
 
     def guard(_cc, log, *_a, **_k):
+        state["runs"] += 1
         return Done(state["ok"], 12.3, log)
 
     # only the writes are stubbed: `rows()` reads the real record, and a
@@ -156,6 +157,29 @@ def main_cases():
         check("a failed step stops the write instead of inventing a row",
               "has no time for" in stopped and not os.path.exists(record),
               stopped)
+
+        # a cap write alone is a quiet run: no bench starts, and the
+        # snippet the record disagrees with is the only thing written
+        state["runs"] = 0
+        state["ok"] = True
+        with open(readme, "w", encoding="utf-8") as handle:
+            handle.write(PAGE % "python tools/check_x.py")
+        real_measured = run_benches.measured
+        run_benches.measured = lambda path=None: {
+            "python tools/check_x.py": 200.0}
+        try:
+            sys.argv = ["run_benches.py", "--write-caps"]
+            with contextlib.redirect_stdout(io.StringIO()):
+                code = run_benches.main()
+        finally:
+            run_benches.measured = real_measured
+        with open(readme, encoding="utf-8") as handle:
+            written = handle.read()
+        check("a cap write alone runs no bench", state["runs"] == 0,
+              state["runs"])
+        check("and writes the cap the record asks for",
+              code == 0 and "python tools/check_x.py  # cap 420"
+              in written, written)
     finally:
         bench_guard.run = old_run
         sys.argv = old_argv
