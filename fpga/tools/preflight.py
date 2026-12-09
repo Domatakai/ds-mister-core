@@ -180,6 +180,23 @@ def step_time(secs):
     return "     time: %s" % clock(secs)
 
 
+def usual_step(rows):
+    """The step most passes spent their time in: (name, how many).
+
+    Each row carries the step its pass spent most of its time in, so the
+    answer to "what is slow here" is a count rather than one run's
+    accident. A row with no step -- written before the field existed --
+    is not evidence either way and is left out.
+    """
+    counts = {}
+    for _secs, _day, _how, mode, slow in rows:
+        if mode == "full" and slow and slow != "-":
+            counts[slow] = counts.get(slow, 0) + 1
+    if not counts:
+        return None
+    return max(counts.items(), key=lambda pair: (pair[1], pair[0]))
+
+
 def slowest_name(timed):
     """The slowest step by itself, for the row a pass leaves behind.
 
@@ -342,6 +359,21 @@ def remember_pass(secs, path=GATE_LOG, day=None, outcome="ok", mode="full",
         for line in unreadable:
             handle.write("# unreadable: %s\n" % line)
     return kept, dropped
+
+
+def sample_days(text):
+    """The sample window README states, in days: "a week" is seven.
+
+    The sample file keeps a row for `run_benches.SAMPLE_DAYS` days, and
+    the document says so in the sentence that drops a sample. Reading it
+    back means the words cannot outlive the number: a prose change that
+    means fourteen days fails the gate rather than describing a window
+    the code does not keep.
+    """
+    found = re.search(r"more than (a week|(\d+) days) old", text)
+    if not found:
+        return None
+    return 7 if found.group(1) == "a week" else int(found.group(2))
 
 
 def claimed(text):
@@ -662,11 +694,20 @@ def main():
         say("passes: %d full pass(es) logged%s, %s; README says %s%s"
             % (len(full), ", %d failed" % bad if bad else "", span,
                says, "" if fits else " -- README's range is stale"))
+        usual = usual_step(full)
+        if usual:
+            say("passes: %s took most of %d of them" % usual)
     if window != PASS_DAYS:
         say("passes: README says the range covers %s; PASS_DAYS is %d"
             % ("the last %d days" % window if window else "no window",
                PASS_DAYS))
         failed.append("README.md's pass window")
+    held = sample_days(text)
+    if held != run_benches.SAMPLE_DAYS:
+        say("samples: README says a sample lasts %s; SAMPLE_DAYS is %d"
+            % ("%d day(s)" % held if held else "no window",
+               run_benches.SAMPLE_DAYS))
+        failed.append("README.md's sample window")
     if not fits:
         failed.append("no full pass on this machine" if not full
                       else "the gate's range")

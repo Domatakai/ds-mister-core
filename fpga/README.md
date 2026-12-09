@@ -1516,14 +1516,17 @@ the day the gate began, tagged with the mode that ran and with the step that
 took most of it. The log keeps the newest twenty of each mode -- a fast row
 cannot push out the full passes the range is made of -- and drops rows older
 than a quarter, counting everything it drops. The close prints how many full
-passes it holds, how many failed and the span they cover, so the range above
-is checked against a measurement rather than kept by hand -- on every run,
+passes it holds, how many failed, the span they cover and the step that took
+most of them most often, so the range above is checked against a measurement
+rather than kept by hand -- on every run,
 not only a full one: a pass outside the range fails the gate that reads it.
 A log with no full pass fails for a reason of its own: nothing here has tried
 this machine, so the range is unproven rather than stale, and one full run is
 what proves it. The quarter is in the prose as well: the gate reads the
 window out of this paragraph and fails when `PASS_DAYS` and the document
-disagree. A line that does not read as a pass is reported and kept as a
+disagree. The sample file's window is read back the same way: "more than a
+week" here is seven days to the gate, which fails when `SAMPLE_DAYS` is not
+that number. A line that does not read as a pass is reported and kept as a
 comment, and the log's own comment header is written back on every rewrite,
 so the note saying which rows came from older logs is not lost.
 The guards include

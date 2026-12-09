@@ -41,7 +41,7 @@ def printed(fn, *args):
 def loop_case():
     """main() times each step, names the slowest, and logs a failed pass."""
     names = ("plan", "run", "compared", "unread", "remember_pass",
-             "passages", "window_days")
+             "passages", "window_days", "sample_days")
     saved = {name: getattr(preflight, name) for name in names}
     preflight.plan = lambda which="full", refresh=False: [
         ("a.py", ["tools/a.py"]), ("b.py", ["tools/b.py"])]
@@ -72,6 +72,8 @@ def loop_case():
         check("a loop with no failure passes", code == 0, code)
         check("and logs the step that took most of it",
               logged[-1][2] in ("a.py", "b.py"), logged[-1])
+        check("and names the usual slow step",
+              "took most of 1 of them" in out, lines[-4:])
 
         preflight.run = lambda args: (False, ["FAIL x"])
         sys.argv = ["preflight.py"]
@@ -120,6 +122,16 @@ def loop_case():
         said = buf.getvalue()
         check("a window the code does not use fails the gate",
               code == 1 and "README.md's pass window" in said,
+              said[-300:])
+
+        preflight.window_days = lambda text: 90
+        preflight.sample_days = lambda text: 3
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            code = preflight.main()
+        said = buf.getvalue()
+        check("a sample window the code does not keep fails the gate",
+              code == 1 and "README.md's sample window" in said,
               said[-300:])
     finally:
         sys.argv = argv
@@ -229,6 +241,19 @@ def main():
                              (200.0, "run_benches.py")]))
     check("a pass with no steps names none",
           preflight.slowest([]) == "", preflight.slowest([]))
+    check("the usual slow step is the one most full passes name",
+          preflight.usual_step([
+              (1600.0, "2026-12-09", "ok", "full", "run_benches.py"),
+              (1600.0, "2026-12-09", "ok", "full", "run_benches.py"),
+              (1600.0, "2026-12-09", "ok", "full", "check_osd_align.py"),
+              (160.0, "2026-12-09", "ok", "fast", "check_osd_align.py")])
+          == ("run_benches.py", 2), "")
+    check("a fast row is not asked for its step",
+          preflight.usual_step([(160.0, "2026-12-09", "ok", "fast",
+                                 "a.py")]) is None, "")
+    check("a row with no step names none",
+          preflight.usual_step([(1600.0, "2026-12-09", "ok", "full",
+                                 "-")]) is None, "")
 
     # the README states a range for a full pass, and the log beside the
     # bench samples is what holds it: a pass outside the range says so
@@ -250,6 +275,22 @@ def main():
              " last 90 days")
     check("a window earlier in the document is not the range's",
           preflight.window_days(other) == 90, preflight.window_days(other))
+
+    # the sample file's window is prose too, and "a week" is the number
+    # the code keeps: a document that means another window fails here
+    check("the sample window is read as days",
+          preflight.sample_days("A sample more than a week old is"
+                                " dropped") == 7, "")
+    check("and a window in days is its own number",
+          preflight.sample_days("a row more than 3 days old") == 3, "")
+    check("a document with no sample window says so",
+          preflight.sample_days("nothing here") is None, "")
+    with open(os.path.join(preflight.ROOT, "README.md"), encoding="utf-8",
+              errors="replace") as handle:
+        prose = handle.read()
+    check("the README's sample window is the code's",
+          preflight.sample_days(prose) == run_benches.SAMPLE_DAYS,
+          preflight.sample_days(prose))
     passes = [(1553.0, "2026-12-08", "ok", "full", "check_osd_align.py"),
               (2482.4, "2026-12-09", "ok", "full", "run_benches.py")]
     check("a logged pass inside the range fits",
