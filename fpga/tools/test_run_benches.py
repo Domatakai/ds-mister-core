@@ -76,9 +76,99 @@ def quote_cases():
           run_benches.stale(None, "", quotes))
 
 
+def main_cases():
+    """The record is written by main(), not only by record() and merge().
+
+    A name main() reused for a local value stopped the whole write once,
+    and only a hooked run found it. This runs main() in a scratch tree
+    with the guard replaced, so the write path is a case rather than the
+    one line a full gate reached.
+    """
+    base = tempfile.mkdtemp(prefix="ndsmain")
+    readme = os.path.join(base, "README.md")
+    record = os.path.join(base, "bench_times.txt")
+    with open(readme, "w", encoding="utf-8") as handle:
+        handle.write(PAGE % "python tools/check_x.py")
+
+    state = {"ok": True, "gone": []}
+
+    class Done:
+        """A step's result, with the verdict a real log would hold."""
+
+        def __init__(self, ok, secs, log):
+            self.ok, self.seconds, self.timed_out = ok, secs, False
+            self.why = ""
+            with open(log, "w", encoding="utf-8") as handle:
+                handle.write("check_x: %s\n" % ("PASS" if ok else "FAIL"))
+
+        def line(self):
+            return "%d s" % self.seconds
+
+    def guard(_cc, log, *_a, **_k):
+        return Done(state["ok"], 12.3, log)
+
+    # only the writes are stubbed: `rows()` reads the real record, and a
+    # stub for it would also feed the `measured()` this case reads back
+    saved = {name: getattr(run_benches, name)
+             for name in ("latest", "keep", "tree", "TIMES")}
+    old_run, old_argv, old_cwd = bench_guard.run, sys.argv, os.getcwd()
+    try:
+        run_benches.latest = lambda path=None: {}
+        run_benches.keep = lambda *_a, **_k: (1, list(state["gone"]))
+        run_benches.tree = lambda base=None: MARK
+        run_benches.TIMES = record
+        bench_guard.run = guard
+        os.chdir(base)
+        sys.argv = ["run_benches.py", "--write-times"]
+        said = io.StringIO()
+        with contextlib.redirect_stdout(said):
+            code = run_benches.main()
+        check("a run's write-back returns success", code == 0,
+              said.getvalue())
+        check("and writes the seconds it measured",
+              run_benches.measured(record)
+              == {"python tools/check_x.py": 12.3},
+              run_benches.measured(record))
+        check("and dates the row with today",
+              run_benches.rows(record)[0][1]
+              == datetime.date.today().isoformat(),
+              run_benches.rows(record))
+
+        state["gone"] = [("python tools/check_y.py",
+                          "stamped with a commit")]
+        said = io.StringIO()
+        with contextlib.redirect_stdout(said):
+            run_benches.main()
+        check("a run that drops a sample names it under the count",
+              "samples: 1 kept, 1 dropped (1 stamped with a commit)"
+              in said.getvalue()
+              and "check_y.py (stamped with a commit)" in said.getvalue(),
+              said.getvalue())
+
+        os.remove(record)
+        state["ok"] = False
+        stopped = ""
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                run_benches.main()
+        except SystemExit as why:
+            stopped = str(why)
+        check("a failed step stops the write instead of inventing a row",
+              "has no time for" in stopped and not os.path.exists(record),
+              stopped)
+    finally:
+        bench_guard.run = old_run
+        sys.argv = old_argv
+        os.chdir(old_cwd)
+        for name, value in saved.items():
+            setattr(run_benches, name, value)
+        shutil.rmtree(base, ignore_errors=True)
+
+
 def main():
     quote_cases()
     dump_cases()
+    main_cases()
     check("a line without a cap has none",
           run_benches.cap_of("python tools/check_memmap.py") is None,
           run_benches.cap_of("python tools/check_memmap.py"))

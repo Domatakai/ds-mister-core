@@ -1484,14 +1484,15 @@ rather than a failure.
 
 `python fpga/tools/preflight.py` is the gate in front of a push. It runs
 the checkers, each one's cases and then benches, in one of three sizes:
-the whole suite -- twelve minutes or so on this machine, and no Quartus
-anywhere in it -- or `--fast`, the SPU bench alone, or `--medium`, the
-SPU bench and the three ARM9 benches. Every size runs at least one bench,
-because a gate made only of file readers never compiles an RTL file; the
-long simulations stay on the full side of the flags. `--medium` is worth
-running by hand when `rtl/cpu` has changed: the ARM9 core is what moves
-most often, and its three benches are about five minutes. A pass names
-what it covered, so a green `--fast` cannot read as the whole suite.
+the whole suite -- twenty-six to forty-one minutes on this machine, and
+no Quartus anywhere in it -- or `--fast`, the SPU bench alone, or
+`--medium`, the SPU bench and the three ARM9 benches. Every size runs at
+least one bench, because a gate made only of file readers never compiles
+an RTL file; the long simulations stay on the full side of the flags.
+`--medium` is worth running by hand when `rtl/cpu` has changed: the ARM9
+core is what moves most often, and its three benches are about five
+minutes. A pass names what it covered, so a green `--fast` cannot read
+as the whole suite.
 `--fix-quotes` turns a stale quoted
 count into an edit: the step that just printed its own correct line
 writes it back, so the correction comes from the run rather than from
@@ -1504,8 +1505,8 @@ it dates the bench that ran and leaves the rest as they were. The
 summary says how many quoted verdicts were compared and, when a mode leaves
 benches out, how many belong to steps it did not run, and `--verbose` groups
 them -- fifty-two sims as one `vvp /tmp/tb_*` line -- which is how a reader
-decides whether the full gate is worth its twenty-six minutes. Every line is
-flushed as its step ends and the pass closes with `time: 26 min 04 s`, so a
+decides whether the full gate is worth its half hour or more. Every line is
+flushed as its step ends and the pass closes with `time: 41 min 22 s`, so a
 hooked run that is working does not read as one that hung. The guards include
 the OSD bench's own two halves in one step (`check_osd_align.py --rows --quick
 --pictures`): three frame heights and the enable's parity, then the picture

@@ -23,7 +23,7 @@ Installing it as this repository's pre-push hook:
 The hook is local and is not committed; the suite it runs is the one the
 documentation quotes, so a push cannot silently carry a stale figure or a
 bench nobody compiles. Every line it prints is flushed, because a hook's
-output is a pipe: a silent twenty-six minutes looks like a hung push.
+output is a pipe: a silent forty-minute pass looks like a hung push.
 `--fix-quotes` writes the line a step printed back into the transcript
 instead of failing on it, which is what a case count that moved needs:
 the run that disproved the quote is the run that can correct it.
@@ -152,7 +152,7 @@ def say(line=""):
 
     The gate runs as a hook, so its output goes to a pipe or a file and
     not to a terminal, and Python buffers that. A full pass then said
-    nothing for the twenty-six minutes it took: the only sign of progress
+    nothing for the forty minutes it took: the only sign of progress
     was the log files the suite writes. One flushed line per step is the
     report, and a reader of a redirected run gets it as it happens.
     """
@@ -160,7 +160,7 @@ def say(line=""):
 
 
 def clock(secs):
-    """How long a pass took: `41 s`, or `26 min 04 s`."""
+    """How long a pass took: `41 s`, or `41 min 22 s`."""
     secs = int(round(secs))
     if secs < 60:
         return "%d s" % secs
@@ -395,7 +395,7 @@ def main():
     if refresh:
         say("refresh: the record and the caps were written by this run")
     # a pass that says how long it took cannot read as hung, which is what
-    # a silent twenty-six minutes in a push hook looks like
+    # a silent forty minutes in a push hook looks like
     say("time: %s for %d step(s)" % (clock(time.monotonic() - began),
                                      len(steps)))
     if stale:
