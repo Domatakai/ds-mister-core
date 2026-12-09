@@ -202,11 +202,12 @@ PASS_KEEP = 20
 
 
 def passages(path=GATE_LOG):
-    """Every full pass this machine has timed: (seconds, day, outcome).
+    """Every pass this machine has timed: (seconds, day, outcome, mode).
 
     A failed pass is in the log too: it ran the suite and took the time a
     push would wait, so leaving it out would make the range look better
-    than the machine is. The outcome says which it was.
+    than the machine is. The mode is the gate that ran, and a row written
+    before it had a mode is a full pass: that was the only kind logged.
     """
     out = []
     if not os.path.exists(path):
@@ -216,41 +217,52 @@ def passages(path=GATE_LOG):
             line = line.strip()
             if not line or line.startswith("#"):
                 continue
-            parts = line.split(None, 2)
+            parts = line.split(None, 3)
             if len(parts) < 2:
                 continue
             secs, day = parts[0], parts[1]
             outcome = parts[2].strip() if len(parts) > 2 else "ok"
+            mode = parts[3].strip() if len(parts) > 3 else "full"
             try:
                 secs = float(secs)
                 datetime.date.fromisoformat(day)
             except ValueError:
                 continue
-            out.append((secs, day, outcome or "ok"))
+            out.append((secs, day, outcome or "ok", mode or "full"))
     return out
 
 
-def remember_pass(secs, path=GATE_LOG, day=None, outcome="ok"):
-    """Add this full pass to the log; return (rows, dropped older ones).
+def remember_pass(secs, path=GATE_LOG, day=None, outcome="ok", mode="full"):
+    """Add this pass to the log; return (rows, dropped older ones).
 
-    The log keeps the newest `PASS_KEEP` passes: a range is about the
-    machine now. What it drops is counted, so the file never shrinks
-    without a word.
+    The log keeps the newest `PASS_KEEP` rows of each mode: a fast row
+    cannot push out the full passes the range is made of. What it drops
+    is counted, so the file never shrinks without a word.
     """
     day = day or datetime.date.today().isoformat()
-    rows = passages(path) + [(secs, day, outcome)]
-    dropped = max(0, len(rows) - PASS_KEEP)
-    rows = rows[dropped:]
+    rows = passages(path) + [(secs, day, outcome, mode)]
+    totals = {}
+    for row in rows:
+        totals[row[3]] = totals.get(row[3], 0) + 1
+    room = {kind: total - PASS_KEEP for kind, total in totals.items()}
+    kept, dropped = [], 0
+    for row in rows:
+        if room.get(row[3], 0) > 0:
+            room[row[3]] -= 1
+            dropped += 1
+            continue
+        kept.append(row)
     folder = os.path.dirname(path)
     if folder and not os.path.isdir(folder):
         os.makedirs(folder, exist_ok=True)
     with open(path, "w", encoding="utf-8", newline="\n") as handle:
-        handle.write("# seconds, day and outcome for each full gate, oldest\n"
+        handle.write("# seconds, day, outcome and mode for each gate, oldest\n"
                      "# first: the range README states is checked against\n"
-                     "# these\n")
-        for when_secs, when_day, how in rows:
-            handle.write("%7.1f  %s  %s\n" % (when_secs, when_day, how))
-    return rows, dropped
+                     "# the full passes here\n")
+        for when_secs, when_day, how, kind in kept:
+            handle.write("%7.1f  %s  %s  %s\n"
+                         % (when_secs, when_day, how, kind))
+    return kept, dropped
 
 
 def claimed(text):
@@ -266,10 +278,11 @@ def span_fits(rows, claim):
     too: a pass of 25 min 53 s is the 26 the README promises, and a pass
     of 45 minutes is not.
     """
-    if not rows:
+    full = [secs for secs, _day, _how, mode in rows if mode == "full"]
+    if not full:
         return True, "no full pass logged"
-    low = int(round(min(secs for secs, _day, _how in rows) / 60.0))
-    high = int(round(max(secs for secs, _day, _how in rows) / 60.0))
+    low = int(round(min(full) / 60.0))
+    high = int(round(max(full) / 60.0))
     lo, hi = claim or (0, 0)
     return (lo <= low and high <= hi,
             "%d to %d minutes" % (low, high))
@@ -466,6 +479,9 @@ def main():
     failed, stale, fixes = [], [], {}
     steps = plan(which, refresh)
     began = time.monotonic()
+    # the day the gate began: a pass that crosses midnight is still the
+    # run that started yesterday
+    today = datetime.date.today()
     timed = []
     for label, args in steps:
         at = time.monotonic()
@@ -516,21 +532,21 @@ def main():
         failed.append("README.md counts")
     if doubles:
         failed.append("README.md double quotes")
-    if which == "full":
-        rows, older = remember_pass(total,
-                                    outcome="fail" if failed else "ok")
-        if older:
-            say("passes: dropped %d older pass(es), kept the newest %d"
-                % (older, len(rows)))
-    else:
-        rows = passages()
+    rows, older = remember_pass(total, day=today.isoformat(),
+                                outcome="fail" if failed else "ok",
+                                mode=which)
+    if older:
+        say("passes: dropped %d older pass(es) of this kind, kept the"
+            " newest %d" % (older, len([row for row in rows
+                                        if row[3] == which])))
     with open(os.path.join(ROOT, "README.md"), encoding="utf-8",
               errors="replace") as handle:
         claim = claimed(handle.read())
     fits, span = span_fits(rows, claim)
-    bad = sum(1 for _s, _d, how in rows if how != "ok")
+    full = [row for row in rows if row[3] == "full"]
+    bad = sum(1 for _s, _d, how, _m in full if how != "ok")
     say("passes: %d full pass(es) logged%s, %s; README says %s%s"
-        % (len(rows), ", %d failed" % bad if bad else "", span,
+        % (len(full), ", %d failed" % bad if bad else "", span,
            "%d to %d minutes" % claim if claim else "no range",
            "" if fits else " -- README's range is stale"))
     if not fits:
