@@ -1548,7 +1548,8 @@ step; each repair keeps the file as it was beside it -- `.bak`, then
 counts as a copy, a hand-made suffix too, so none sits outside the count.
 `--prune-backups` removes the oldest copies and keeps the newest three,
 names each copy it removes, and the close says so when more than three sit
-beside the log.
+beside the log; the `.bak` number is the order, not the file's time, and a
+copy with another suffix sorts after the numbered ones.
 The guards include
 the OSD bench's own two halves in one step (`check_osd_align.py --rows --quick
 --pictures`): three frame heights and the enable's parity, then the picture

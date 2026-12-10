@@ -462,8 +462,13 @@ def backups(path=GATE_LOG):
     A copy is any file named after the log: `.bak`, `.bak.2`, or a
     hand-made suffix such as `.before-move-repair`. A copy under another
     name is still a copy, so it sits inside the count the close prints
-    and the prune keeps rather than outside them. The order is the file's
-    own time, so the newest three are the ones the prune keeps.
+    and the prune keeps rather than outside them.
+
+    The order is the repair's own: `.bak` is the first, `.bak.2` the next.
+    A file's time is not used, because a sync or a copy can change it and
+    the prune would then keep an old copy and remove a newer one. A copy
+    with another suffix has no number to read, so it sorts after every
+    numbered one and a prune keeps it rather than guess its place.
     """
     folder = os.path.dirname(path) or "."
     stem = os.path.basename(path) + "."
@@ -474,7 +479,15 @@ def backups(path=GATE_LOG):
         full = os.path.join(folder, name)
         if name.startswith(stem) and os.path.isfile(full):
             out.append(full)
-    return sorted(out, key=lambda one: (os.path.getmtime(one), one))
+
+    def place(one):
+        """Where a copy sits: its `.bak` number, or last if it has none."""
+        found = re.search(r"\.bak(?:\.(\d+))?$", one)
+        if found:
+            return (0, int(found.group(1) or 1), one)
+        return (1, 0, one)
+
+    return sorted(out, key=place)
 
 
 def prune(path=GATE_LOG, keep=BACKUPS_KEEP):
