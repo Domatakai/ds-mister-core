@@ -1544,9 +1544,10 @@ machine ran; a row after the newest seeded day is the gate's own and is
 not asked for a day. `--repair-log` is that rewrite by itself -- every row
 in one shape, a line that does not read kept as a comment -- and runs no
 step; each repair keeps the file as it was beside it -- `.bak`, then
-`.bak.2` -- and never replaces an older copy; `--prune-backups` removes
-the oldest copies and keeps the newest three, and the close says so when
-more than three sit beside the log.
+`.bak.2` -- and never replaces an older copy; a file named after the log
+counts as a copy, a hand-made suffix too, so none sits outside the count.
+`--prune-backups` removes the oldest copies and keeps the newest three, and
+the close says so when more than three sit beside the log.
 The guards include
 the OSD bench's own two halves in one step (`check_osd_align.py --rows --quick
 --pictures`): three frame heights and the enable's parity, then the picture

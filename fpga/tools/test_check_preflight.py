@@ -639,21 +639,25 @@ def main():
               and preflight.step_times(steps)["fast"] == {"a.py": 3.0},
               preflight.step_times(steps))
         fake = os.path.join(folder, "gate_times.txt")
-        for number in range(1, 5):
-            name = fake + (".bak" if number == 1 else ".bak.%d" % number)
+        names = [fake + ".bak", fake + ".bak.2", fake + ".bak.3",
+                 fake + ".bak.4", fake + ".before-move-repair"]
+        for number, name in enumerate(names, 1):
             with open(name, "w", encoding="utf-8") as handle:
                 handle.write("copy %d\n" % number)
-        check("a backup list is in repair order",
+            os.utime(name, (number * 1000, number * 1000))
+        check("a backup list is in the order the copies were made",
               [os.path.basename(one) for one in preflight.backups(fake)]
               == ["gate_times.txt.bak", "gate_times.txt.bak.2",
-                  "gate_times.txt.bak.3", "gate_times.txt.bak.4"],
+                  "gate_times.txt.bak.3", "gate_times.txt.bak.4",
+                  "gate_times.txt.before-move-repair"],
               preflight.backups(fake))
-        gone = preflight.prune(fake, 2)
+        gone = preflight.prune(fake, 3)
         check("a prune removes the oldest and keeps the newest",
               [os.path.basename(one) for one in gone]
               == ["gate_times.txt.bak", "gate_times.txt.bak.2"]
               and [os.path.basename(one) for one in preflight.backups(fake)]
-              == ["gate_times.txt.bak.3", "gate_times.txt.bak.4"], gone)
+              == ["gate_times.txt.bak.3", "gate_times.txt.bak.4",
+                  "gate_times.txt.before-move-repair"], gone)
     finally:
         shutil.rmtree(folder, ignore_errors=True)
 

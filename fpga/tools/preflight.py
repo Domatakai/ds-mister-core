@@ -457,27 +457,24 @@ def repair(path=GATE_LOG):
 
 
 def backups(path=GATE_LOG):
-    """Every backup a repair left beside the log, oldest first.
+    """Every copy of the log beside it, oldest first.
 
-    A repair's copy is `.bak`, then `.bak.2`, `.bak.3`: the number is the
-    repair's place in the line, so the order is the number and not the
-    clock a copy happened to get.
+    A copy is any file named after the log: `.bak`, `.bak.2`, or a
+    hand-made suffix such as `.before-move-repair`. A copy under another
+    name is still a copy, so it sits inside the count the close prints
+    and the prune keeps rather than outside them. The order is the file's
+    own time, so the newest three are the ones the prune keeps.
     """
     folder = os.path.dirname(path) or "."
-    stem = os.path.basename(path) + ".bak"
+    stem = os.path.basename(path) + "."
     out = []
     if not os.path.isdir(folder):
         return out
     for name in os.listdir(folder):
-        if name == stem or re.fullmatch(re.escape(stem) + r"\.\d+", name):
-            out.append(os.path.join(folder, name))
-
-    def rank(one):
-        """Where a copy sits in the repairs: `.bak` is the first."""
-        found = re.search(r"\.bak(?:\.(\d+))?$", one)
-        return int(found.group(1)) if found and found.group(1) else 1
-
-    return sorted(out, key=rank)
+        full = os.path.join(folder, name)
+        if name.startswith(stem) and os.path.isfile(full):
+            out.append(full)
+    return sorted(out, key=lambda one: (os.path.getmtime(one), one))
 
 
 def prune(path=GATE_LOG, keep=BACKUPS_KEEP):
