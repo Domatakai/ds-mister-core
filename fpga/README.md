@@ -1546,9 +1546,10 @@ in one shape, a line that does not read kept as a comment -- and runs no
 step; each repair keeps the file as it was beside it -- `.bak`, then
 `.bak.2` -- and never replaces an older copy; a file named after the log
 counts as a copy, a hand-made suffix too, so none sits outside the count.
-`--prune-backups` removes the oldest copies and keeps the newest three,
-names each copy it removes, and the close says so when more than three sit
-beside the log; the `.bak` number is the order, not the file's time, and a
+`--prune-backups` copies the log first, so a prune can be undone, then
+removes the oldest copies and keeps the newest three, that copy included,
+naming each copy it removes; the close says so when more than three sit
+beside the log. The `.bak` number is the order, not the file's time, and a
 copy with another suffix sorts after the numbered ones.
 The guards include
 the OSD bench's own two halves in one step (`check_osd_align.py --rows --quick

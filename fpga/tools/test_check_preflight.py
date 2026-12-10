@@ -208,7 +208,8 @@ def loop_case():
               code == 0 and "1 line(s) kept as a comment" in said
               and "     time: " not in said, said)
 
-        preflight.prune = lambda path=preflight.GATE_LOG: ["a.bak"]
+        preflight.prune = lambda path=preflight.GATE_LOG: (["a.bak"],
+                                                          "d.bak")
         preflight.backups = lambda path=preflight.GATE_LOG: ["b.bak",
                                                              "c.bak"]
         sys.argv = ["preflight.py", "--prune-backups"]
@@ -221,14 +222,16 @@ def loop_case():
               and "     time: " not in said, said)
         check("--prune-backups names each copy it removed",
               "passes: removed a.bak" in said, said)
+        check("--prune-backups names the copy it kept first",
+              "the log before this is kept as d.bak" in said, said)
 
-        preflight.prune = lambda path=preflight.GATE_LOG: []
+        preflight.prune = lambda path=preflight.GATE_LOG: ([], None)
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
             preflight.main()
         said = buf.getvalue()
         check("a prune that removes nothing names nothing",
-              "passes: removed" not in said
+              "passes: removed" not in said and "kept as" not in said
               and "0 backup(s) removed, 2 kept" in said, said)
     finally:
         sys.argv = argv
@@ -662,13 +665,23 @@ def main():
                   "gate_times.txt.bak.10",
                   "gate_times.txt.before-move-repair"],
               preflight.backups(fake))
-        gone = preflight.prune(fake, 3)
-        check("a prune removes the oldest repair and keeps the newest",
+        gone, saved = preflight.prune(fake, 3)
+        check("a prune copies the log first and names the copy",
+              saved is not None
+              and os.path.basename(saved) == "gate_times.txt.bak.3"
+              and open(saved, encoding="utf-8").read()
+              == open(fake, encoding="utf-8").read(), saved)
+        check("a prune removes the oldest repairs and keeps the newest",
               [os.path.basename(one) for one in gone]
-              == ["gate_times.txt.bak"]
+              == ["gate_times.txt.bak", "gate_times.txt.bak.2"]
               and [os.path.basename(one) for one in preflight.backups(fake)]
-              == ["gate_times.txt.bak.2", "gate_times.txt.bak.10",
+              == ["gate_times.txt.bak.3", "gate_times.txt.bak.10",
                   "gate_times.txt.before-move-repair"], gone)
+        spares = preflight.backups(fake)
+        gone, saved = preflight.prune(fake, 5)
+        check("a prune with nothing to remove copies nothing",
+              gone == [] and saved is None
+              and preflight.backups(fake) == spares, (gone, saved))
     finally:
         shutil.rmtree(folder, ignore_errors=True)
 

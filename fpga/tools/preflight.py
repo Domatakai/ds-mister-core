@@ -491,20 +491,29 @@ def backups(path=GATE_LOG):
 
 
 def prune(path=GATE_LOG, keep=BACKUPS_KEEP):
-    """Remove the oldest backups; return the names removed.
+    """Remove the oldest backups; return (names removed, copy of the log).
+
+    The log itself is copied first, when something is about to go, so a
+    prune that takes the wrong file can be undone from that copy. The copy
+    is a backup like the rest, so it is inside the count the caller prints
+    and it is one of the newest copies this keeps.
 
     The names come back so the caller can print them: a removed copy is
     gone for good, so what went has to be on the line that removed it.
 
     Pruning is asked for and never automatic: a repair keeps every copy
-    it makes until this removes one, and a copy that is gone is the one
-    thing a reader cannot get back.
+    it makes until this removes one.
     """
+    saved = None
     old = backups(path)
+    if keep and os.path.exists(path) and len(old) > keep:
+        saved = backup_name(path)
+        shutil.copyfile(path, saved)
+        old = backups(path)
     old = old[:-keep] if keep else old
     for name in old:
         os.remove(name)
-    return old
+    return old, saved
 
 
 def step_times(path=STEP_LOG):
@@ -872,12 +881,15 @@ def main():
                                                      saved))
         return 0
     if "--prune-backups" in argv:
-        gone = prune()
+        gone, saved = prune()
         say("passes: %d backup(s) removed, %d kept"
             % (len(gone), len(backups())))
         if gone:
             say("passes: removed %s" % ", ".join(
                 os.path.basename(one) for one in gone))
+        if saved:
+            say("passes: the log before this is kept as %s"
+                % os.path.basename(saved))
         return 0
     which = mode(argv)
     fix = fix_quotes(argv)
