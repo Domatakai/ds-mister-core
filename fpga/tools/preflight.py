@@ -545,6 +545,14 @@ def prune_note(path=GATE_LOG):
     return found or None
 
 
+def prune_copy(path=GATE_LOG):
+    """The path the last prune's note names, or None if it names none."""
+    name = prune_note(path)
+    if not name:
+        return None
+    return os.path.join(os.path.dirname(path) or ".", name)
+
+
 def undo_prune(path=GATE_LOG):
     """Put the copy the last prune kept back; return (copy, replaced).
 
@@ -553,10 +561,9 @@ def undo_prune(path=GATE_LOG):
     by the rule every other write here follows: what an undo replaces must
     not be gone with it.
     """
-    name = prune_note(path)
-    if not name:
+    saved = prune_copy(path)
+    if not saved:
         return None, None
-    saved = os.path.join(os.path.dirname(path) or ".", name)
     if not os.path.exists(saved):
         return None, saved
     replaced = backup_name(path)
@@ -1030,6 +1037,10 @@ def main():
     if len(spare) > BACKUPS_KEEP:
         say("passes: %d backup(s) beside the log; --prune-backups keeps"
             " the newest %d" % (len(spare), BACKUPS_KEEP))
+    named = prune_copy()
+    if named and not os.path.exists(named):
+        say("passes: the prune note names %s, which is not here; that"
+            " prune can no longer be undone" % os.path.basename(named))
     remember_steps(which, timed)
     if stale:
         failed.append("README.md counts")

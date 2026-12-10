@@ -1552,7 +1552,8 @@ naming each copy it removes; the close says so when more than three sit
 beside the log. The `.bak` number is the order, not the file's time, and a
 copy with another suffix sorts after the numbered ones. The prune writes
 the name of its copy in the log's header, and `--undo-prune` reads it, puts
-that copy back, names what it restored and keeps the log it replaced.
+that copy back, names what it restored and keeps the log it replaced; when
+that copy is not there, the close says so.
 The guards include
 the OSD bench's own two halves in one step (`check_osd_align.py --rows --quick
 --pictures`): three frame heights and the enable's parity, then the picture

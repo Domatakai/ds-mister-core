@@ -43,7 +43,7 @@ def loop_case():
     names = ("plan", "run", "compared", "unread", "remember_pass",
              "passages", "window_days", "sample_windows", "notes",
              "repair", "step_times", "remember_steps", "prune",
-             "backups", "undo_prune")
+             "backups", "undo_prune", "prune_copy")
     saved = {name: getattr(preflight, name) for name in names}
     preflight.plan = lambda which="full", refresh=False: [
         ("a.py", ["tools/a.py"]), ("b.py", ["tools/b.py"])]
@@ -123,6 +123,26 @@ def loop_case():
         check("the close reports backups past the prune's keep",
               "4 backup(s) beside the log; --prune-backups keeps the"
               " newest 3" in said, said[-300:])
+
+        gone_copy = os.path.join(os.path.dirname(preflight.GATE_LOG),
+                                 "gone.bak")
+        preflight.prune_copy = lambda path=preflight.GATE_LOG: gone_copy
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            preflight.main()
+        said = buf.getvalue()
+        check("the close reports a prune note whose copy is gone",
+              "the prune note names gone.bak, which is not here" in said,
+              said[-300:])
+
+        preflight.prune_copy = lambda path=preflight.GATE_LOG: (
+            preflight.__file__)
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            preflight.main()
+        said = buf.getvalue()
+        check("a prune note whose copy is here is not reported",
+              "the prune note names" not in said, said[-300:])
 
         preflight.run = lambda args: (False, ["FAIL x"])
         sys.argv = ["preflight.py"]
@@ -713,6 +733,9 @@ def main():
         check("a prune writes the copy it kept in the log's header",
               preflight.prune_note(fake) == "gate_times.txt.bak.11",
               preflight.prune_note(fake))
+        check("and the note gives the copy's own path",
+              preflight.prune_copy(fake) == fake + ".bak.11",
+              preflight.prune_copy(fake))
         spares = preflight.backups(fake)
         gone, saved = preflight.prune(fake, 5)
         check("a prune with nothing to remove copies nothing",
