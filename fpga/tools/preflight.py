@@ -526,14 +526,24 @@ def prune(path=GATE_LOG, keep=BACKUPS_KEEP):
 
 
 def note_prune(path, saved):
-    """Write the copy the last prune kept into the log's header.
+    """Put the copy the last prune kept in the log's header.
 
-    The note comes after the copy is made, so the copy does not carry it:
-    an undo brings back the log as it was before that prune, not a log that
-    already says it was pruned.
+    The note is the last header line, so it sits with the other notes and
+    not after the rows. It comes after the copy is made, so the copy does
+    not carry it: an undo brings back the log as it was before that prune,
+    with whatever note that log had. An older note is dropped, so the log
+    names one prune and the copy behind it holds the one before.
     """
-    with open(path, "a", encoding="utf-8") as handle:
-        handle.write(PRUNE_NOTE + os.path.basename(saved) + "\n")
+    note = PRUNE_NOTE + os.path.basename(saved)
+    with open(path, encoding="utf-8", errors="replace") as handle:
+        lines = handle.readlines()
+    lines = [one for one in lines if not one.startswith(PRUNE_NOTE)]
+    at = 0
+    while at < len(lines) and lines[at].startswith("#"):
+        at += 1
+    lines.insert(at, note + "\n")
+    with open(path, "w", encoding="utf-8", newline="") as handle:
+        handle.writelines(lines)
 
 
 def prune_note(path=GATE_LOG):
@@ -553,23 +563,41 @@ def prune_copy(path=GATE_LOG):
     return os.path.join(os.path.dirname(path) or ".", name)
 
 
-def undo_prune(path=GATE_LOG):
-    """Put the copy the last prune kept back; return (copy, replaced).
+def rows_only_in(saved, path=GATE_LOG):
+    """How many of a copy's pass rows the log does not hold.
 
-    `(None, None)` means the log names no prune; `(None, name)` means it
-    names a copy that is not beside it. The log as it was is copied first,
-    by the rule every other write here follows: what an undo replaces must
-    not be gone with it.
+    A row that repeats counts once per copy, so a log that holds a row
+    twice and a copy that holds it once owes nothing back.
+    """
+    have = list(reading(path)[0])
+    back = 0
+    for row in reading(saved)[0]:
+        if row in have:
+            have.remove(row)
+        else:
+            back += 1
+    return back
+
+
+def undo_prune(path=GATE_LOG):
+    """Put the copy the last prune kept back; return (copy, replaced, back).
+
+    `back` is the number of pass rows only the copy holds: the rows the
+    undo brings back and the log has lost. `(None, None, 0)` means the log
+    names no prune; `(None, name, 0)` means it names a copy that is not
+    beside it. The log as it was is copied first, by the rule every other
+    write here follows: what an undo replaces must not be gone with it.
     """
     saved = prune_copy(path)
     if not saved:
-        return None, None
+        return None, None, 0
     if not os.path.exists(saved):
-        return None, saved
+        return None, saved, 0
+    back = rows_only_in(saved, path)
     replaced = backup_name(path)
     shutil.copyfile(path, replaced)
     shutil.copyfile(saved, path)
-    return saved, replaced
+    return saved, replaced, back
 
 
 def step_times(path=STEP_LOG):
@@ -948,12 +976,15 @@ def main():
                 % os.path.basename(saved))
         return 0
     if "--undo-prune" in argv:
-        saved, replaced = undo_prune()
+        saved, replaced, back = undo_prune()
         if saved:
             say("passes: restored the log from %s"
                 % os.path.basename(saved))
             say("passes: the log before this is kept as %s"
                 % os.path.basename(replaced))
+            if back:
+                say("passes: %d pass row(s) only in %s come back with it"
+                    % (back, os.path.basename(saved)))
             return 0
         if replaced:
             say("passes: nothing to undo: the copy %s is not here"

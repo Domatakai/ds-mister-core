@@ -255,7 +255,7 @@ def loop_case():
               and "0 backup(s) removed, 2 kept" in said, said)
 
         preflight.undo_prune = lambda path=preflight.GATE_LOG: (
-            "kept.bak", "now.bak")
+            "kept.bak", "now.bak", 2)
         sys.argv = ["preflight.py", "--undo-prune"]
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
@@ -265,8 +265,12 @@ def loop_case():
               code == 0 and "restored the log from kept.bak" in said
               and "the log before this is kept as now.bak" in said
               and "     time: " not in said, said)
+        check("and counts rows only that copy held",
+              "2 pass row(s) only in kept.bak come back with it" in said,
+              said)
 
-        preflight.undo_prune = lambda path=preflight.GATE_LOG: (None, None)
+        preflight.undo_prune = lambda path=preflight.GATE_LOG: (
+            None, None, 0)
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
             code = preflight.main()
@@ -276,7 +280,7 @@ def loop_case():
               in said, said)
 
         preflight.undo_prune = lambda path=preflight.GATE_LOG: (
-            None, "gone.bak")
+            None, "gone.bak", 0)
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
             code = preflight.main()
@@ -733,6 +737,14 @@ def main():
         check("a prune writes the copy it kept in the log's header",
               preflight.prune_note(fake) == "gate_times.txt.bak.11",
               preflight.prune_note(fake))
+        with open(fake, encoding="utf-8") as handle:
+            head = handle.readlines()
+        note_at = next(i for i, one in enumerate(head)
+                       if one.startswith(preflight.PRUNE_NOTE))
+        first_row = next(i for i, one in enumerate(head)
+                         if one.strip() and not one.startswith("#"))
+        check("the note sits with the header, above the rows",
+              note_at < first_row, head[:4])
         check("and the note gives the copy's own path",
               preflight.prune_copy(fake) == fake + ".bak.11",
               preflight.prune_copy(fake))
@@ -741,27 +753,34 @@ def main():
         check("a prune with nothing to remove copies nothing",
               gone == [] and saved is None
               and preflight.backups(fake) == spares, (gone, saved))
+        with open(copy, "a", encoding="utf-8") as handle:
+            handle.write(" 1500.0  2026-12-06  ok  full  - | -\n")
         kept = open(copy, encoding="utf-8").read()
         was = open(fake, encoding="utf-8").read()
-        restored, replaced = preflight.undo_prune(fake)
+        restored, replaced, back = preflight.undo_prune(fake)
         check("an undo puts the kept copy back and names both",
               restored == fake + ".bak.11"
               and os.path.basename(replaced) == "gate_times.txt.bak.12"
+              and back == 1
               and open(fake, encoding="utf-8").read() == kept
               and open(replaced, encoding="utf-8").read() == was,
-              (restored, replaced))
+              (restored, replaced, back))
         check("and the restored log no longer names a prune",
               preflight.prune_note(fake) is None,
               preflight.prune_note(fake))
         check("a second undo has nothing to put back",
-              preflight.undo_prune(fake) == (None, None),
+              preflight.undo_prune(fake) == (None, None, 0),
               preflight.undo_prune(fake))
         with open(fake, "a", encoding="utf-8") as handle:
             handle.write("# prune kept the log as gate_times.txt.gone.bak\n")
-        missing, wanted = preflight.undo_prune(fake)
+        missing, wanted, back = preflight.undo_prune(fake)
         check("an undo names a copy the log holds but is not here",
-              missing is None and wanted == fake + ".gone.bak",
-              (missing, wanted))
+              missing is None and wanted == fake + ".gone.bak"
+              and back == 0, (missing, wanted, back))
+        check("a copy's rows the log holds are not owed back",
+              preflight.rows_only_in(copy, copy) == 0
+              and preflight.rows_only_in(copy, replaced) == 1,
+              preflight.rows_only_in(copy, replaced))
     finally:
         shutil.rmtree(folder, ignore_errors=True)
 
