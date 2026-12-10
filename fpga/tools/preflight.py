@@ -497,6 +497,19 @@ def backups(path=GATE_LOG):
     return sorted(out, key=place)
 
 
+def log_for(argv, flag):
+    """The log a command names: `<folder>/gate_times.txt`, or the default.
+
+    A folder after the flag lets a case run the real command against a
+    temp log instead of stubbing it, which is the only way a case sees
+    what the command prints and which files it leaves behind.
+    """
+    at = argv.index(flag)
+    if at + 1 < len(argv) and not argv[at + 1].startswith("-"):
+        return os.path.join(argv[at + 1], os.path.basename(GATE_LOG))
+    return GATE_LOG
+
+
 def prune(path=GATE_LOG, keep=BACKUPS_KEEP):
     """Remove the oldest backups; return (names removed, copy of the log).
 
@@ -965,9 +978,10 @@ def main():
                                                      saved))
         return 0
     if "--prune-backups" in argv:
-        gone, saved = prune()
+        log = log_for(argv, "--prune-backups")
+        gone, saved = prune(log)
         say("passes: %d backup(s) removed, %d kept"
-            % (len(gone), len(backups())))
+            % (len(gone), len(backups(log))))
         if gone:
             say("passes: removed %s" % ", ".join(
                 os.path.basename(one) for one in gone))
@@ -976,7 +990,8 @@ def main():
                 % os.path.basename(saved))
         return 0
     if "--undo-prune" in argv:
-        saved, replaced, back = undo_prune()
+        log = log_for(argv, "--undo-prune")
+        saved, replaced, back = undo_prune(log)
         if saved:
             say("passes: restored the log from %s"
                 % os.path.basename(saved))

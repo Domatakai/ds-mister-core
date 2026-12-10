@@ -771,6 +771,15 @@ def main():
         check("a second undo has nothing to put back",
               preflight.undo_prune(fake) == (None, None, 0),
               preflight.undo_prune(fake))
+        check("a command without a folder reads the machine's log",
+              preflight.log_for(["--prune-backups"],
+                                "--prune-backups") == preflight.GATE_LOG,
+              preflight.log_for(["--prune-backups"],
+                                "--prune-backups"))
+        check("a command with a folder reads that folder's log",
+              preflight.log_for(["--undo-prune", folder], "--undo-prune")
+              == fake, preflight.log_for(["--undo-prune", folder],
+                                         "--undo-prune"))
         with open(fake, "a", encoding="utf-8") as handle:
             handle.write("# prune kept the log as gate_times.txt.gone.bak\n")
         missing, wanted, back = preflight.undo_prune(fake)
@@ -781,6 +790,42 @@ def main():
               preflight.rows_only_in(copy, copy) == 0
               and preflight.rows_only_in(copy, replaced) == 1,
               preflight.rows_only_in(copy, replaced))
+        # the real command on a folder of its own: the same case that runs
+        # the lines has to see the files the command leaves behind
+        cli = os.path.join(folder, "cli")
+        os.makedirs(cli)
+        cli_log = os.path.join(cli, "gate_times.txt")
+        cli_body = ("# a log the command runs on\n"
+                    " 1600.0  2026-12-09  ok  full  - | -\n")
+        with open(cli_log, "w", encoding="utf-8") as handle:
+            handle.write(cli_body)
+        for number in range(1, 5):
+            name = cli_log + (".bak" if number == 1
+                              else ".bak.%d" % number)
+            with open(name, "w", encoding="utf-8") as handle:
+                handle.write("copy %d\n" % number)
+        was_argv = sys.argv
+        try:
+            sys.argv = ["preflight.py", "--prune-backups", cli]
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                code = preflight.main()
+            said = buf.getvalue()
+            check("--prune-backups runs on the folder it is given",
+                  code == 0 and "the log before this is kept as" in said
+                  and os.path.exists(cli_log + ".bak.5"), said)
+            sys.argv = ["preflight.py", "--undo-prune", cli]
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                code = preflight.main()
+            said = buf.getvalue()
+            check("--undo-prune restores the log in that folder",
+                  code == 0
+                  and "restored the log from gate_times.txt.bak.5" in said
+                  and open(cli_log, encoding="utf-8").read() == cli_body,
+                  said)
+        finally:
+            sys.argv = was_argv
     finally:
         shutil.rmtree(folder, ignore_errors=True)
 
