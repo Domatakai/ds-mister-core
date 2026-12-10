@@ -1517,8 +1517,8 @@ under five seconds is left out as noise, a step under a second in both
 passes is not compared, and a mode with no earlier pass says so. Each
 full pass, passing or not, adds its own time to a scratch log beside the
 bench samples, dated with the day the gate began, tagged with the mode
-that ran, the step that took most of it and the step that moved most, if
-any. The log keeps the newest twenty of
+that ran, the step that took most of it and, after a `|`, the step that
+moved most, if any. The log keeps the newest twenty of
 each mode -- a fast row cannot push out the full passes the range is made
 of -- and drops rows older than a quarter, counting everything it drops.
 The close prints how many full passes it holds, how many failed, the span
@@ -1545,7 +1545,8 @@ not asked for a day. `--repair-log` is that rewrite by itself -- every row
 in one shape, a line that does not read kept as a comment -- and runs no
 step; each repair keeps the file as it was beside it -- `.bak`, then
 `.bak.2` -- and never replaces an older copy; `--prune-backups` removes
-the oldest copies and keeps the newest three.
+the oldest copies and keeps the newest three, and the close says so when
+more than three sit beside the log.
 The guards include
 the OSD bench's own two halves in one step (`check_osd_align.py --rows --quick
 --pictures`): three frame heights and the enable's parity, then the picture

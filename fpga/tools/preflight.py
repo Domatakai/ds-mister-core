@@ -299,12 +299,15 @@ def reading(path=GATE_LOG):
             secs, day = parts[0], parts[1]
             outcome = parts[2].strip() if len(parts) > 2 else "ok"
             mode = parts[3].strip() if len(parts) > 3 else "full"
-            # both step names carry spaces, so the tail is split on the
-            # two spaces the writer puts between them; a row from before
-            # the moved field is all slow step
+            # both step names carry spaces, so the moved one follows a
+            # `|` the writer puts there; a row from before the mark is all
+            # slow step
             tail = parts[4].strip() if len(parts) > 4 else ""
             slow, moved = tail or "-", "-"
-            pair = re.split(r"\s{2,}", tail, maxsplit=1)
+            pair = tail.split(" | ", 1)
+            if len(pair) == 1:
+                # the field before the mark was written after two spaces
+                pair = re.split(r"\s{2,}", tail, maxsplit=1)
             if len(pair) == 2:
                 slow, moved = pair[0].strip(), pair[1].strip()
             try:
@@ -367,7 +370,7 @@ def write_log(path, rows, unreadable):
         for line in header:
             handle.write(line + "\n")
         for row in rows:
-            handle.write("%7.1f  %s  %s  %s  %s  %s\n"
+            handle.write("%7.1f  %s  %s  %s  %s | %s\n"
                          % (row[0], row[1], row[2], row[3], row[4],
                             getattr(row, "moved", "-")))
         for line in unreadable:
@@ -932,6 +935,10 @@ def main():
         say("moved: no step moved by %d s, so only noise" % MOVE_FLOOR)
     else:
         say("moved: no step shared with the last %s pass" % which)
+    spare = backups()
+    if len(spare) > BACKUPS_KEEP:
+        say("passes: %d backup(s) beside the log; --prune-backups keeps"
+            " the newest %d" % (len(spare), BACKUPS_KEEP))
     remember_steps(which, timed)
     if stale:
         failed.append("README.md counts")

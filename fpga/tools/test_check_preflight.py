@@ -71,6 +71,7 @@ def loop_case():
             "fast": {"a.py": 10.0, "b.py": 0.0}}
         preflight.remember_steps = (
             lambda which, timed, path=preflight.STEP_LOG: None)
+        preflight.backups = lambda path=preflight.GATE_LOG: []
         preflight.run = lambda args: (True, ["%s: PASS" % args[0][-4:-3]])
         sys.argv = ["preflight.py", "--fast"]
         buf = io.StringIO()
@@ -112,6 +113,16 @@ def loop_case():
         said = buf.getvalue()
         check("a tiny move is left out as noise",
               "no step moved by 5 s" in said, said[-200:])
+
+        preflight.backups = lambda path=preflight.GATE_LOG: [
+            "a.bak", "b.bak", "c.bak", "d.bak"]
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            code = preflight.main()
+        said = buf.getvalue()
+        check("the close reports backups past the prune's keep",
+              "4 backup(s) beside the log; --prune-backups keeps the"
+              " newest 3" in said, said[-300:])
 
         preflight.run = lambda args: (False, ["FAIL x"])
         sys.argv = ["preflight.py"]
@@ -536,6 +547,17 @@ def main():
               and preflight.passages(moved_row)[-1]
               == (1600.0, "2026-12-09", "ok", "full", "-"),
               preflight.passages(moved_row))
+        marked = os.path.join(folder, "marked.txt")
+        preflight.remember_pass(1600.0, marked, day="2026-12-09",
+                                slow="check_osd_align.py --rows",
+                                moved="run_benches.py --only tb_spu")
+        with open(marked, encoding="utf-8") as handle:
+            line = [one for one in handle if "1600" in one][0]
+        check("the moved step follows a visible mark",
+              "check_osd_align.py --rows | run_benches.py --only tb_spu"
+              in line
+              and preflight.passages(marked)[-1].moved
+              == "run_benches.py --only tb_spu", line)
         # the header is where the log says where its first rows came from,
         # so a rewrite writes it back rather than replacing it
         note = os.path.join(folder, "note.txt")
@@ -547,6 +569,16 @@ def main():
               preflight.notes(note)
               == ["# rows seeded from the older gate logs"],
               preflight.notes(note))
+        unmarked = os.path.join(folder, "unmarked.txt")
+        with open(unmarked, "w", encoding="utf-8") as handle:
+            handle.write("1600.0  2026-12-09  ok  full  run_benches.py  a.py\n"
+                         "1700.0  2026-12-09  ok  full"
+                         "  run_benches.py --only tb_spu\n")
+        check("a row from before the mark still reads its moved step",
+              [(row[4], row.moved) for row in preflight.passages(unmarked)]
+              == [("run_benches.py", "a.py"),
+                  ("run_benches.py --only tb_spu", "-")],
+              [(row[4], row.moved) for row in preflight.passages(unmarked)])
         broken = os.path.join(folder, "broken.txt")
         with open(broken, "w", encoding="utf-8") as handle:
             handle.write("2122.0  when  ok  full\n")
@@ -580,7 +612,7 @@ def main():
         with open(scrambled, encoding="utf-8") as handle:
             wrote = handle.read()
         check("and writes the log in its one shape",
-              " 1553.0  2026-12-08  ok  full  -  -\n" in wrote
+              " 1553.0  2026-12-08  ok  full  - | -\n" in wrote
               and "# rows seeded by hand" in wrote
               and "# unreadable: 2122.0  when  ok  full" in wrote
               and preflight.reading(scrambled)[1] == [], wrote)
