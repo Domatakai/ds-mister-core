@@ -662,6 +662,51 @@ def undo_prune(path=GATE_LOG):
     return saved, replaced, back
 
 
+def dead_notes(path=GATE_LOG):
+    """Every prune note whose copy is not here, as (name, day, line).
+
+    Newest last, the order the log keeps them in, so the caller can name
+    each one: a dead note under a live one is still dead, and the undo
+    never reaches it.
+    """
+    out = []
+    for line in notes(path):
+        if not line.startswith(PRUNE_NOTE):
+            continue
+        name, day = note_parts(line)
+        if not name:
+            continue
+        here = os.path.join(os.path.dirname(path) or ".", name)
+        if not os.path.exists(here):
+            out.append((name, day, line))
+    return out
+
+
+def say_prune_state(path=GATE_LOG):
+    """Say when the last prune ran, and name every dead prune note.
+
+    The newest note is the one an undo uses, so it is named with the day.
+    An older note still warns: a dead note under a live one can no longer
+    be reached by --undo-prune, so silence about it would be a lie.
+    """
+    named = prune_copy(path)
+    if named:
+        day = prune_day(path)
+        when = ("the last prune ran on %s" % day if day
+                else "the last prune has no day in the log")
+        say("passes: %s; %s %s" % (when, os.path.basename(named),
+                                    "is here" if os.path.exists(named)
+                                    else "is not here"))
+    dead = dead_notes(path)
+    for name, day, _ in dead:
+        if named and name == os.path.basename(named):
+            continue
+        say("passes: the note%s names %s, which is not here"
+            % (" of %s" % day if day else "", name))
+    if dead:
+        say("passes: --forget-prune drops a note whose copy is not here")
+
+
 def forget_prune(path=GATE_LOG):
     """Drop a prune note whose copy is gone; return (name, day, dropped).
 
@@ -672,16 +717,7 @@ def forget_prune(path=GATE_LOG):
     copy is here stays: an undo still works then, and a note taken out by
     hand cannot come back. `dropped` is False when no note is dead.
     """
-    dead = []
-    for line in notes(path):
-        if not line.startswith(PRUNE_NOTE):
-            continue
-        name, day = note_parts(line)
-        if not name:
-            continue
-        here = os.path.join(os.path.dirname(path) or ".", name)
-        if not os.path.exists(here):
-            dead.append((name, day, line))
+    dead = dead_notes(path)
     if not dead:
         return prune_note(path), prune_day(path), False
     name, day, line = dead[-1]
@@ -1186,19 +1222,7 @@ def main():
     if len(spare) > BACKUPS_KEEP:
         say("passes: %d backup(s) beside the log; --prune-backups keeps"
             " the newest %d" % (len(spare), BACKUPS_KEEP))
-    named = prune_copy()
-    if named:
-        day = prune_day()
-        when = ("the last prune ran on %s" % day if day
-                else "the last prune has no day in the log")
-        if os.path.exists(named):
-            say("passes: %s; %s is here" % (when,
-                                            os.path.basename(named)))
-        else:
-            say("passes: %s; %s is not here" % (when,
-                                                os.path.basename(named)))
-            say("passes: so that prune can no longer be undone;"
-                " --forget-prune drops the note")
+    say_prune_state()
     for one in spare:
         extra = rows_only_in(one)
         if extra:

@@ -44,7 +44,7 @@ def loop_case():
              "passages", "window_days", "sample_windows", "notes",
              "repair", "step_times", "remember_steps", "prune",
              "backups", "undo_prune", "prune_copy", "prune_day",
-             "prune_age", "rows_only_in")
+             "prune_age", "dead_notes", "rows_only_in")
     saved = {name: getattr(preflight, name) for name in names}
     preflight.plan = lambda which="full", refresh=False: [
         ("a.py", ["tools/a.py"]), ("b.py", ["tools/b.py"])]
@@ -129,6 +129,9 @@ def loop_case():
                                  "gone.bak")
         preflight.prune_copy = lambda path=preflight.GATE_LOG: gone_copy
         preflight.prune_day = lambda path=preflight.GATE_LOG: "2026-12-09"
+        preflight.dead_notes = lambda path=preflight.GATE_LOG: [
+            ("gone.bak", "2026-12-09", "a"),
+            ("older.bak", "2026-12-01", "b")]
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
             preflight.main()
@@ -136,16 +139,18 @@ def loop_case():
         check("the close says when the last prune ran",
               "the last prune ran on 2026-12-09; gone.bak is not here"
               in said, said[-300:])
-        check("and that a prune whose copy is gone cannot be undone",
-              "so that prune can no longer be undone" in said,
-              said[-300:])
-        check("and names --forget-prune as the way to drop the note",
-              "--forget-prune drops the note" in said
-              and "can no longer be undone; --forget-prune" in said,
-              said[-300:])
+        check("and names every older note whose copy is gone",
+              "the note of 2026-12-01 names older.bak, which is not here"
+              in said, said[-300:])
+        check("and does not name the newest note twice",
+              said.count("gone.bak") == 1, said[-300:])
+        check("and names --forget-prune as the way to drop a dead note",
+              "--forget-prune drops a note whose copy is not here"
+              in said, said[-300:])
 
         preflight.prune_copy = lambda path=preflight.GATE_LOG: (
             preflight.__file__)
+        preflight.dead_notes = lambda path=preflight.GATE_LOG: []
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
             preflight.main()
@@ -153,8 +158,8 @@ def loop_case():
         check("the close says a prune's copy is here",
               "the last prune ran on 2026-12-09; preflight.py is here"
               in said, said[-300:])
-        check("and does not say that prune cannot be undone",
-              "can no longer be undone" not in said, said[-300:])
+        check("and names no dead note then",
+              "which is not here" not in said, said[-300:])
 
         preflight.prune_day = lambda path=preflight.GATE_LOG: None
         buf = io.StringIO()
@@ -987,6 +992,19 @@ def main():
         fg_copy = os.path.join(fg, "gate_times.txt.bak.8")
         with open(fg_copy, "w", encoding="utf-8") as handle:
             handle.write("older log\n")
+        dead = preflight.dead_notes(fg_log)
+        check("a dead note under a live one is found",
+              [(one[0], one[1]) for one in dead]
+              == [("gate_times.txt.bak.5", "2026-12-01")], dead)
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            preflight.say_prune_state(fg_log)
+        said = buf.getvalue()
+        check("and the close names it under the live last prune",
+              "the last prune ran on 2026-12-06; gate_times.txt.bak.8"
+              " is here" in said
+              and "the note of 2026-12-01 names gate_times.txt.bak.5,"
+              " which is not here" in said, said)
         got = preflight.forget_prune(fg_log)
         check("a dead note under a live one is dropped",
               got == ("gate_times.txt.bak.5", "2026-12-01", True)
