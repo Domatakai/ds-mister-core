@@ -91,6 +91,24 @@ def loop_case():
               "moved: a.py -10 s since the last fast pass" in out,
               lines[-6:])
 
+        preflight.step_times = lambda path=preflight.STEP_LOG: {}
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            code = preflight.main()
+        said = buf.getvalue()
+        check("a mode with no earlier pass says so",
+              "moved: no earlier fast pass to compare" in said,
+              said[-200:])
+
+        preflight.step_times = lambda path=preflight.STEP_LOG: {
+            "fast": {"a.py": 0.0, "b.py": 0.0}}
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            code = preflight.main()
+        said = buf.getvalue()
+        check("a tiny move is left out as noise",
+              "no step moved by 5 s" in said, said[-200:])
+
         preflight.run = lambda args: (False, ["FAIL x"])
         sys.argv = ["preflight.py"]
         buf = io.StringIO()
@@ -164,7 +182,8 @@ def loop_case():
               said[-300:])
 
         preflight.repair = lambda path=preflight.GATE_LOG: (
-            [(1600.0, "2026-12-09", "ok", "full", "a.py")], 1)
+            [(1600.0, "2026-12-09", "ok", "full", "a.py")], 1,
+            "x.bak")
         sys.argv = ["preflight.py", "--repair-log"]
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
@@ -316,6 +335,10 @@ def main():
           preflight.moved([(1.0, "c.py")], {"b.py": 1.0}) is None, "")
     check("a change is signed", preflight.change(-80.0) == "-1 min 20 s"
           and preflight.change(4.0) == "+4 s", "")
+    check("a change under five seconds is noise",
+          not preflight.worth_naming(4.9)
+          and preflight.worth_naming(-5.0) and preflight.worth_naming(6.0),
+          "")
 
     # the README states a range for a full pass, and the log beside the
     # bench samples is what holds it: a pass outside the range says so
@@ -513,11 +536,12 @@ def main():
                          "2122.0  when  ok  full\n")
         with open(scrambled, encoding="utf-8") as handle:
             original = handle.read()
-        fixed, moved = preflight.repair(scrambled)
+        fixed, moved, saved = preflight.repair(scrambled)
         with open(scrambled + ".bak", encoding="utf-8") as handle:
             kept_before = handle.read()
         check("a repair keeps the file as it was beside it",
-              kept_before == original, kept_before)
+              saved == scrambled + ".bak" and kept_before == original,
+              (saved, kept_before))
         check("a repair keeps the row and moves the bad line",
               fixed == [(1553.0, "2026-12-08", "ok", "full", "-")]
               and moved == 1, (fixed, moved))
@@ -528,8 +552,15 @@ def main():
               and "# rows seeded by hand" in wrote
               and "# unreadable: 2122.0  when  ok  full" in wrote
               and preflight.reading(scrambled)[1] == [], wrote)
-        again, moved = preflight.repair(scrambled)
+        again, moved, second = preflight.repair(scrambled)
         check("a second repair has nothing to move", moved == 0, moved)
+        with open(second, encoding="utf-8") as handle:
+            second_copy = handle.read()
+        check("and never replaces the first backup",
+              second == scrambled + ".bak.2"
+              and os.path.exists(second)
+              and second_copy == wrote
+              and kept_before == original, (second, second_copy))
         steps = os.path.join(folder, "gate_steps.txt")
         preflight.remember_steps("fast", [(10.0, "a.py"), (2.5, "b.py")],
                                  steps)

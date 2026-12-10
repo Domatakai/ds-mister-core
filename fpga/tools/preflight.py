@@ -236,6 +236,9 @@ GATE_LOG = os.path.join(tempfile.gettempdir(), "benchlogs", "gate_times.txt")
 # Each step's own time at the last pass of each mode: the close names the
 # step that moved most, so a step that grew is a number, not a memory.
 STEP_LOG = os.path.join(tempfile.gettempdir(), "benchlogs", "gate_steps.txt")
+# A change smaller than this is measurement noise, not a move: the bench
+# harness varies by a second or two between runs of the same tree.
+MOVE_FLOOR = 5
 # The newest passes only: a range is about this machine now, and a row
 # from months ago describes a different one.
 PASS_KEEP = 20
@@ -385,23 +388,38 @@ def remember_pass(secs, path=GATE_LOG, day=None, outcome="ok", mode="full",
     return kept, dropped
 
 
+def backup_name(path):
+    """A backup path no repair has used: `.bak`, then `.bak.2`, `.bak.3`.
+
+    A repair is the one write with no pass behind it, and an older copy
+    is the only thing a reader can go back to. A fresh name for each one
+    means that copy is never replaced by the next repair.
+    """
+    saved, number = path + ".bak", 2
+    while os.path.exists(saved):
+        saved = "%s.bak.%d" % (path, number)
+        number += 1
+    return saved
+
+
 def repair(path=GATE_LOG):
-    """Rewrite the log in its canonical shape; return (rows, fixed).
+    """Rewrite the log in its canonical shape; return (rows, fixed, saved).
 
     A hand edit can leave a line that reads as a pass only by eye, and the
     rewrite after a gate keeps such a line as a comment instead of
     dropping it. Running that rewrite by itself is this: every row in one
     shape, the header kept, and each line that did not read moved under
     `# unreadable:` once, with the count returned. No row's numbers are
-    changed and no row is added. The file as it was is copied beside it
-    first, because a repair is the one write with no pass behind it.
+    changed and no row is added. The file as it was is copied to a new
+    backup first, for the same reason.
     """
     rows, bad = reading(path)
     if not rows and not bad:
-        return rows, 0
-    shutil.copyfile(path, path + ".bak")
+        return rows, 0, None
+    saved = backup_name(path)
+    shutil.copyfile(path, saved)
     write_log(path, rows, bad)
-    return rows, len(bad)
+    return rows, len(bad), saved
 
 
 def step_times(path=STEP_LOG):
@@ -451,6 +469,11 @@ def moved(timed, before):
 def change(secs):
     """A signed change in time: `+1 min 20 s`, `-4 s`."""
     return ("+" if secs >= 0 else "-") + clock(abs(secs))
+
+
+def worth_naming(delta):
+    """Whether a step's change is more than measurement noise."""
+    return abs(delta) >= MOVE_FLOOR
 
 
 def remember_steps(which, timed, path=STEP_LOG):
@@ -756,10 +779,10 @@ def main():
     """
     argv = sys.argv[1:]
     if "--repair-log" in argv:
-        rows, fixed = repair()
+        rows, fixed, saved = repair()
         say("passes: %d row(s) read, %d line(s) kept as a comment;"
-            " the file before this is %s.bak" % (len(rows), fixed,
-                                                  GATE_LOG))
+            " the file before this is kept as %s" % (len(rows), fixed,
+                                                     saved))
         return 0
     which = mode(argv)
     fix = fix_quotes(argv)
@@ -822,9 +845,15 @@ def main():
     say("time: %s for %d step(s)%s" % (clock(total), len(steps), tail))
     before = step_times().get(which, {})
     moved_step = moved(timed, before)
-    if moved_step:
+    if not before:
+        say("moved: no earlier %s pass to compare" % which)
+    elif moved_step and worth_naming(moved_step[1]):
         say("moved: %s %s since the last %s pass"
             % (moved_step[0], change(moved_step[1]), which))
+    elif moved_step:
+        say("moved: no step moved by %d s, so only noise" % MOVE_FLOOR)
+    else:
+        say("moved: no step shared with the last %s pass" % which)
     remember_steps(which, timed)
     if stale:
         failed.append("README.md counts")
