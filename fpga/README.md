@@ -1525,13 +1525,20 @@ this machine, so the range is unproven rather than stale, and one full run is
 what proves it. The quarter is in the prose as well: the gate reads the
 window out of this paragraph and fails when `PASS_DAYS` and the document
 disagree. The sample file's window is read back the same way, in both the
-sentences that state it -- a sample "more than a week old" is dropped, and
-one "older than a week" cannot confirm a move -- and the gate fails when
-either is not `SAMPLE_DAYS` days. A line that does not read as a pass is
+sentences that state it and only there -- a phrase in another paragraph is
+not the rule -- a sample "more than a week old" is dropped, and one
+"older than a week" cannot confirm a move: the two sentences are found
+after the line that names the sample file, and the gate fails when
+either is missing or is not `SAMPLE_DAYS` days. A line that does not
+read as a pass is
 reported and kept as a comment, and the log's own comment header is written
 back on every rewrite, so the note saying which rows came from older logs is
-not lost; a seeded row the note does not name fails the gate, because a
-reader would take it for a pass this machine ran.
+not lost; a seeded row whose day the note does not name fails the gate,
+because a reader would take it for a pass this machine ran; a row after the
+newest seeded day is the gate's own and is not asked for a day.
+`--repair-log`
+is that rewrite by itself -- every row in one shape, a line that does not
+read kept as a comment -- and runs no step.
 The guards include
 the OSD bench's own two halves in one step (`check_osd_align.py --rows --quick
 --pictures`): three frame heights and the enable's parity, then the picture

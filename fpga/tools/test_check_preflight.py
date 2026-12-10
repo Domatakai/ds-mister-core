@@ -41,7 +41,8 @@ def printed(fn, *args):
 def loop_case():
     """main() times each step, names the slowest, and logs a failed pass."""
     names = ("plan", "run", "compared", "unread", "remember_pass",
-             "passages", "window_days", "sample_windows", "notes")
+             "passages", "window_days", "sample_windows", "notes",
+             "repair")
     saved = {name: getattr(preflight, name) for name in names}
     preflight.plan = lambda which="full", refresh=False: [
         ("a.py", ["tools/a.py"]), ("b.py", ["tools/b.py"])]
@@ -143,7 +144,7 @@ def loop_case():
               code == 1 and "README.md's sample window" in said,
               said[-300:])
 
-        preflight.sample_windows = lambda text: [7]
+        preflight.sample_windows = lambda text: [7, 7]
         preflight.notes = lambda path=preflight.GATE_LOG: []
         preflight.passages = lambda path=preflight.GATE_LOG: [
             (1560.0, "2026-12-07", "ok", "full", "-")]
@@ -154,6 +155,17 @@ def loop_case():
         check("a seeded row its header no longer names fails the gate",
               code == 1 and "the seeded rows' note" in said,
               said[-300:])
+
+        preflight.repair = lambda path=preflight.GATE_LOG: (
+            [(1600.0, "2026-12-09", "ok", "full", "a.py")], 1)
+        sys.argv = ["preflight.py", "--repair-log"]
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            code = preflight.main()
+        said = buf.getvalue()
+        check("--repair-log rewrites the log and runs no step",
+              code == 0 and "1 line(s) kept as a comment" in said
+              and "     time: " not in said, said)
     finally:
         sys.argv = argv
         for name, fn in saved.items():
@@ -308,23 +320,33 @@ def main():
 
     # the sample file's window is prose too, and "a week" is the number
     # the code keeps: a document that means another window fails here
+    anchor = "The sample file's window is read back: "
     check("the sample window is read as days",
-          preflight.sample_windows("A sample more than a week old is"
-                                   " dropped") == [7], "")
+          preflight.sample_windows(anchor + "A sample more than a week"
+                                   " old is dropped") == [7], "")
     check("and a window in days is its own number",
-          preflight.sample_windows("a row more than 3 days old") == [3], "")
+          preflight.sample_windows(
+              anchor + "a row more than 3 days old") == [3], "")
     check("both sample sentences are read",
           preflight.sample_windows(
-              "more than a week old, and its sample is older than a"
-              " week") == [7, 7], "")
+              anchor + "more than a week old, and its sample is older"
+              " than a week") == [7, 7], "")
+    check("a window outside the sample paragraph is not read",
+          preflight.sample_windows(
+              anchor + "more than a week old\n\nthe sample is older"
+              " than a week") == [7],
+          preflight.sample_windows(
+              anchor + "more than a week old\n\nthe sample is older"
+              " than a week"))
     check("a document with no sample window says so",
           preflight.sample_windows("nothing here") == [], "")
     with open(os.path.join(preflight.ROOT, "README.md"), encoding="utf-8",
               errors="replace") as handle:
         prose = handle.read()
     check("the README's sample window is the code's",
-          prose and all(days == run_benches.SAMPLE_DAYS
-                        for days in preflight.sample_windows(prose)),
+          len(preflight.sample_windows(prose)) == 2
+          and all(days == run_benches.SAMPLE_DAYS
+                  for days in preflight.sample_windows(prose)),
           preflight.sample_windows(prose))
 
     # a row that came from an older log is only honest while the header
@@ -342,10 +364,16 @@ def main():
           preflight.seeded_silent(
               rows, ["# rows dated 2026-12-07 were seeded by hand"]) == [],
           "")
-    check("a note answers for every old-format row, not one day",
+    check("a note for another day does not answer for the row",
+          preflight.seeded_silent(
+              [(1560.0, "2026-11-30", "ok", "full", "-")],
+              ["# rows dated 2026-12-01 were seeded by hand"])
+          == [(1560.0, "2026-11-30", "ok", "full", "-")], "")
+    check("a row after the note's newest day is the gate's own",
           preflight.seeded_silent(
               rows, ["# rows dated 2026-12-01 were seeded by hand"]) == [],
-          "")
+          preflight.seeded_silent(
+              rows, ["# rows dated 2026-12-01 were seeded by hand"]))
     check("a row with no note at all is silent",
           preflight.seeded_silent(rows, []) == [rows[0]],
           preflight.seeded_silent(rows, []))
@@ -456,6 +484,26 @@ def main():
               and any("2122.0" in line for line in
                       preflight.notes(broken)),
               preflight.notes(broken))
+        # a repair is that rewrite alone: a hand edit is put in one shape
+        # without another pass, and nothing is dropped
+        scrambled = os.path.join(folder, "scrambled.txt")
+        with open(scrambled, "w", encoding="utf-8") as handle:
+            handle.write("# rows seeded by hand\n"
+                         " 1553.0  2026-12-08  ok  full\n"
+                         "2122.0  when  ok  full\n")
+        fixed, moved = preflight.repair(scrambled)
+        check("a repair keeps the row and moves the bad line",
+              fixed == [(1553.0, "2026-12-08", "ok", "full", "-")]
+              and moved == 1, (fixed, moved))
+        with open(scrambled, encoding="utf-8") as handle:
+            wrote = handle.read()
+        check("and writes the log in its one shape",
+              " 1553.0  2026-12-08  ok  full  -\n" in wrote
+              and "# rows seeded by hand" in wrote
+              and "# unreadable: 2122.0  when  ok  full" in wrote
+              and preflight.reading(scrambled)[1] == [], wrote)
+        again, moved = preflight.repair(scrambled)
+        check("a second repair has nothing to move", moved == 0, moved)
     finally:
         shutil.rmtree(folder, ignore_errors=True)
 

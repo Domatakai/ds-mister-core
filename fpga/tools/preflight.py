@@ -29,7 +29,9 @@ instead of failing on it, which is what a case count that moved needs:
 the run that disproved the quote is the run that can correct it.
 `--refresh` is that write-back whole: the record, the caps and the
 quotes, from the run that measured them, so a slow host or a new case is
-one command rather than three.
+one command rather than three. `--repair-log` is the log's rewrite alone:
+every row in one shape and no step run, which is what a hand edit that
+left a line unreadable needs.
 """
 
 import datetime
@@ -308,6 +310,32 @@ def notes(path=GATE_LOG):
     return out
 
 
+def write_log(path, rows, unreadable):
+    """Write the log: the header it carries, each row, then what did not
+    read.
+
+    The header comes from the file itself, so the note saying which rows
+    came from older logs survives every rewrite. A line that did not read
+    as a pass is kept as a comment rather than deleted: a hand edit is
+    reported once and never quietly lost.
+    """
+    folder = os.path.dirname(path)
+    if folder and not os.path.isdir(folder):
+        os.makedirs(folder, exist_ok=True)
+    header = notes(path) or [
+        "# seconds, day, outcome, mode and slow step for each gate,",
+        "# oldest first: the range README states is checked against",
+        "# the full passes here"]
+    with open(path, "w", encoding="utf-8", newline="\n") as handle:
+        for line in header:
+            handle.write(line + "\n")
+        for when_secs, when_day, how, kind, slow_step in rows:
+            handle.write("%7.1f  %s  %s  %s  %s\n"
+                         % (when_secs, when_day, how, kind, slow_step))
+        for line in unreadable:
+            handle.write("# unreadable: %s\n" % line)
+
+
 def recent(day, today):
     """Whether a row's day is inside the window the log keeps."""
     try:
@@ -349,36 +377,46 @@ def remember_pass(secs, path=GATE_LOG, day=None, outcome="ok", mode="full",
             dropped += 1
             continue
         kept.append(row)
-    folder = os.path.dirname(path)
-    if folder and not os.path.isdir(folder):
-        os.makedirs(folder, exist_ok=True)
-    header = notes(path) or [
-        "# seconds, day, outcome, mode and slow step for each gate,",
-        "# oldest first: the range README states is checked against",
-        "# the full passes here"]
-    with open(path, "w", encoding="utf-8", newline="\n") as handle:
-        for line in header:
-            handle.write(line + "\n")
-        for when_secs, when_day, how, kind, slow_step in kept:
-            handle.write("%7.1f  %s  %s  %s  %s\n"
-                         % (when_secs, when_day, how, kind, slow_step))
-        for line in unreadable:
-            handle.write("# unreadable: %s\n" % line)
+    write_log(path, kept, unreadable)
     return kept, dropped
+
+
+def repair(path=GATE_LOG):
+    """Rewrite the log in its canonical shape; return (rows, fixed).
+
+    A hand edit can leave a line that reads as a pass only by eye, and the
+    rewrite after a gate keeps such a line as a comment instead of
+    dropping it. Running that rewrite by itself is this: every row in one
+    shape, the header kept, and each line that did not read moved under
+    `# unreadable:` once, with the count returned. No row's numbers are
+    changed and no row is added.
+    """
+    rows, bad = reading(path)
+    if not rows and not bad:
+        return rows, 0
+    write_log(path, rows, bad)
+    return rows, len(bad)
 
 
 def sample_windows(text):
     """The sample windows README states, in days, one per sentence.
 
     Two sentences state the age of a sample: one "more than a week old"
-    is dropped, and one "older than a week" cannot confirm a move. Both
-    are the one window `SAMPLE_DAYS` keeps, so both are read back and
-    compared; a document that means another window fails the gate rather
-    than describing a window the code does not keep.
+    is dropped, and one "older than a week" cannot confirm a move. They
+    are read only in the paragraph that names the sample file, so the
+    same words in another paragraph -- a bench's closing line, or a build's
+    date -- cannot stand in for the rule. What is found is returned as it
+    is; the caller asks for both sentences, so a missing one fails rather
+    than passing on the one that is left.
     """
+    at = text.find("The sample file's window")
+    if at < 0:
+        return []
+    end = re.search(r"\n[ \t]*\r?\n", text[at:])
+    body = text[at:at + end.start()] if end else text[at:]
     out = []
     for words, number in re.findall(
-            r"(?:more|older) than (a week|(\d+) days)(?: old)?", text):
+            r"(?:more|older) than (a week|(\d+) days)(?: old)?", body):
         out.append(7 if words == "a week" else int(number))
     return out
 
@@ -394,17 +432,25 @@ def seeded_days(lines):
 
 
 def seeded_silent(rows, lines):
-    """Old-format rows with no note in the header saying where they came
-    from.
+    """Old-format rows before the seed note's newest day that it does not
+    name.
 
     A row with no slow step was written before the field existed: by a
-    hand seed or by an older gate. Either way the row cannot say which
-    machine ran it, so the comment header is the only account, and a log
-    that has one is not asked again.
+    hand seed or by an older gate. The header is the only account, and a
+    note about one day does not answer for a row dated another, so each
+    such row up to the newest seeded day needs its own day named. A row
+    after that day postdates the seeding: the header says the gate itself
+    wrote the rows that follow, so it is not seeded and is not asked for a
+    day the note could not have named. A day in the note with no row is
+    history -- the row it describes may have aged out -- so only rows are
+    asked.
     """
-    if seeded_days(lines):
-        return []
-    return [row for row in rows if row[4] == "-"]
+    days = seeded_days(lines)
+    if not days:
+        return [row for row in rows if row[4] == "-"]
+    newest = max(days)
+    return [row for row in rows if row[4] == "-" and row[1] <= newest
+            and row[1] not in days]
 
 
 def claimed(text):
@@ -635,6 +681,11 @@ def main():
     comparing costs nothing but the line it prints.
     """
     argv = sys.argv[1:]
+    if "--repair-log" in argv:
+        rows, fixed = repair()
+        say("passes: %d row(s) read, %d line(s) kept as a comment"
+            % (len(rows), fixed))
+        return 0
     which = mode(argv)
     fix = fix_quotes(argv)
     refresh = refreshing(argv)
@@ -717,15 +768,17 @@ def main():
                PASS_DAYS))
         failed.append("README.md's pass window")
     held = sample_windows(text)
-    if not held or any(days != run_benches.SAMPLE_DAYS for days in held):
-        say("samples: README states %s; SAMPLE_DAYS is %d"
+    if len(held) != 2 or any(days != run_benches.SAMPLE_DAYS
+                             for days in held):
+        say("samples: README states %s; SAMPLE_DAYS is %d, and both"
+            " sentences in the sample paragraph must state it"
             % (", ".join("%d day(s)" % days for days in held) if held
                else "no window", run_benches.SAMPLE_DAYS))
         failed.append("README.md's sample window")
     silent = seeded_silent(rows, notes(GATE_LOG))
     if silent:
         say("passes: %d row(s) carry no step, and the log's header does"
-            " not say where they came from" % len(silent))
+            " not name their day" % len(silent))
         failed.append("the seeded rows' note")
     if not fits:
         failed.append("no full pass on this machine" if not full
