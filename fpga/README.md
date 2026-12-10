@@ -1560,8 +1560,9 @@ reads the newest note, puts that copy back, names what it restored, says
 how old that copy is and how many pass rows only it holds, names a prune
 note the copy brings back that was dropped, and keeps the log it
 replaced. `--forget-prune` drops a note whose copy is gone -- the
-newest of those -- says the day and the name before it goes, and leaves
-the rest, since an undo still works while a copy is here. The close also
+newest of those -- says the day and the name before it goes, then lists
+the notes left and whether each copy is here; it leaves a note whose copy
+is here, since an undo still works then. The close also
 names each backup that holds pass rows the log does not, since a later
 prune would remove them.
 All three commands take a folder after the flag and read

@@ -956,6 +956,8 @@ def main():
                   and "dropped the note of 2026-12-06 that named"
                   " gate_times.txt.bak.9" in said
                   and preflight.prune_note(fgc_log) is None, said)
+            check("and says no prune note is left",
+                  "no prune note is left" in said, said)
             buf = io.StringIO()
             with contextlib.redirect_stdout(buf):
                 code = preflight.main()
@@ -983,6 +985,10 @@ def main():
                   " gate_times.txt.bak.7" in said
                   and preflight.prune_note(fgc_log)
                   == "gate_times.txt.bak.9", said)
+            check("the drop says what note is left",
+                  "1 prune note(s) left" in said
+                  and "names gate_times.txt.bak.9, which is here" in said,
+                  said)
             buf = io.StringIO()
             with contextlib.redirect_stdout(buf):
                 code = preflight.main()
@@ -1046,6 +1052,16 @@ def main():
         check("a dead note under a live one is found",
               [(one[0], one[1]) for one in dead]
               == [("gate_times.txt.bak.5", "2026-12-01")], dead)
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            preflight.say_notes(fg_log)
+        said = buf.getvalue()
+        check("the notes left are listed with where each copy is",
+              "2 prune note(s) left" in said
+              and "the note of 2026-12-06 names gate_times.txt.bak.8,"
+              " which is here" in said
+              and "the note of 2026-12-01 names gate_times.txt.bak.5,"
+              " which is not here" in said, said)
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
             preflight.say_prune_state(fg_log)

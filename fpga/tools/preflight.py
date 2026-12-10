@@ -726,6 +726,26 @@ def say_prune_state(path=GATE_LOG):
         say("passes: --forget-prune drops a note whose copy is not here")
 
 
+def say_notes(path=GATE_LOG):
+    """Say the prune notes the log keeps, and whether each copy is here.
+
+    After a drop the reader wants the state without a gate run, and the
+    close's line about "the last prune" would not do: the note just taken
+    out may have been the newest one.
+    """
+    left = [one for one in notes(path) if one.startswith(PRUNE_NOTE)]
+    if not left:
+        say("passes: no prune note is left")
+        return
+    say("passes: %d prune note(s) left" % len(left))
+    for line in left:
+        name, day = note_parts(line)
+        here = os.path.join(os.path.dirname(path) or ".", name or "")
+        say("passes: the note%s names %s, which is %s"
+            % (" of %s" % day if day else "", name,
+               "here" if os.path.exists(here) else "not here"))
+
+
 def forget_prune(path=GATE_LOG):
     """Drop a prune note whose copy is gone; return (name, day, dropped).
 
@@ -1172,6 +1192,7 @@ def main():
                 " is here")
             return 1
         say("passes: dropped the note%s that named %s" % (when, name))
+        say_notes(log)
         return 0
     which = mode(argv)
     fix = fix_quotes(argv)
