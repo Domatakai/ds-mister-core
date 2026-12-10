@@ -1110,9 +1110,17 @@ def main():
         say("passes: %d backup(s) beside the log; --prune-backups keeps"
             " the newest %d" % (len(spare), BACKUPS_KEEP))
     named = prune_copy()
-    if named and not os.path.exists(named):
-        say("passes: the prune note names %s, which is not here; that"
-            " prune can no longer be undone" % os.path.basename(named))
+    if named:
+        day = prune_day()
+        when = ("the last prune ran on %s" % day if day
+                else "the last prune has no day in the log")
+        if os.path.exists(named):
+            say("passes: %s; %s is here" % (when,
+                                            os.path.basename(named)))
+        else:
+            say("passes: %s; %s is not here" % (when,
+                                                os.path.basename(named)))
+            say("passes: so that prune can no longer be undone")
     for one in spare:
         extra = rows_only_in(one)
         if extra:

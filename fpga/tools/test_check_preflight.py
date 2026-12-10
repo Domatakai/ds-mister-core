@@ -43,7 +43,8 @@ def loop_case():
     names = ("plan", "run", "compared", "unread", "remember_pass",
              "passages", "window_days", "sample_windows", "notes",
              "repair", "step_times", "remember_steps", "prune",
-             "backups", "undo_prune", "prune_copy", "rows_only_in")
+             "backups", "undo_prune", "prune_copy", "prune_day",
+             "rows_only_in")
     saved = {name: getattr(preflight, name) for name in names}
     preflight.plan = lambda which="full", refresh=False: [
         ("a.py", ["tools/a.py"]), ("b.py", ["tools/b.py"])]
@@ -127,12 +128,16 @@ def loop_case():
         gone_copy = os.path.join(os.path.dirname(preflight.GATE_LOG),
                                  "gone.bak")
         preflight.prune_copy = lambda path=preflight.GATE_LOG: gone_copy
+        preflight.prune_day = lambda path=preflight.GATE_LOG: "2026-12-09"
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
             preflight.main()
         said = buf.getvalue()
-        check("the close reports a prune note whose copy is gone",
-              "the prune note names gone.bak, which is not here" in said,
+        check("the close says when the last prune ran",
+              "the last prune ran on 2026-12-09; gone.bak is not here"
+              in said, said[-300:])
+        check("and that a prune whose copy is gone cannot be undone",
+              "so that prune can no longer be undone" in said,
               said[-300:])
 
         preflight.prune_copy = lambda path=preflight.GATE_LOG: (
@@ -141,8 +146,20 @@ def loop_case():
         with contextlib.redirect_stdout(buf):
             preflight.main()
         said = buf.getvalue()
-        check("a prune note whose copy is here is not reported",
-              "the prune note names" not in said, said[-300:])
+        check("the close says a prune's copy is here",
+              "the last prune ran on 2026-12-09; preflight.py is here"
+              in said, said[-300:])
+        check("and does not say that prune cannot be undone",
+              "can no longer be undone" not in said, said[-300:])
+
+        preflight.prune_day = lambda path=preflight.GATE_LOG: None
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            preflight.main()
+        said = buf.getvalue()
+        check("a prune note with no day still names its copy",
+              "the last prune has no day in the log; preflight.py is here"
+              in said, said[-300:])
 
         preflight.rows_only_in = (
             lambda one, path=preflight.GATE_LOG:

@@ -1552,11 +1552,14 @@ naming each copy it removes; the close says so when more than three sit
 beside the log. The `.bak` number is the order, not the file's time, and a
 copy with another suffix sorts after the numbered ones. The prune writes
 the day and the name of its copy in the log's header, and keeps the newest
-three such notes, so the days outlast a few prunes. `--undo-prune` reads
-the newest note, puts that copy back, names what it restored, says how
-many pass rows only that copy holds, and keeps the log it replaced; when
-that copy is not there, the close says so, and it names each backup that
-holds pass rows the log does not, since a later prune would remove them.
+three such notes, so the days outlast a few prunes. The close says when
+the last prune ran and whether its copy is here, so the undo's state is
+on the last lines of every pass. `--undo-prune` reads the newest note,
+puts that copy back, names what it restored, says how many pass rows only
+that copy holds, and keeps the log it replaced; when that copy is not
+there, the close says the prune can no longer be undone, and it names
+each backup that holds pass rows the log does not, since a later prune
+would remove them.
 All three commands take a folder after the flag and read
 `gate_times.txt` there, so a case runs them on a temp log; a repair
 without a folder is the log beside the machine.
