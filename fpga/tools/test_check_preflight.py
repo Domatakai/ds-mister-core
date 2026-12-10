@@ -139,6 +139,10 @@ def loop_case():
         check("and that a prune whose copy is gone cannot be undone",
               "so that prune can no longer be undone" in said,
               said[-300:])
+        check("and names --forget-prune as the way to drop the note",
+              "--forget-prune drops the note" in said
+              and "can no longer be undone; --forget-prune" in said,
+              said[-300:])
 
         preflight.prune_copy = lambda path=preflight.GATE_LOG: (
             preflight.__file__)

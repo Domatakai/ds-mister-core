@@ -1182,7 +1182,8 @@ def main():
         else:
             say("passes: %s; %s is not here" % (when,
                                                 os.path.basename(named)))
-            say("passes: so that prune can no longer be undone")
+            say("passes: so that prune can no longer be undone;"
+                " --forget-prune drops the note")
     for one in spare:
         extra = rows_only_in(one)
         if extra:
