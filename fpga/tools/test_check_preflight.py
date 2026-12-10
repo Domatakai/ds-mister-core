@@ -44,7 +44,7 @@ def loop_case():
              "passages", "window_days", "sample_windows", "notes",
              "repair", "step_times", "remember_steps", "prune",
              "backups", "undo_prune", "prune_copy", "prune_day",
-             "rows_only_in")
+             "prune_age", "rows_only_in")
     saved = {name: getattr(preflight, name) for name in names}
     preflight.plan = lambda which="full", refresh=False: [
         ("a.py", ["tools/a.py"]), ("b.py", ["tools/b.py"])]
@@ -295,6 +295,33 @@ def loop_case():
               code == 0 and "restored the log from kept.bak" in said
               and "the log before this is kept as now.bak" in said
               and "     time: " not in said, said)
+        preflight.prune_age = lambda path=preflight.GATE_LOG: (
+            3, "2026-12-06")
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            preflight.main()
+        said = buf.getvalue()
+        check("the undo says how old the copy it restored is",
+              "kept.bak was written 3 days ago (2026-12-06)" in said,
+              said[-300:])
+        preflight.prune_age = lambda path=preflight.GATE_LOG: (
+            1, "2026-12-08")
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            preflight.main()
+        said = buf.getvalue()
+        check("and says one day, not days",
+              "kept.bak was written 1 day ago (2026-12-08)" in said,
+              said[-300:])
+        preflight.prune_age = lambda path=preflight.GATE_LOG: (
+            0, "2026-12-09")
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            preflight.main()
+        said = buf.getvalue()
+        check("and a copy from today says today",
+              "kept.bak was written today (2026-12-09)" in said,
+              said[-300:])
         check("and counts rows only that copy held",
               "2 pass row(s) only in kept.bak come back with it" in said,
               said)

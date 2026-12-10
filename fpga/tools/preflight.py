@@ -593,6 +593,22 @@ def prune_day(path=GATE_LOG):
     return found
 
 
+def prune_age(path=GATE_LOG):
+    """Days since the last prune, and its day; (None, None) if unsaid.
+
+    The undo drops the note it used, so the age has to be read before it:
+    after that the day is only in the copy the log came from.
+    """
+    day = prune_day(path)
+    if not day:
+        return None, None
+    try:
+        then = datetime.date.fromisoformat(day)
+    except ValueError:
+        return None, None
+    return (datetime.date.today() - then).days, day
+
+
 def prune_copy(path=GATE_LOG):
     """The path the last prune's note names, or None if it names none."""
     name = prune_note(path)
@@ -1017,10 +1033,17 @@ def main():
         return 0
     if "--undo-prune" in argv:
         log = log_for(argv, "--undo-prune")
+        age, day = prune_age(log)
         saved, replaced, back = undo_prune(log)
         if saved:
             say("passes: restored the log from %s"
                 % os.path.basename(saved))
+            if day:
+                say("passes: %s was written %s (%s)"
+                    % (os.path.basename(saved),
+                       "today" if age <= 0
+                       else "1 day ago" if age == 1
+                       else "%d days ago" % age, day))
             say("passes: the log before this is kept as %s"
                 % os.path.basename(replaced))
             if back:
