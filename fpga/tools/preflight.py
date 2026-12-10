@@ -641,6 +641,25 @@ def rows_only_in(saved, path=GATE_LOG):
     return back
 
 
+def lost_notes(saved, path=GATE_LOG):
+    """Prune notes a copy holds and the log does not: [(name, day), ...].
+
+    The log a copy carries is the one from before the prune that kept it,
+    so an undo can put back a note that was dropped after that prune, and
+    the close then warns again. The undo says so, or the warning would
+    look cleared and then return from nowhere.
+    """
+    have = [one for one in notes(path) if one.startswith(PRUNE_NOTE)]
+    out = []
+    for line in notes(saved):
+        if not line.startswith(PRUNE_NOTE) or line in have:
+            continue
+        name, day = note_parts(line)
+        if name:
+            out.append((name, day))
+    return out
+
+
 def undo_prune(path=GATE_LOG):
     """Put the copy the last prune kept back; return (copy, replaced, back).
 
@@ -1110,6 +1129,9 @@ def main():
         return 0
     if "--undo-prune" in argv:
         log = log_for(argv, "--undo-prune")
+        copy = prune_copy(log)
+        back_notes = (lost_notes(copy, log)
+                      if copy and os.path.exists(copy) else [])
         age, day = prune_age(log)
         saved, replaced, back = undo_prune(log)
         if saved:
@@ -1126,6 +1148,11 @@ def main():
             if back:
                 say("passes: %d pass row(s) only in %s come back with it"
                     % (back, os.path.basename(saved)))
+            for name, when in back_notes:
+                say("passes: the note%s for %s comes back"
+                    % (" of %s" % when if when else "", name))
+            if back_notes:
+                say("passes: --forget-prune drops it again")
             return 0
         if replaced:
             say("passes: nothing to undo: the copy %s is not here"

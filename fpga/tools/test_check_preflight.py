@@ -44,7 +44,7 @@ def loop_case():
              "passages", "window_days", "sample_windows", "notes",
              "repair", "step_times", "remember_steps", "prune",
              "backups", "undo_prune", "prune_copy", "prune_day",
-             "prune_age", "dead_notes", "rows_only_in")
+             "prune_age", "dead_notes", "lost_notes", "rows_only_in")
     saved = {name: getattr(preflight, name) for name in names}
     preflight.plan = lambda which="full", refresh=False: [
         ("a.py", ["tools/a.py"]), ("b.py", ["tools/b.py"])]
@@ -304,6 +304,8 @@ def loop_case():
               code == 0 and "restored the log from kept.bak" in said
               and "the log before this is kept as now.bak" in said
               and "     time: " not in said, said)
+        preflight.lost_notes = lambda saved, path=preflight.GATE_LOG: [
+            ("old.bak", "2026-12-01")]
         preflight.prune_age = lambda path=preflight.GATE_LOG: (
             3, "2026-12-06")
         buf = io.StringIO()
@@ -321,6 +323,20 @@ def loop_case():
         said = buf.getvalue()
         check("and says one day, not days",
               "kept.bak was written 1 day ago (2026-12-08)" in said,
+              said[-300:])
+        check("the undo names a dropped note the copy brings back",
+              "the note of 2026-12-01 for old.bak comes back" in said,
+              said[-300:])
+        check("and says --forget-prune drops it again",
+              "--forget-prune drops it again" in said, said[-300:])
+        preflight.lost_notes = lambda saved, path=preflight.GATE_LOG: []
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            preflight.main()
+        said = buf.getvalue()
+        check("an undo that brings back no note says nothing of one",
+              "comes back" not in said
+              and "--forget-prune drops it again" not in said,
               said[-300:])
         preflight.prune_age = lambda path=preflight.GATE_LOG: (
             0, "2026-12-09")
@@ -975,6 +991,40 @@ def main():
                   code == 1
                   and "every note names a copy that is here" in said,
                   said)
+            rev = os.path.join(folder, "rev")
+            os.makedirs(rev)
+            rev_log = os.path.join(rev, "gate_times.txt")
+            with open(rev_log, "w", encoding="utf-8") as handle:
+                handle.write("# a log with one row\n"
+                             "  1600.0  2026-12-09  ok  full  - | -\n")
+            for number in (1, 2, 3, 4):
+                name = rev_log + (".bak" if number == 1
+                                  else ".bak.%d" % number)
+                with open(name, "w", encoding="utf-8") as handle:
+                    handle.write("copy %d\n" % number)
+            sys.argv = ["preflight.py", "--prune-backups", rev]
+            with contextlib.redirect_stdout(io.StringIO()):
+                preflight.main()
+            for number in (6, 7):
+                shutil.copyfile(rev_log, rev_log + ".bak.%d" % number)
+            with contextlib.redirect_stdout(io.StringIO()):
+                preflight.main()
+            sys.argv = ["preflight.py", "--forget-prune", rev]
+            with contextlib.redirect_stdout(io.StringIO()):
+                preflight.main()
+            sys.argv = ["preflight.py", "--undo-prune", rev]
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                code = preflight.main()
+            said = buf.getvalue()
+            today = preflight.datetime.date.today().isoformat()
+            check("an undo says a dropped note comes back with the log",
+                  code == 0
+                  and ("the note of %s for gate_times.txt.bak.5"
+                       " comes back" % today) in said
+                  and "--forget-prune drops it again" in said
+                  and preflight.prune_note(rev_log)
+                  == "gate_times.txt.bak.5", said)
         finally:
             sys.argv = was_argv
 
@@ -1027,6 +1077,20 @@ def main():
         check("a log with no note has nothing to forget",
               preflight.forget_prune(fg_log) == (None, None, False),
               preflight.forget_prune(fg_log))
+        with open(fg_log, "w", encoding="utf-8") as handle:
+            handle.write("# a log with one note\n"
+                         "# prune kept the log as gate_times.txt.bak.8"
+                         " (2026-12-06)\n")
+        old_copy = os.path.join(fg, "pre-prune.txt")
+        with open(old_copy, "w", encoding="utf-8") as handle:
+            handle.write("# a log with two notes\n"
+                         "# prune kept the log as gone.bak (2026-12-01)\n"
+                         "# prune kept the log as gate_times.txt.bak.8"
+                         " (2026-12-06)\n")
+        check("a note only the copy holds is the one an undo brings back",
+              preflight.lost_notes(old_copy, fg_log)
+              == [("gone.bak", "2026-12-01")],
+              preflight.lost_notes(old_copy, fg_log))
 
         # the header keeps a few prune days, not only the newest
         hist = os.path.join(folder, "hist", "gate_times.txt")

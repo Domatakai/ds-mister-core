@@ -1557,8 +1557,9 @@ the last prune ran and whether its copy is here, so the undo's state is
 on the last lines of every pass; it names every other note whose copy is
 gone too, and says `--forget-prune` drops a dead note. `--undo-prune`
 reads the newest note, puts that copy back, names what it restored, says
-how old that copy is and how many pass rows only it holds, and keeps the
-log it replaced. `--forget-prune` drops a note whose copy is gone -- the
+how old that copy is and how many pass rows only it holds, names a prune
+note the copy brings back that was dropped, and keeps the log it
+replaced. `--forget-prune` drops a note whose copy is gone -- the
 newest of those -- says the day and the name before it goes, and leaves
 the rest, since an undo still works while a copy is here. The close also
 names each backup that holds pass rows the log does not, since a later
