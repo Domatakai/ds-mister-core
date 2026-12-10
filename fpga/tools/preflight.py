@@ -32,6 +32,8 @@ quotes, from the run that measured them, so a slow host or a new case is
 one command rather than three. `--repair-log` is the log's rewrite alone:
 every row in one shape and no step run, which is what a hand edit that
 left a line unreadable needs, and it keeps the file as it was beside it.
+`--forget-prune` drops the newest prune note when the copy it names is
+gone, since that note can never be undone and warns at every close.
 """
 
 import datetime
@@ -654,6 +656,30 @@ def undo_prune(path=GATE_LOG):
     return saved, replaced, back
 
 
+def forget_prune(path=GATE_LOG):
+    """Drop the newest prune note; return (name, day, dropped).
+
+    A note whose copy is gone can never be undone and warns at every
+    close, so this is the only way to take it out. `dropped` is False
+    when the note stays: the log names none, or the copy it names is
+    here, so an undo still works and the note is not lost by accident.
+    """
+    name = prune_note(path)
+    if not name:
+        return None, None, False
+    day = prune_day(path)
+    if os.path.exists(os.path.join(os.path.dirname(path) or ".", name)):
+        return name, day, False
+    with open(path, encoding="utf-8", errors="replace") as handle:
+        lines = handle.readlines()
+    at = max(i for i, one in enumerate(lines)
+             if one.startswith(PRUNE_NOTE))
+    del lines[at]
+    with open(path, "w", encoding="utf-8", newline="") as handle:
+        handle.writelines(lines)
+    return name, day, True
+
+
 def step_times(path=STEP_LOG):
     """The last pass of each mode: {mode: {step: seconds}}.
 
@@ -1056,6 +1082,19 @@ def main():
         else:
             say("passes: nothing to undo: the log names no prune")
         return 1
+    if "--forget-prune" in argv:
+        log = log_for(argv, "--forget-prune")
+        name, day, gone = forget_prune(log)
+        if not name:
+            say("passes: nothing to forget: the log names no prune")
+            return 1
+        when = " of %s" % day if day else ""
+        if not gone:
+            say("passes: the note%s names %s, whose copy is here;"
+                " nothing dropped" % (when, name))
+            return 1
+        say("passes: dropped the note%s that named %s" % (when, name))
+        return 0
     which = mode(argv)
     fix = fix_quotes(argv)
     refresh = refreshing(argv)

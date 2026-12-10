@@ -914,8 +914,68 @@ def main():
                   or open(preflight.GATE_LOG,
                           encoding="utf-8").read() == busy,
                   "the machine's log changed")
+            fgc = os.path.join(folder, "fgcli")
+            os.makedirs(fgc)
+            fgc_log = os.path.join(fgc, "gate_times.txt")
+            with open(fgc_log, "w", encoding="utf-8") as handle:
+                handle.write("# prune kept the log as"
+                             " gate_times.txt.bak.9 (2026-12-06)\n"
+                             "  1600.0  2026-12-09  ok  full  - | -\n")
+            sys.argv = ["preflight.py", "--forget-prune", fgc]
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                code = preflight.main()
+            said = buf.getvalue()
+            check("--forget-prune drops the note and shows its day",
+                  code == 0
+                  and "dropped the note of 2026-12-06 that named"
+                  " gate_times.txt.bak.9" in said
+                  and preflight.prune_note(fgc_log) is None, said)
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                code = preflight.main()
+            said = buf.getvalue()
+            check("a second --forget-prune has nothing to drop",
+                  code == 1 and "nothing to forget" in said, said)
         finally:
             sys.argv = was_argv
+
+        # a note whose copy is gone can be dropped; its day goes with it
+        fg = os.path.join(folder, "fg")
+        os.makedirs(fg)
+        fg_log = os.path.join(fg, "gate_times.txt")
+        with open(fg_log, "w", encoding="utf-8") as handle:
+            handle.write("# a log with two notes\n"
+                         "# prune kept the log as gate_times.txt.bak.5"
+                         " (2026-12-01)\n"
+                         "# prune kept the log as gate_times.txt.bak.8"
+                         " (2026-12-06)\n"
+                         "  1600.0  2026-12-09  ok  full  - | -\n")
+        fg_copy = os.path.join(fg, "gate_times.txt.bak.8")
+        with open(fg_copy, "w", encoding="utf-8") as handle:
+            handle.write("older log\n")
+        got = preflight.forget_prune(fg_log)
+        check("a note whose copy is here is not dropped",
+              got == ("gate_times.txt.bak.8", "2026-12-06", False)
+              and preflight.prune_note(fg_log) == "gate_times.txt.bak.8",
+              (got, preflight.prune_note(fg_log)))
+        os.remove(fg_copy)
+        got = preflight.forget_prune(fg_log)
+        check("a note whose copy is gone goes, with its day",
+              got == ("gate_times.txt.bak.8", "2026-12-06", True)
+              and preflight.prune_note(fg_log) == "gate_times.txt.bak.5",
+              (got, preflight.prune_note(fg_log)))
+        check("the drop keeps the other notes",
+              sum(1 for one in preflight.notes(fg_log)
+                  if one.startswith(preflight.PRUNE_NOTE)) == 1,
+              preflight.notes(fg_log))
+        got = preflight.forget_prune(fg_log)
+        check("an undated note goes the same way",
+              got == ("gate_times.txt.bak.5", "2026-12-01", True)
+              and preflight.prune_note(fg_log) is None, got)
+        check("a log with no note has nothing to forget",
+              preflight.forget_prune(fg_log) == (None, None, False),
+              preflight.forget_prune(fg_log))
 
         # the header keeps a few prune days, not only the newest
         hist = os.path.join(folder, "hist", "gate_times.txt")
