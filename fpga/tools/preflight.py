@@ -239,6 +239,12 @@ STEP_LOG = os.path.join(tempfile.gettempdir(), "benchlogs", "gate_steps.txt")
 # A change smaller than this is measurement noise, not a move: the bench
 # harness varies by a second or two between runs of the same tree.
 MOVE_FLOOR = 5
+# A step this short in both passes cannot move by more than this, so its
+# difference is the harness, not the step.
+STEP_FLOOR = 1
+# The newest backups a prune keeps: a few repairs back is enough to return
+# to, and the folder is not a museum.
+BACKUPS_KEEP = 3
 # The newest passes only: a range is about this machine now, and a row
 # from months ago describes a different one.
 PASS_KEEP = 20
@@ -249,6 +255,21 @@ PASS_KEEP = 20
 PASS_DAYS = 90
 
 
+class Pass(tuple):
+    """One pass row: seconds, day, outcome, mode and slow step.
+
+    The log also keeps the step that moved most, but that is the one
+    field a reader may ask for by name rather than by position, so it
+    sits beside the five the row is compared by. The row still compares
+    as a plain five-field tuple, which is what every caller expects.
+    """
+
+    def __new__(cls, secs, day, outcome, mode, slow, moved="-"):
+        row = super().__new__(cls, (secs, day, outcome, mode, slow))
+        row.moved = moved
+        return row
+
+
 def reading(path=GATE_LOG):
     """Every pass the log holds, and the lines that did not read as one.
 
@@ -256,6 +277,8 @@ def reading(path=GATE_LOG):
     push would wait, so leaving it out would make the range look better
     than the machine is. The mode is the gate that ran, and a row written
     before it had a mode is a full pass: that was the only kind logged.
+    The sixth field is the step that moved, and a row from before it
+    existed reads as `-`.
 
     A line a reader cannot parse is returned instead of skipped: a hand
     edit or an older format is then reported, rather than quietly making
@@ -276,15 +299,22 @@ def reading(path=GATE_LOG):
             secs, day = parts[0], parts[1]
             outcome = parts[2].strip() if len(parts) > 2 else "ok"
             mode = parts[3].strip() if len(parts) > 3 else "full"
-            slow = parts[4].strip() if len(parts) > 4 else "-"
+            # both step names carry spaces, so the tail is split on the
+            # two spaces the writer puts between them; a row from before
+            # the moved field is all slow step
+            tail = parts[4].strip() if len(parts) > 4 else ""
+            slow, moved = tail or "-", "-"
+            pair = re.split(r"\s{2,}", tail, maxsplit=1)
+            if len(pair) == 2:
+                slow, moved = pair[0].strip(), pair[1].strip()
             try:
                 secs = float(secs)
                 datetime.date.fromisoformat(day)
             except ValueError:
                 bad.append(line)
                 continue
-            out.append((secs, day, outcome or "ok", mode or "full",
-                        slow or "-"))
+            out.append(Pass(secs, day, outcome or "ok", mode or "full",
+                            slow or "-", moved or "-"))
     return out, bad
 
 
@@ -330,15 +360,16 @@ def write_log(path, rows, unreadable):
     if folder and not os.path.isdir(folder):
         os.makedirs(folder, exist_ok=True)
     header = notes(path) or [
-        "# seconds, day, outcome, mode and slow step for each gate,",
-        "# oldest first: the range README states is checked against",
-        "# the full passes here"]
+        "# seconds, day, outcome, mode, slow step and moved step for",
+        "# each gate, oldest first: the range README states is checked",
+        "# against the full passes here"]
     with open(path, "w", encoding="utf-8", newline="\n") as handle:
         for line in header:
             handle.write(line + "\n")
-        for when_secs, when_day, how, kind, slow_step in rows:
-            handle.write("%7.1f  %s  %s  %s  %s\n"
-                         % (when_secs, when_day, how, kind, slow_step))
+        for row in rows:
+            handle.write("%7.1f  %s  %s  %s  %s  %s\n"
+                         % (row[0], row[1], row[2], row[3], row[4],
+                            getattr(row, "moved", "-")))
         for line in unreadable:
             handle.write("# unreadable: %s\n" % line)
 
@@ -352,7 +383,7 @@ def recent(day, today):
 
 
 def remember_pass(secs, path=GATE_LOG, day=None, outcome="ok", mode="full",
-                  slow="-"):
+                  slow="-", moved="-"):
     """Add this pass to the log; return (rows, dropped older ones).
 
     The log keeps the newest `PASS_KEEP` rows of each mode: a fast row
@@ -372,7 +403,7 @@ def remember_pass(secs, path=GATE_LOG, day=None, outcome="ok", mode="full",
     old, unreadable = reading(path)
     rows = [row for row in old if recent(row[1], today)]
     aged = len(old) - len(rows)
-    rows.append((secs, day, outcome, mode, slow or "-"))
+    rows.append(Pass(secs, day, outcome, mode, slow or "-", moved or "-"))
     totals = {}
     for row in rows:
         totals[row[3]] = totals.get(row[3], 0) + 1
@@ -422,6 +453,44 @@ def repair(path=GATE_LOG):
     return rows, len(bad), saved
 
 
+def backups(path=GATE_LOG):
+    """Every backup a repair left beside the log, oldest first.
+
+    A repair's copy is `.bak`, then `.bak.2`, `.bak.3`: the number is the
+    repair's place in the line, so the order is the number and not the
+    clock a copy happened to get.
+    """
+    folder = os.path.dirname(path) or "."
+    stem = os.path.basename(path) + ".bak"
+    out = []
+    if not os.path.isdir(folder):
+        return out
+    for name in os.listdir(folder):
+        if name == stem or re.fullmatch(re.escape(stem) + r"\.\d+", name):
+            out.append(os.path.join(folder, name))
+
+    def rank(one):
+        """Where a copy sits in the repairs: `.bak` is the first."""
+        found = re.search(r"\.bak(?:\.(\d+))?$", one)
+        return int(found.group(1)) if found and found.group(1) else 1
+
+    return sorted(out, key=rank)
+
+
+def prune(path=GATE_LOG, keep=BACKUPS_KEEP):
+    """Remove the oldest backups; return the names removed.
+
+    Pruning is asked for and never automatic: a repair keeps every copy
+    it makes until this removes one, and a copy that is gone is the one
+    thing a reader cannot get back.
+    """
+    old = backups(path)
+    old = old[:-keep] if keep else old
+    for name in old:
+        os.remove(name)
+    return old
+
+
 def step_times(path=STEP_LOG):
     """The last pass of each mode: {mode: {step: seconds}}.
 
@@ -452,14 +521,16 @@ def moved(timed, before):
     """The step whose time changed most since the last pass of its mode.
 
     Only a step in both passes can be compared: a step that is new, or
-    that the earlier pass did not run, has no number to move from. The
-    change is signed, so a step that got faster is named as well, and a
-    tie goes to the later step in the plan.
+    that the earlier pass did not run, has no number to move from. A step
+    under a second in both passes is left out: its whole time is the
+    harness's noise, so it cannot have moved by more. The change is
+    signed, so a step that got faster is named as well, and a tie goes to
+    the later step in the plan.
     """
     if not timed or not before:
         return None
     changes = [(secs - before[label], label) for secs, label in timed
-               if label in before]
+               if label in before and max(secs, before[label]) >= STEP_FLOOR]
     if not changes:
         return None
     delta, label = max(changes, key=lambda pair: (abs(pair[0]), pair[1]))
@@ -784,6 +855,11 @@ def main():
             " the file before this is kept as %s" % (len(rows), fixed,
                                                      saved))
         return 0
+    if "--prune-backups" in argv:
+        gone = prune()
+        say("passes: %d backup(s) removed, %d kept"
+            % (len(gone), len(backups())))
+        return 0
     which = mode(argv)
     fix = fix_quotes(argv)
     refresh = refreshing(argv)
@@ -845,9 +921,11 @@ def main():
     say("time: %s for %d step(s)%s" % (clock(total), len(steps), tail))
     before = step_times().get(which, {})
     moved_step = moved(timed, before)
+    moved_name = "-"
     if not before:
         say("moved: no earlier %s pass to compare" % which)
     elif moved_step and worth_naming(moved_step[1]):
+        moved_name = moved_step[0]
         say("moved: %s %s since the last %s pass"
             % (moved_step[0], change(moved_step[1]), which))
     elif moved_step:
@@ -895,7 +973,7 @@ def main():
                       else "the gate's range")
     rows, older = remember_pass(total, day=day,
                                 outcome="fail" if failed else "ok",
-                                mode=which, slow=slow)
+                                mode=which, slow=slow, moved=moved_name)
     full = [row for row in rows if row[3] == "full"]
     if older:
         say("passes: dropped %d older pass(es) of this kind, kept the"

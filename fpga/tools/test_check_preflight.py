@@ -42,7 +42,8 @@ def loop_case():
     """main() times each step, names the slowest, and logs a failed pass."""
     names = ("plan", "run", "compared", "unread", "remember_pass",
              "passages", "window_days", "sample_windows", "notes",
-             "repair", "step_times", "remember_steps")
+             "repair", "step_times", "remember_steps", "prune",
+             "backups")
     saved = {name: getattr(preflight, name) for name in names}
     preflight.plan = lambda which="full", refresh=False: [
         ("a.py", ["tools/a.py"]), ("b.py", ["tools/b.py"])]
@@ -59,7 +60,8 @@ def loop_case():
         # the machine's own pass log
         def save_stub(secs, **k):
             """What the log would hold after this pass: the row above."""
-            logged.append((k.get("outcome"), k.get("mode"), k.get("slow")))
+            logged.append((k.get("outcome"), k.get("mode"),
+                           k.get("slow"), k.get("moved")))
             return ([full_row,
                      (secs, "2026-12-09", k.get("outcome"), k.get("mode"),
                       k.get("slow"))], 0)
@@ -85,6 +87,8 @@ def loop_case():
         check("a loop with no failure passes", code == 0, code)
         check("and logs the step that took most of it",
               logged[-1][2] in ("a.py", "b.py"), logged[-1])
+        check("and logs the step that moved", logged[-1][3] == "a.py",
+              logged[-1])
         check("and names the usual slow step",
               "took most of 1 of them" in out, lines[-4:])
         check("and names the step that moved most",
@@ -101,7 +105,7 @@ def loop_case():
               said[-200:])
 
         preflight.step_times = lambda path=preflight.STEP_LOG: {
-            "fast": {"a.py": 0.0, "b.py": 0.0}}
+            "fast": {"a.py": 1.0, "b.py": 0.0}}
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
             code = preflight.main()
@@ -191,6 +195,18 @@ def loop_case():
         said = buf.getvalue()
         check("--repair-log rewrites the log and runs no step",
               code == 0 and "1 line(s) kept as a comment" in said
+              and "     time: " not in said, said)
+
+        preflight.prune = lambda path=preflight.GATE_LOG: ["a.bak"]
+        preflight.backups = lambda path=preflight.GATE_LOG: ["b.bak",
+                                                             "c.bak"]
+        sys.argv = ["preflight.py", "--prune-backups"]
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            code = preflight.main()
+        said = buf.getvalue()
+        check("--prune-backups removes copies and runs no step",
+              code == 0 and "1 backup(s) removed, 2 kept" in said
               and "     time: " not in said, said)
     finally:
         sys.argv = argv
@@ -333,6 +349,11 @@ def main():
           preflight.moved(timed, {"a.py": 20.0, "b.py": 10.0}))
     check("a step only one pass ran has not moved",
           preflight.moved([(1.0, "c.py")], {"b.py": 1.0}) is None, "")
+    check("a step under a second in both passes is not compared",
+          preflight.moved([(0.4, "a.py")], {"a.py": 0.2}) is None, "")
+    check("but one that grew past a second is",
+          preflight.moved([(2.0, "a.py")], {"a.py": 0.2})
+          == ("a.py", 1.8), "")
     check("a change is signed", preflight.change(-80.0) == "-1 min 20 s"
           and preflight.change(4.0) == "+4 s", "")
     check("a change under five seconds is noise",
@@ -488,6 +509,9 @@ def main():
             handle.write(" 1600.0  2020-01-01  ok  full\n")
         fresh, aged = preflight.remember_pass(1600.0, old,
                                               day="2026-12-09")
+        check("a row from before the moved step reads as none",
+              preflight.passages(old)[0].moved == "-",
+              preflight.passages(old))
         check("a row older than the window is dropped",
               aged == 1 and fresh == [(1600.0, "2026-12-09", "ok",
                                        "full", "-")], fresh)
@@ -504,6 +528,14 @@ def main():
               == [(1600.0, "2026-12-09", "ok", "full",
                    "run_benches.py --only tb_spu")],
               preflight.passages(slow))
+        moved_row = os.path.join(folder, "moved.txt")
+        preflight.remember_pass(1600.0, moved_row, day="2026-12-09",
+                                moved="run_benches.py")
+        check("the moved step is kept beside the row",
+              preflight.passages(moved_row)[-1].moved == "run_benches.py"
+              and preflight.passages(moved_row)[-1]
+              == (1600.0, "2026-12-09", "ok", "full", "-"),
+              preflight.passages(moved_row))
         # the header is where the log says where its first rows came from,
         # so a rewrite writes it back rather than replacing it
         note = os.path.join(folder, "note.txt")
@@ -548,7 +580,7 @@ def main():
         with open(scrambled, encoding="utf-8") as handle:
             wrote = handle.read()
         check("and writes the log in its one shape",
-              " 1553.0  2026-12-08  ok  full  -\n" in wrote
+              " 1553.0  2026-12-08  ok  full  -  -\n" in wrote
               and "# rows seeded by hand" in wrote
               and "# unreadable: 2122.0  when  ok  full" in wrote
               and preflight.reading(scrambled)[1] == [], wrote)
@@ -574,6 +606,22 @@ def main():
               preflight.step_times(steps)["full"] == {"a.py": 20.0}
               and preflight.step_times(steps)["fast"] == {"a.py": 3.0},
               preflight.step_times(steps))
+        fake = os.path.join(folder, "gate_times.txt")
+        for number in range(1, 5):
+            name = fake + (".bak" if number == 1 else ".bak.%d" % number)
+            with open(name, "w", encoding="utf-8") as handle:
+                handle.write("copy %d\n" % number)
+        check("a backup list is in repair order",
+              [os.path.basename(one) for one in preflight.backups(fake)]
+              == ["gate_times.txt.bak", "gate_times.txt.bak.2",
+                  "gate_times.txt.bak.3", "gate_times.txt.bak.4"],
+              preflight.backups(fake))
+        gone = preflight.prune(fake, 2)
+        check("a prune removes the oldest and keeps the newest",
+              [os.path.basename(one) for one in gone]
+              == ["gate_times.txt.bak", "gate_times.txt.bak.2"]
+              and [os.path.basename(one) for one in preflight.backups(fake)]
+              == ["gate_times.txt.bak.3", "gate_times.txt.bak.4"], gone)
     finally:
         shutil.rmtree(folder, ignore_errors=True)
 
