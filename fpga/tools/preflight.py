@@ -538,16 +538,19 @@ def prune(path=GATE_LOG, keep=BACKUPS_KEEP):
     return old, saved
 
 
-def note_prune(path, saved):
-    """Put the copy the last prune kept in the log's header.
+def note_prune(path, saved, day=None):
+    """Put the copy the last prune kept in the log's header, with the day.
 
-    The note is the last header line, so it sits with the other notes and
-    not after the rows. It comes after the copy is made, so the copy does
-    not carry it: an undo brings back the log as it was before that prune,
-    with whatever note that log had. An older note is dropped, so the log
-    names one prune and the copy behind it holds the one before.
+    The day stays in the log after the copies are gone, so it is the only
+    record of when a prune ran. The note is the last header line, so it
+    sits with the other notes and not after the rows. It comes after the
+    copy is made, so the copy does not carry it: an undo brings back the
+    log as it was before that prune, with whatever note that log had. An
+    older note is dropped, so the log names one prune and the copy behind
+    it holds the one before.
     """
-    note = PRUNE_NOTE + os.path.basename(saved)
+    day = day or datetime.date.today().isoformat()
+    note = "%s%s (%s)" % (PRUNE_NOTE, os.path.basename(saved), day)
     with open(path, encoding="utf-8", errors="replace") as handle:
         lines = handle.readlines()
     lines = [one for one in lines if not one.startswith(PRUNE_NOTE)]
@@ -560,12 +563,29 @@ def note_prune(path, saved):
 
 
 def prune_note(path=GATE_LOG):
-    """The copy the last prune kept, or None when the log names none."""
+    """The copy the last prune kept, or None when the log names none.
+
+    A note from before the day was written has no `(day)` at the end, and
+    reads to the same name.
+    """
     found = None
     for line in notes(path):
         if line.startswith(PRUNE_NOTE):
-            found = line[len(PRUNE_NOTE):].strip()
+            found = line[len(PRUNE_NOTE):].split(" (", 1)[0].strip()
     return found or None
+
+
+def prune_day(path=GATE_LOG):
+    """The day the last prune ran, or None when the log does not say."""
+    found = None
+    for line in notes(path):
+        if line.startswith(PRUNE_NOTE):
+            rest = line[len(PRUNE_NOTE):].strip()
+            if rest.endswith(")") and " (" in rest:
+                found = rest.rsplit(" (", 1)[1][:-1].strip()
+            else:
+                found = None
+    return found
 
 
 def prune_copy(path=GATE_LOG):

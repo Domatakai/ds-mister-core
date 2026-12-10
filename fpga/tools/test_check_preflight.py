@@ -737,6 +737,12 @@ def main():
         check("a prune writes the copy it kept in the log's header",
               preflight.prune_note(fake) == "gate_times.txt.bak.11",
               preflight.prune_note(fake))
+        day = preflight.datetime.date.today().isoformat()
+        check("and the note carries the day the prune ran",
+              preflight.prune_day(fake) == day
+              and any("gate_times.txt.bak.11 (%s)" % day in one
+                      for one in preflight.notes(fake)),
+              (preflight.prune_day(fake), preflight.notes(fake)))
         with open(fake, encoding="utf-8") as handle:
             head = handle.readlines()
         note_at = next(i for i, one in enumerate(head)
@@ -786,6 +792,10 @@ def main():
         check("an undo names a copy the log holds but is not here",
               missing is None and wanted == fake + ".gone.bak"
               and back == 0, (missing, wanted, back))
+        check("a note from before the day still reads to its copy",
+              preflight.prune_note(fake) == "gate_times.txt.gone.bak"
+              and preflight.prune_day(fake) is None,
+              (preflight.prune_note(fake), preflight.prune_day(fake)))
         check("a copy's rows the log holds are not owed back",
               preflight.rows_only_in(copy, copy) == 0
               and preflight.rows_only_in(copy, replaced) == 1,
