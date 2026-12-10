@@ -43,7 +43,7 @@ def loop_case():
     names = ("plan", "run", "compared", "unread", "remember_pass",
              "passages", "window_days", "sample_windows", "notes",
              "repair", "step_times", "remember_steps", "prune",
-             "backups")
+             "backups", "undo_prune")
     saved = {name: getattr(preflight, name) for name in names}
     preflight.plan = lambda which="full", refresh=False: [
         ("a.py", ["tools/a.py"]), ("b.py", ["tools/b.py"])]
@@ -233,6 +233,37 @@ def loop_case():
         check("a prune that removes nothing names nothing",
               "passes: removed" not in said and "kept as" not in said
               and "0 backup(s) removed, 2 kept" in said, said)
+
+        preflight.undo_prune = lambda path=preflight.GATE_LOG: (
+            "kept.bak", "now.bak")
+        sys.argv = ["preflight.py", "--undo-prune"]
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            code = preflight.main()
+        said = buf.getvalue()
+        check("--undo-prune restores and names both copies",
+              code == 0 and "restored the log from kept.bak" in said
+              and "the log before this is kept as now.bak" in said
+              and "     time: " not in said, said)
+
+        preflight.undo_prune = lambda path=preflight.GATE_LOG: (None, None)
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            code = preflight.main()
+        said = buf.getvalue()
+        check("an undo with no prune to undo fails and says so",
+              code == 1 and "nothing to undo: the log names no prune"
+              in said, said)
+
+        preflight.undo_prune = lambda path=preflight.GATE_LOG: (
+            None, "gone.bak")
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            code = preflight.main()
+        said = buf.getvalue()
+        check("an undo whose copy is missing names the copy",
+              code == 1 and "the copy gone.bak is not here" in said,
+              said)
     finally:
         sys.argv = argv
         for name, fn in saved.items():
@@ -665,23 +696,49 @@ def main():
                   "gate_times.txt.bak.10",
                   "gate_times.txt.before-move-repair"],
               preflight.backups(fake))
+        before_prune = open(fake, encoding="utf-8").read()
         gone, saved = preflight.prune(fake, 3)
+        copy = saved
         check("a prune copies the log first and names the copy",
               saved is not None
-              and os.path.basename(saved) == "gate_times.txt.bak.3"
-              and open(saved, encoding="utf-8").read()
-              == open(fake, encoding="utf-8").read(), saved)
+              and os.path.basename(saved) == "gate_times.txt.bak.11"
+              and open(saved, encoding="utf-8").read() == before_prune,
+              saved)
         check("a prune removes the oldest repairs and keeps the newest",
               [os.path.basename(one) for one in gone]
               == ["gate_times.txt.bak", "gate_times.txt.bak.2"]
               and [os.path.basename(one) for one in preflight.backups(fake)]
-              == ["gate_times.txt.bak.3", "gate_times.txt.bak.10",
+              == ["gate_times.txt.bak.10", "gate_times.txt.bak.11",
                   "gate_times.txt.before-move-repair"], gone)
+        check("a prune writes the copy it kept in the log's header",
+              preflight.prune_note(fake) == "gate_times.txt.bak.11",
+              preflight.prune_note(fake))
         spares = preflight.backups(fake)
         gone, saved = preflight.prune(fake, 5)
         check("a prune with nothing to remove copies nothing",
               gone == [] and saved is None
               and preflight.backups(fake) == spares, (gone, saved))
+        kept = open(copy, encoding="utf-8").read()
+        was = open(fake, encoding="utf-8").read()
+        restored, replaced = preflight.undo_prune(fake)
+        check("an undo puts the kept copy back and names both",
+              restored == fake + ".bak.11"
+              and os.path.basename(replaced) == "gate_times.txt.bak.12"
+              and open(fake, encoding="utf-8").read() == kept
+              and open(replaced, encoding="utf-8").read() == was,
+              (restored, replaced))
+        check("and the restored log no longer names a prune",
+              preflight.prune_note(fake) is None,
+              preflight.prune_note(fake))
+        check("a second undo has nothing to put back",
+              preflight.undo_prune(fake) == (None, None),
+              preflight.undo_prune(fake))
+        with open(fake, "a", encoding="utf-8") as handle:
+            handle.write("# prune kept the log as gate_times.txt.gone.bak\n")
+        missing, wanted = preflight.undo_prune(fake)
+        check("an undo names a copy the log holds but is not here",
+              missing is None and wanted == fake + ".gone.bak",
+              (missing, wanted))
     finally:
         shutil.rmtree(folder, ignore_errors=True)
 

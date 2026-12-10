@@ -245,6 +245,8 @@ STEP_FLOOR = 1
 # The newest backups a prune keeps: a few repairs back is enough to return
 # to, and the folder is not a museum.
 BACKUPS_KEEP = 3
+# What a prune writes in the log's header, so an undo can find its copy.
+PRUNE_NOTE = "# prune kept the log as "
 # The newest passes only: a range is about this machine now, and a row
 # from months ago describes a different one.
 PASS_KEEP = 20
@@ -423,17 +425,22 @@ def remember_pass(secs, path=GATE_LOG, day=None, outcome="ok", mode="full",
 
 
 def backup_name(path):
-    """A backup path no repair has used: `.bak`, then `.bak.2`, `.bak.3`.
+    """The next backup name: `.bak` first, then one past the highest.
 
     A repair is the one write with no pass behind it, and an older copy
     is the only thing a reader can go back to. A fresh name for each one
-    means that copy is never replaced by the next repair.
+    means that copy is never replaced by the next repair. The number is
+    taken past the highest in use, and not from the first gap, because a
+    prune can leave a gap: a fresh copy must sort after the copies here.
     """
-    saved, number = path + ".bak", 2
-    while os.path.exists(saved):
-        saved = "%s.bak.%d" % (path, number)
-        number += 1
-    return saved
+    top = 0
+    for one in backups(path):
+        found = re.search(r"\.bak(?:\.(\d+))?$", one)
+        if found:
+            top = max(top, int(found.group(1) or 1))
+    if not top:
+        return path + ".bak"
+    return "%s.bak.%d" % (path, top + 1)
 
 
 def repair(path=GATE_LOG):
@@ -513,7 +520,49 @@ def prune(path=GATE_LOG, keep=BACKUPS_KEEP):
     old = old[:-keep] if keep else old
     for name in old:
         os.remove(name)
+    if saved:
+        note_prune(path, saved)
     return old, saved
+
+
+def note_prune(path, saved):
+    """Write the copy the last prune kept into the log's header.
+
+    The note comes after the copy is made, so the copy does not carry it:
+    an undo brings back the log as it was before that prune, not a log that
+    already says it was pruned.
+    """
+    with open(path, "a", encoding="utf-8") as handle:
+        handle.write(PRUNE_NOTE + os.path.basename(saved) + "\n")
+
+
+def prune_note(path=GATE_LOG):
+    """The copy the last prune kept, or None when the log names none."""
+    found = None
+    for line in notes(path):
+        if line.startswith(PRUNE_NOTE):
+            found = line[len(PRUNE_NOTE):].strip()
+    return found or None
+
+
+def undo_prune(path=GATE_LOG):
+    """Put the copy the last prune kept back; return (copy, replaced).
+
+    `(None, None)` means the log names no prune; `(None, name)` means it
+    names a copy that is not beside it. The log as it was is copied first,
+    by the rule every other write here follows: what an undo replaces must
+    not be gone with it.
+    """
+    name = prune_note(path)
+    if not name:
+        return None, None
+    saved = os.path.join(os.path.dirname(path) or ".", name)
+    if not os.path.exists(saved):
+        return None, saved
+    replaced = backup_name(path)
+    shutil.copyfile(path, replaced)
+    shutil.copyfile(saved, path)
+    return saved, replaced
 
 
 def step_times(path=STEP_LOG):
@@ -891,6 +940,20 @@ def main():
             say("passes: the log before this is kept as %s"
                 % os.path.basename(saved))
         return 0
+    if "--undo-prune" in argv:
+        saved, replaced = undo_prune()
+        if saved:
+            say("passes: restored the log from %s"
+                % os.path.basename(saved))
+            say("passes: the log before this is kept as %s"
+                % os.path.basename(replaced))
+            return 0
+        if replaced:
+            say("passes: nothing to undo: the copy %s is not here"
+                % os.path.basename(replaced))
+        else:
+            say("passes: nothing to undo: the log names no prune")
+        return 1
     which = mode(argv)
     fix = fix_quotes(argv)
     refresh = refreshing(argv)
