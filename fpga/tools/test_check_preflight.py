@@ -849,6 +849,38 @@ def main():
                   said)
         finally:
             sys.argv = was_argv
+
+        # the header keeps a few prune days, not only the newest
+        hist = os.path.join(folder, "hist", "gate_times.txt")
+        os.makedirs(os.path.dirname(hist))
+        with open(hist, "w", encoding="utf-8") as handle:
+            handle.write("# a log with a header\n"
+                         " 1600.0  2026-12-09  ok  full  - | -\n")
+        for number in range(1, 5):
+            day = "2026-12-0%d" % number
+            name = hist + ".bak.%d" % number
+            with open(name, "w", encoding="utf-8") as handle:
+                handle.write("copy %s\n" % day)
+            preflight.note_prune(hist, name, day)
+        kept_notes = [one for one in preflight.notes(hist)
+                      if one.startswith(preflight.PRUNE_NOTE)]
+        check("the header keeps the newest three prune notes",
+              [one[len(preflight.PRUNE_NOTE):].split(" (")[0]
+               for one in kept_notes]
+              == ["gate_times.txt.bak.2", "gate_times.txt.bak.3",
+                  "gate_times.txt.bak.4"], kept_notes)
+        check("and the log reads the newest of them",
+              preflight.prune_note(hist) == "gate_times.txt.bak.4"
+              and preflight.prune_day(hist) == "2026-12-04",
+              (preflight.prune_note(hist), preflight.prune_day(hist)))
+        with open(hist, encoding="utf-8") as handle:
+            hist_head = handle.readlines()
+        last_note = max(i for i, one in enumerate(hist_head)
+                        if one.startswith(preflight.PRUNE_NOTE))
+        row_at = next(i for i, one in enumerate(hist_head)
+                      if one.strip() and not one.startswith("#"))
+        check("the notes stay above the rows", last_note < row_at,
+              hist_head[:6])
     finally:
         shutil.rmtree(folder, ignore_errors=True)
 

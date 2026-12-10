@@ -247,6 +247,9 @@ STEP_FLOOR = 1
 BACKUPS_KEEP = 3
 # What a prune writes in the log's header, so an undo can find its copy.
 PRUNE_NOTE = "# prune kept the log as "
+# How many prune notes the header keeps. One note would go with the next
+# prune, and the days are the only record once the copies are gone.
+PRUNE_NOTES_KEEP = 3
 # The newest passes only: a range is about this machine now, and a row
 # from months ago describes a different one.
 PASS_KEEP = 20
@@ -542,31 +545,33 @@ def note_prune(path, saved, day=None):
     """Put the copy the last prune kept in the log's header, with the day.
 
     The day stays in the log after the copies are gone, so it is the only
-    record of when a prune ran. The note is the last header line, so it
-    sits with the other notes and not after the rows. It comes after the
-    copy is made, so the copy does not carry it: an undo brings back the
-    log as it was before that prune, with whatever note that log had. An
-    older note is dropped, so the log names one prune and the copy behind
-    it holds the one before.
+    record of when a prune ran. The notes are the last header lines, so
+    they sit with the other notes and not after the rows, newest last. A
+    note comes after the copy is made, so the copy does not carry it: an
+    undo brings back the log as it was before that prune, with whatever
+    notes that log had. The newest PRUNE_NOTES_KEEP notes are kept, so the
+    days outlast a few prunes; the one past that is dropped.
     """
     day = day or datetime.date.today().isoformat()
     note = "%s%s (%s)" % (PRUNE_NOTE, os.path.basename(saved), day)
     with open(path, encoding="utf-8", errors="replace") as handle:
         lines = handle.readlines()
+    old = [one for one in lines if one.startswith(PRUNE_NOTE)]
+    old = old[-(PRUNE_NOTES_KEEP - 1):]
     lines = [one for one in lines if not one.startswith(PRUNE_NOTE)]
     at = 0
     while at < len(lines) and lines[at].startswith("#"):
         at += 1
-    lines.insert(at, note + "\n")
+    lines[at:at] = old + [note + "\n"]
     with open(path, "w", encoding="utf-8", newline="") as handle:
         handle.writelines(lines)
 
 
 def prune_note(path=GATE_LOG):
-    """The copy the last prune kept, or None when the log names none.
+    """The copy the newest note names, or None when the log names none.
 
     A note from before the day was written has no `(day)` at the end, and
-    reads to the same name.
+    reads to the same name. The newest note is the last one in the header.
     """
     found = None
     for line in notes(path):
@@ -576,7 +581,7 @@ def prune_note(path=GATE_LOG):
 
 
 def prune_day(path=GATE_LOG):
-    """The day the last prune ran, or None when the log does not say."""
+    """The day the newest prune ran, or None when the log does not say."""
     found = None
     for line in notes(path):
         if line.startswith(PRUNE_NOTE):

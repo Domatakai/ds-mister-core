@@ -1551,13 +1551,14 @@ removes the oldest copies and keeps the newest three, that copy included,
 naming each copy it removes; the close says so when more than three sit
 beside the log. The `.bak` number is the order, not the file's time, and a
 copy with another suffix sorts after the numbered ones. The prune writes
-the day and the name of its copy in the log's header, and `--undo-prune`
-reads it, puts that copy back, names what it restored, says how many pass
-rows only that copy holds, and keeps the log it replaced; when that copy is
-not there, the close says so, and it names each backup that holds pass
-rows the log does not, since a later prune would remove them. Both
-commands take a folder after the flag and read `gate_times.txt` there, so
-a case runs them on a temp log.
+the day and the name of its copy in the log's header, and keeps the newest
+three such notes, so the days outlast a few prunes. `--undo-prune` reads
+the newest note, puts that copy back, names what it restored, says how
+many pass rows only that copy holds, and keeps the log it replaced; when
+that copy is not there, the close says so, and it names each backup that
+holds pass rows the log does not, since a later prune would remove them.
+Both commands take a folder after the flag and read `gate_times.txt`
+there, so a case runs them on a temp log.
 The guards include
 the OSD bench's own two halves in one step (`check_osd_align.py --rows --quick
 --pictures`): three frame heights and the enable's parity, then the picture
