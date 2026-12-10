@@ -569,6 +569,16 @@ def note_prune(path, saved, day=None):
         handle.writelines(lines)
 
 
+def note_parts(line):
+    """The copy's name and day in a prune note, or (None, None)."""
+    rest = line[len(PRUNE_NOTE):].strip()
+    name = rest.split(" (", 1)[0].strip()
+    day = None
+    if rest.endswith(")") and " (" in rest:
+        day = rest.rsplit(" (", 1)[1][:-1].strip()
+    return name or None, day
+
+
 def prune_note(path=GATE_LOG):
     """The copy the newest note names, or None when the log names none.
 
@@ -578,8 +588,8 @@ def prune_note(path=GATE_LOG):
     found = None
     for line in notes(path):
         if line.startswith(PRUNE_NOTE):
-            found = line[len(PRUNE_NOTE):].split(" (", 1)[0].strip()
-    return found or None
+            found = note_parts(line)[0]
+    return found
 
 
 def prune_day(path=GATE_LOG):
@@ -587,11 +597,7 @@ def prune_day(path=GATE_LOG):
     found = None
     for line in notes(path):
         if line.startswith(PRUNE_NOTE):
-            rest = line[len(PRUNE_NOTE):].strip()
-            if rest.endswith(")") and " (" in rest:
-                found = rest.rsplit(" (", 1)[1][:-1].strip()
-            else:
-                found = None
+            found = note_parts(line)[1]
     return found
 
 
@@ -657,23 +663,32 @@ def undo_prune(path=GATE_LOG):
 
 
 def forget_prune(path=GATE_LOG):
-    """Drop the newest prune note; return (name, day, dropped).
+    """Drop a prune note whose copy is gone; return (name, day, dropped).
 
-    A note whose copy is gone can never be undone and warns at every
-    close, so this is the only way to take it out. `dropped` is False
-    when the note stays: the log names none, or the copy it names is
-    here, so an undo still works and the note is not lost by accident.
+    Any note can be dead, not only the newest: an older note whose copy is
+    gone sits under a live one with nothing to take it out. The newest
+    dead note goes first, since the close names that one, and each run
+    takes one, so a log with several is cleared run by run. A note whose
+    copy is here stays: an undo still works then, and a note taken out by
+    hand cannot come back. `dropped` is False when no note is dead.
     """
-    name = prune_note(path)
-    if not name:
-        return None, None, False
-    day = prune_day(path)
-    if os.path.exists(os.path.join(os.path.dirname(path) or ".", name)):
-        return name, day, False
+    dead = []
+    for line in notes(path):
+        if not line.startswith(PRUNE_NOTE):
+            continue
+        name, day = note_parts(line)
+        if not name:
+            continue
+        here = os.path.join(os.path.dirname(path) or ".", name)
+        if not os.path.exists(here):
+            dead.append((name, day, line))
+    if not dead:
+        return prune_note(path), prune_day(path), False
+    name, day, line = dead[-1]
     with open(path, encoding="utf-8", errors="replace") as handle:
         lines = handle.readlines()
     at = max(i for i, one in enumerate(lines)
-             if one.startswith(PRUNE_NOTE))
+             if one.rstrip("\r\n") == line)
     del lines[at]
     with open(path, "w", encoding="utf-8", newline="") as handle:
         handle.writelines(lines)
@@ -1090,8 +1105,8 @@ def main():
             return 1
         when = " of %s" % day if day else ""
         if not gone:
-            say("passes: the note%s names %s, whose copy is here;"
-                " nothing dropped" % (when, name))
+            say("passes: nothing to forget: every note names a copy that"
+                " is here")
             return 1
         say("passes: dropped the note%s that named %s" % (when, name))
         return 0

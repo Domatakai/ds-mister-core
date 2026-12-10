@@ -1560,9 +1560,9 @@ and how many pass rows only it holds, and keeps the log it replaced; when
 that copy is not there, the close says the prune can no longer be undone
 and names `--forget-prune` to drop the note, and it names each backup
 that holds pass rows the log does not, since a later prune would remove
-them. `--forget-prune` drops the newest note, says the day and the name
-first, and leaves it while that copy is here, since an undo still works
-then.
+them. `--forget-prune` drops a note whose copy is gone -- the newest of
+those -- says the day and the name before it goes, and leaves the rest,
+since an undo still works while a copy is here.
 All three commands take a folder after the flag and read
 `gate_times.txt` there, so a case runs them on a temp log; a repair
 without a folder is the log beside the machine.

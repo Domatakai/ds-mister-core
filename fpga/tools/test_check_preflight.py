@@ -941,6 +941,35 @@ def main():
             said = buf.getvalue()
             check("a second --forget-prune has nothing to drop",
                   code == 1 and "nothing to forget" in said, said)
+            check("and says so because the log names no prune",
+                  "the log names no prune" in said, said)
+            with open(fgc_log, "w", encoding="utf-8") as handle:
+                handle.write("# prune kept the log as"
+                             " gate_times.txt.bak.9 (2026-12-06)\n"
+                             "# prune kept the log as"
+                             " gate_times.txt.bak.7 (2026-12-01)\n"
+                             "  1600.0  2026-12-09  ok  full  - | -\n")
+            with open(fgc_log + ".bak.9", "w", encoding="utf-8") as h:
+                h.write("live copy\n")
+            sys.argv = ["preflight.py", "--forget-prune", fgc]
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                code = preflight.main()
+            said = buf.getvalue()
+            check("--forget-prune drops the dead note under a live one",
+                  code == 0
+                  and "dropped the note of 2026-12-01 that named"
+                  " gate_times.txt.bak.7" in said
+                  and preflight.prune_note(fgc_log)
+                  == "gate_times.txt.bak.9", said)
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                code = preflight.main()
+            said = buf.getvalue()
+            check("and a log whose notes all have copies says that",
+                  code == 1
+                  and "every note names a copy that is here" in said,
+                  said)
         finally:
             sys.argv = was_argv
 
@@ -959,23 +988,23 @@ def main():
         with open(fg_copy, "w", encoding="utf-8") as handle:
             handle.write("older log\n")
         got = preflight.forget_prune(fg_log)
+        check("a dead note under a live one is dropped",
+              got == ("gate_times.txt.bak.5", "2026-12-01", True)
+              and preflight.prune_note(fg_log) == "gate_times.txt.bak.8",
+              (got, preflight.prune_note(fg_log)))
+        check("and only that note goes",
+              sum(1 for one in preflight.notes(fg_log)
+                  if one.startswith(preflight.PRUNE_NOTE)) == 1,
+              preflight.notes(fg_log))
+        got = preflight.forget_prune(fg_log)
         check("a note whose copy is here is not dropped",
               got == ("gate_times.txt.bak.8", "2026-12-06", False)
               and preflight.prune_note(fg_log) == "gate_times.txt.bak.8",
               (got, preflight.prune_note(fg_log)))
         os.remove(fg_copy)
         got = preflight.forget_prune(fg_log)
-        check("a note whose copy is gone goes, with its day",
+        check("then the newest note goes when its copy goes",
               got == ("gate_times.txt.bak.8", "2026-12-06", True)
-              and preflight.prune_note(fg_log) == "gate_times.txt.bak.5",
-              (got, preflight.prune_note(fg_log)))
-        check("the drop keeps the other notes",
-              sum(1 for one in preflight.notes(fg_log)
-                  if one.startswith(preflight.PRUNE_NOTE)) == 1,
-              preflight.notes(fg_log))
-        got = preflight.forget_prune(fg_log)
-        check("an undated note goes the same way",
-              got == ("gate_times.txt.bak.5", "2026-12-01", True)
               and preflight.prune_note(fg_log) is None, got)
         check("a log with no note has nothing to forget",
               preflight.forget_prune(fg_log) == (None, None, False),
