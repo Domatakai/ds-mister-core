@@ -1517,18 +1517,21 @@ took most of it. The log keeps the newest twenty of each mode -- a fast row
 cannot push out the full passes the range is made of -- and drops rows older
 than a quarter, counting everything it drops. The close prints how many full
 passes it holds, how many failed, the span they cover and the step that took
-most of them most often, so the range above is checked against a measurement
+most of the newest five, so the range above is checked against a measurement
 rather than kept by hand -- on every run,
 not only a full one: a pass outside the range fails the gate that reads it.
 A log with no full pass fails for a reason of its own: nothing here has tried
 this machine, so the range is unproven rather than stale, and one full run is
 what proves it. The quarter is in the prose as well: the gate reads the
 window out of this paragraph and fails when `PASS_DAYS` and the document
-disagree. The sample file's window is read back the same way: "more than a
-week" here is seven days to the gate, which fails when `SAMPLE_DAYS` is not
-that number. A line that does not read as a pass is reported and kept as a
-comment, and the log's own comment header is written back on every rewrite,
-so the note saying which rows came from older logs is not lost.
+disagree. The sample file's window is read back the same way, in both the
+sentences that state it -- a sample "more than a week old" is dropped, and
+one "older than a week" cannot confirm a move -- and the gate fails when
+either is not `SAMPLE_DAYS` days. A line that does not read as a pass is
+reported and kept as a comment, and the log's own comment header is written
+back on every rewrite, so the note saying which rows came from older logs is
+not lost; a seeded row the note does not name fails the gate, because a
+reader would take it for a pass this machine ran.
 The guards include
 the OSD bench's own two halves in one step (`check_osd_align.py --rows --quick
 --pictures`): three frame heights and the enable's parity, then the picture

@@ -180,18 +180,24 @@ def step_time(secs):
     return "     time: %s" % clock(secs)
 
 
-def usual_step(rows):
-    """The step most passes spent their time in: (name, how many).
+# The usual slow step is asked of the newest passes: a season-old row
+# describes work that is already done, not the wait a reader is choosing.
+RECENT_PASSES = 5
+
+
+def usual_step(rows, wanted=RECENT_PASSES):
+    """The step most of the newest full passes spent their time in.
 
     Each row carries the step its pass spent most of its time in, so the
-    answer to "what is slow here" is a count rather than one run's
-    accident. A row with no step -- written before the field existed --
-    is not evidence either way and is left out.
+    answer to "what is slow here" is a count over the last few passes
+    rather than one run's accident. A row with no step -- written before
+    the field existed -- is not evidence either way and is left out.
     """
+    full = [row for row in rows if row[3] == "full"][-wanted:]
     counts = {}
-    for _secs, _day, _how, mode, slow in rows:
-        if mode == "full" and slow and slow != "-":
-            counts[slow] = counts.get(slow, 0) + 1
+    for row in full:
+        if row[4] and row[4] != "-":
+            counts[row[4]] = counts.get(row[4], 0) + 1
     if not counts:
         return None
     return max(counts.items(), key=lambda pair: (pair[1], pair[0]))
@@ -361,19 +367,44 @@ def remember_pass(secs, path=GATE_LOG, day=None, outcome="ok", mode="full",
     return kept, dropped
 
 
-def sample_days(text):
-    """The sample window README states, in days: "a week" is seven.
+def sample_windows(text):
+    """The sample windows README states, in days, one per sentence.
 
-    The sample file keeps a row for `run_benches.SAMPLE_DAYS` days, and
-    the document says so in the sentence that drops a sample. Reading it
-    back means the words cannot outlive the number: a prose change that
-    means fourteen days fails the gate rather than describing a window
-    the code does not keep.
+    Two sentences state the age of a sample: one "more than a week old"
+    is dropped, and one "older than a week" cannot confirm a move. Both
+    are the one window `SAMPLE_DAYS` keeps, so both are read back and
+    compared; a document that means another window fails the gate rather
+    than describing a window the code does not keep.
     """
-    found = re.search(r"more than (a week|(\d+) days) old", text)
-    if not found:
-        return None
-    return 7 if found.group(1) == "a week" else int(found.group(2))
+    out = []
+    for words, number in re.findall(
+            r"(?:more|older) than (a week|(\d+) days)(?: old)?", text):
+        out.append(7 if words == "a week" else int(number))
+    return out
+
+
+def seeded_days(lines):
+    """The days a log's header says were seeded from older logs."""
+    out = set()
+    for line in lines:
+        found = re.search(r"rows dated (.*?) were seeded", line)
+        if found:
+            out.update(re.findall(r"\d{4}-\d{2}-\d{2}", found.group(1)))
+    return out
+
+
+def seeded_silent(rows, lines):
+    """Old-format rows with no note in the header saying where they came
+    from.
+
+    A row with no slow step was written before the field existed: by a
+    hand seed or by an older gate. Either way the row cannot say which
+    machine ran it, so the comment header is the only account, and a log
+    that has one is not asked again.
+    """
+    if seeded_days(lines):
+        return []
+    return [row for row in rows if row[4] == "-"]
 
 
 def claimed(text):
@@ -668,16 +699,11 @@ def main():
     if doubles:
         failed.append("README.md double quotes")
     unreadable = len(reading(GATE_LOG)[1])
-    rows, older = remember_pass(total, day=today.isoformat(),
-                                outcome="fail" if failed else "ok",
-                                mode=which, slow=slowest_name(timed))
-    if older:
-        say("passes: dropped %d older pass(es) of this kind, kept the"
-            " newest %d" % (older, len([row for row in rows
-                                        if row[3] == which])))
-    if unreadable:
-        say("passes: %d log line(s) did not read as a pass; kept as"
-            " comments" % unreadable)
+    day = today.isoformat()
+    slow = slowest_name(timed)
+    # every check below reads the log as it will be: this pass is a row
+    # too, so a range the run breaks is caught by the run that broke it
+    rows = passages(GATE_LOG) + [(total, day, "ok", which, slow)]
     with open(os.path.join(ROOT, "README.md"), encoding="utf-8",
               errors="replace") as handle:
         text = handle.read()
@@ -685,6 +711,36 @@ def main():
     window = window_days(text)
     fits, span = span_fits(rows, claim)
     full = [row for row in rows if row[3] == "full"]
+    if window != PASS_DAYS:
+        say("passes: README says the range covers %s; PASS_DAYS is %d"
+            % ("the last %d days" % window if window else "no window",
+               PASS_DAYS))
+        failed.append("README.md's pass window")
+    held = sample_windows(text)
+    if not held or any(days != run_benches.SAMPLE_DAYS for days in held):
+        say("samples: README states %s; SAMPLE_DAYS is %d"
+            % (", ".join("%d day(s)" % days for days in held) if held
+               else "no window", run_benches.SAMPLE_DAYS))
+        failed.append("README.md's sample window")
+    silent = seeded_silent(rows, notes(GATE_LOG))
+    if silent:
+        say("passes: %d row(s) carry no step, and the log's header does"
+            " not say where they came from" % len(silent))
+        failed.append("the seeded rows' note")
+    if not fits:
+        failed.append("no full pass on this machine" if not full
+                      else "the gate's range")
+    rows, older = remember_pass(total, day=day,
+                                outcome="fail" if failed else "ok",
+                                mode=which, slow=slow)
+    full = [row for row in rows if row[3] == "full"]
+    if older:
+        say("passes: dropped %d older pass(es) of this kind, kept the"
+            " newest %d" % (older, len([row for row in rows
+                                        if row[3] == which])))
+    if unreadable:
+        say("passes: %d log line(s) did not read as a pass; kept as"
+            " comments" % unreadable)
     bad = sum(1 for _s, _d, how, _m, _slow in full if how != "ok")
     says = "%d to %d minutes" % claim if claim else "no range"
     if not full:
@@ -697,20 +753,6 @@ def main():
         usual = usual_step(full)
         if usual:
             say("passes: %s took most of %d of them" % usual)
-    if window != PASS_DAYS:
-        say("passes: README says the range covers %s; PASS_DAYS is %d"
-            % ("the last %d days" % window if window else "no window",
-               PASS_DAYS))
-        failed.append("README.md's pass window")
-    held = sample_days(text)
-    if held != run_benches.SAMPLE_DAYS:
-        say("samples: README says a sample lasts %s; SAMPLE_DAYS is %d"
-            % ("%d day(s)" % held if held else "no window",
-               run_benches.SAMPLE_DAYS))
-        failed.append("README.md's sample window")
-    if not fits:
-        failed.append("no full pass on this machine" if not full
-                      else "the gate's range")
     if failed:
         say("\npreflight: FAIL (%s)" % ", ".join(failed))
         return 1

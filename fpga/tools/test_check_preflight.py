@@ -41,21 +41,29 @@ def printed(fn, *args):
 def loop_case():
     """main() times each step, names the slowest, and logs a failed pass."""
     names = ("plan", "run", "compared", "unread", "remember_pass",
-             "passages", "window_days", "sample_days")
+             "passages", "window_days", "sample_windows", "notes")
     saved = {name: getattr(preflight, name) for name in names}
     preflight.plan = lambda which="full", refresh=False: [
         ("a.py", ["tools/a.py"]), ("b.py", ["tools/b.py"])]
     preflight.compared = lambda which: set()
     preflight.unread = lambda which: []
+    full_row = (1600.0, "2026-12-09", "ok", "full", "run_benches.py")
+    preflight.passages = lambda path=preflight.GATE_LOG: [full_row]
+    preflight.notes = lambda path=preflight.GATE_LOG: [
+        "# rows dated 2026-12-07 were seeded by hand"]
     argv = sys.argv
     logged = []
     try:
         # the log is stubbed before the first run: a case must not write
         # the machine's own pass log
-        preflight.remember_pass = lambda secs, **k: (
+        def save_stub(secs, **k):
+            """What the log would hold after this pass: the row above."""
             logged.append((k.get("outcome"), k.get("mode"), k.get("slow")))
-            or ([(1600.0, "2026-12-09", k.get("outcome"), "full",
-                  k.get("slow"))], 0))
+            return ([full_row,
+                     (secs, "2026-12-09", k.get("outcome"), k.get("mode"),
+                      k.get("slow"))], 0)
+
+        preflight.remember_pass = save_stub
         preflight.run = lambda args: (True, ["%s: PASS" % args[0][-4:-3]])
         sys.argv = ["preflight.py", "--fast"]
         buf = io.StringIO()
@@ -84,12 +92,12 @@ def loop_case():
         check("a failed full pass is logged as failed",
               logged[-1][:2] == ("fail", "full") and code == 1,
               (logged, code))
-        check("and the close counts it", "1 full pass(es) logged, 1 failed"
+        check("and the close counts it", "2 full pass(es) logged, 1 failed"
               in said, said[-200:])
 
         preflight.run = lambda args: (True, ["a: PASS"])
-        preflight.remember_pass = lambda secs, **k: (
-            [(2700.0, "2026-12-09", "ok", "full", "a.py")], 0)
+        preflight.passages = lambda path=preflight.GATE_LOG: [
+            (2700.0, "2026-12-09", "ok", "full", "a.py")]
         sys.argv = ["preflight.py", "--fast"]
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
@@ -100,6 +108,7 @@ def loop_case():
 
         preflight.run = lambda args: (True, ["a: PASS"])
         preflight.remember_pass = lambda secs, **k: ([], 0)
+        preflight.passages = lambda path=preflight.GATE_LOG: []
         sys.argv = ["preflight.py", "--fast"]
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
@@ -111,9 +120,9 @@ def loop_case():
         check("and says the range is unproven, not stale",
               "unproven" in said
               and "no full pass on this machine" in said, said[-300:])
+        preflight.passages = lambda path=preflight.GATE_LOG: [full_row]
+        preflight.remember_pass = save_stub
 
-        preflight.remember_pass = lambda secs, **k: (
-            [(1600.0, "2026-12-09", "ok", "full", "a.py")], 0)
         preflight.window_days = lambda text: 30
         sys.argv = ["preflight.py", "--fast"]
         buf = io.StringIO()
@@ -125,13 +134,25 @@ def loop_case():
               said[-300:])
 
         preflight.window_days = lambda text: 90
-        preflight.sample_days = lambda text: 3
+        preflight.sample_windows = lambda text: [7, 3]
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
             code = preflight.main()
         said = buf.getvalue()
         check("a sample window the code does not keep fails the gate",
               code == 1 and "README.md's sample window" in said,
+              said[-300:])
+
+        preflight.sample_windows = lambda text: [7]
+        preflight.notes = lambda path=preflight.GATE_LOG: []
+        preflight.passages = lambda path=preflight.GATE_LOG: [
+            (1560.0, "2026-12-07", "ok", "full", "-")]
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            code = preflight.main()
+        said = buf.getvalue()
+        check("a seeded row its header no longer names fails the gate",
+              code == 1 and "the seeded rows' note" in said,
               said[-300:])
     finally:
         sys.argv = argv
@@ -254,6 +275,15 @@ def main():
     check("a row with no step names none",
           preflight.usual_step([(1600.0, "2026-12-09", "ok", "full",
                                  "-")]) is None, "")
+    old = [(1600.0, "2026-12-01", "ok", "full", "check_osd_align.py")
+           for _ in range(4)]
+    new = [(1600.0, "2026-12-09", "ok", "full", "run_benches.py")
+           for _ in range(2)]
+    check("only the newest five passes are counted",
+          preflight.usual_step(old + new) == ("check_osd_align.py", 3),
+          preflight.usual_step(old + new))
+    check("and asking for fewer moves the answer",
+          preflight.usual_step(old + new, 2) == ("run_benches.py", 2), "")
 
     # the README states a range for a full pass, and the log beside the
     # bench samples is what holds it: a pass outside the range says so
@@ -279,18 +309,48 @@ def main():
     # the sample file's window is prose too, and "a week" is the number
     # the code keeps: a document that means another window fails here
     check("the sample window is read as days",
-          preflight.sample_days("A sample more than a week old is"
-                                " dropped") == 7, "")
+          preflight.sample_windows("A sample more than a week old is"
+                                   " dropped") == [7], "")
     check("and a window in days is its own number",
-          preflight.sample_days("a row more than 3 days old") == 3, "")
+          preflight.sample_windows("a row more than 3 days old") == [3], "")
+    check("both sample sentences are read",
+          preflight.sample_windows(
+              "more than a week old, and its sample is older than a"
+              " week") == [7, 7], "")
     check("a document with no sample window says so",
-          preflight.sample_days("nothing here") is None, "")
+          preflight.sample_windows("nothing here") == [], "")
     with open(os.path.join(preflight.ROOT, "README.md"), encoding="utf-8",
               errors="replace") as handle:
         prose = handle.read()
     check("the README's sample window is the code's",
-          preflight.sample_days(prose) == run_benches.SAMPLE_DAYS,
-          preflight.sample_days(prose))
+          prose and all(days == run_benches.SAMPLE_DAYS
+                        for days in preflight.sample_windows(prose)),
+          preflight.sample_windows(prose))
+
+    # a row that came from an older log is only honest while the header
+    # says which days it covers
+    check("a seeded day is read from the log's header",
+          preflight.seeded_days(
+              ["# rows dated 2026-12-07 and 2026-12-08 were seeded"
+               " by hand"]) == {"2026-12-07", "2026-12-08"},
+          preflight.seeded_days(
+              ["# rows dated 2026-12-07 and 2026-12-08 were seeded"
+               " by hand"]))
+    rows = [(1560.0, "2026-12-07", "ok", "full", "-"),
+            (1600.0, "2026-12-09", "ok", "full", "run_benches.py")]
+    check("a log with a note is not asked again",
+          preflight.seeded_silent(
+              rows, ["# rows dated 2026-12-07 were seeded by hand"]) == [],
+          "")
+    check("a note answers for every old-format row, not one day",
+          preflight.seeded_silent(
+              rows, ["# rows dated 2026-12-01 were seeded by hand"]) == [],
+          "")
+    check("a row with no note at all is silent",
+          preflight.seeded_silent(rows, []) == [rows[0]],
+          preflight.seeded_silent(rows, []))
+    check("a row with a step is never called seeded",
+          preflight.seeded_silent([rows[1]], []) == [], "")
     passes = [(1553.0, "2026-12-08", "ok", "full", "check_osd_align.py"),
               (2482.4, "2026-12-09", "ok", "full", "run_benches.py")]
     check("a logged pass inside the range fits",
