@@ -43,7 +43,7 @@ def loop_case():
     names = ("plan", "run", "compared", "unread", "remember_pass",
              "passages", "window_days", "sample_windows", "notes",
              "repair", "step_times", "remember_steps", "prune",
-             "backups", "undo_prune", "prune_copy")
+             "backups", "undo_prune", "prune_copy", "rows_only_in")
     saved = {name: getattr(preflight, name) for name in names}
     preflight.plan = lambda which="full", refresh=False: [
         ("a.py", ["tools/a.py"]), ("b.py", ["tools/b.py"])]
@@ -143,6 +143,19 @@ def loop_case():
         said = buf.getvalue()
         check("a prune note whose copy is here is not reported",
               "the prune note names" not in said, said[-300:])
+
+        preflight.rows_only_in = (
+            lambda one, path=preflight.GATE_LOG:
+            1 if one == "c.bak" else 0)
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            preflight.main()
+        said = buf.getvalue()
+        check("the close names a backup holding rows the log lacks",
+              "c.bak holds 1 pass row(s) the log does not" in said,
+              said[-300:])
+        check("and a backup whose rows are all in the log is not named",
+              "a.bak holds" not in said, said[-300:])
 
         preflight.run = lambda args: (False, ["FAIL x"])
         sys.argv = ["preflight.py"]

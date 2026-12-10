@@ -1107,6 +1107,11 @@ def main():
     if named and not os.path.exists(named):
         say("passes: the prune note names %s, which is not here; that"
             " prune can no longer be undone" % os.path.basename(named))
+    for one in spare:
+        extra = rows_only_in(one)
+        if extra:
+            say("passes: %s holds %d pass row(s) the log does not"
+                % (os.path.basename(one), extra))
     remember_steps(which, timed)
     if stale:
         failed.append("README.md counts")
