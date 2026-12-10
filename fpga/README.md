@@ -1557,8 +1557,9 @@ the newest note, puts that copy back, names what it restored, says how
 many pass rows only that copy holds, and keeps the log it replaced; when
 that copy is not there, the close says so, and it names each backup that
 holds pass rows the log does not, since a later prune would remove them.
-Both commands take a folder after the flag and read `gate_times.txt`
-there, so a case runs them on a temp log.
+All three commands take a folder after the flag and read
+`gate_times.txt` there, so a case runs them on a temp log; a repair
+without a folder is the log beside the machine.
 The guards include
 the OSD bench's own two halves in one step (`check_osd_align.py --rows --quick
 --pictures`): three frame heights and the enable's parity, then the picture

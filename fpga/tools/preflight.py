@@ -997,7 +997,8 @@ def main():
     """
     argv = sys.argv[1:]
     if "--repair-log" in argv:
-        rows, fixed, saved = repair()
+        log = log_for(argv, "--repair-log")
+        rows, fixed, saved = repair(log)
         say("passes: %d row(s) read, %d line(s) kept as a comment;"
             " the file before this is kept as %s" % (len(rows), fixed,
                                                      saved))

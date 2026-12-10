@@ -847,6 +847,29 @@ def main():
                   and "restored the log from gate_times.txt.bak.5" in said
                   and open(cli_log, encoding="utf-8").read() == cli_body,
                   said)
+            rep = os.path.join(folder, "rep")
+            os.makedirs(rep)
+            rep_log = os.path.join(rep, "gate_times.txt")
+            with open(rep_log, "w", encoding="utf-8") as handle:
+                handle.write("# a log with a line that does not read\n"
+                             "  1600.0  2026-12-09  ok  full  -\n"
+                             "  this line is not a pass at all\n")
+            busy = None
+            if os.path.exists(preflight.GATE_LOG):
+                busy = open(preflight.GATE_LOG, encoding="utf-8").read()
+            sys.argv = ["preflight.py", "--repair-log", rep]
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                code = preflight.main()
+            said = buf.getvalue()
+            check("--repair-log runs on the folder it is given",
+                  code == 0 and os.path.exists(rep_log + ".bak")
+                  and "1 line(s) kept as a comment" in said, said)
+            check("and the machine's log is not touched",
+                  busy is None
+                  or open(preflight.GATE_LOG,
+                          encoding="utf-8").read() == busy,
+                  "the machine's log changed")
         finally:
             sys.argv = was_argv
 
