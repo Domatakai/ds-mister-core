@@ -480,6 +480,9 @@ def backups(path=GATE_LOG):
 def prune(path=GATE_LOG, keep=BACKUPS_KEEP):
     """Remove the oldest backups; return the names removed.
 
+    The names come back so the caller can print them: a removed copy is
+    gone for good, so what went has to be on the line that removed it.
+
     Pruning is asked for and never automatic: a repair keeps every copy
     it makes until this removes one, and a copy that is gone is the one
     thing a reader cannot get back.
@@ -859,6 +862,9 @@ def main():
         gone = prune()
         say("passes: %d backup(s) removed, %d kept"
             % (len(gone), len(backups())))
+        if gone:
+            say("passes: removed %s" % ", ".join(
+                os.path.basename(one) for one in gone))
         return 0
     which = mode(argv)
     fix = fix_quotes(argv)

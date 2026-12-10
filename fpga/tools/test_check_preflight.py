@@ -219,6 +219,17 @@ def loop_case():
         check("--prune-backups removes copies and runs no step",
               code == 0 and "1 backup(s) removed, 2 kept" in said
               and "     time: " not in said, said)
+        check("--prune-backups names each copy it removed",
+              "passes: removed a.bak" in said, said)
+
+        preflight.prune = lambda path=preflight.GATE_LOG: []
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            preflight.main()
+        said = buf.getvalue()
+        check("a prune that removes nothing names nothing",
+              "passes: removed" not in said
+              and "0 backup(s) removed, 2 kept" in said, said)
     finally:
         sys.argv = argv
         for name, fn in saved.items():
