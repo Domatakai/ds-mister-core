@@ -31,12 +31,13 @@ the run that disproved the quote is the run that can correct it.
 quotes, from the run that measured them, so a slow host or a new case is
 one command rather than three. `--repair-log` is the log's rewrite alone:
 every row in one shape and no step run, which is what a hand edit that
-left a line unreadable needs.
+left a line unreadable needs, and it keeps the file as it was beside it.
 """
 
 import datetime
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -232,6 +233,9 @@ def slowest(timed):
 # The full pass's own time, kept beside the bench samples: the README
 # states a range, and a range nothing measures is a claim that rots.
 GATE_LOG = os.path.join(tempfile.gettempdir(), "benchlogs", "gate_times.txt")
+# Each step's own time at the last pass of each mode: the close names the
+# step that moved most, so a step that grew is a number, not a memory.
+STEP_LOG = os.path.join(tempfile.gettempdir(), "benchlogs", "gate_steps.txt")
 # The newest passes only: a range is about this machine now, and a row
 # from months ago describes a different one.
 PASS_KEEP = 20
@@ -389,13 +393,83 @@ def repair(path=GATE_LOG):
     dropping it. Running that rewrite by itself is this: every row in one
     shape, the header kept, and each line that did not read moved under
     `# unreadable:` once, with the count returned. No row's numbers are
-    changed and no row is added.
+    changed and no row is added. The file as it was is copied beside it
+    first, because a repair is the one write with no pass behind it.
     """
     rows, bad = reading(path)
     if not rows and not bad:
         return rows, 0
+    shutil.copyfile(path, path + ".bak")
     write_log(path, rows, bad)
     return rows, len(bad)
+
+
+def step_times(path=STEP_LOG):
+    """The last pass of each mode: {mode: {step: seconds}}.
+
+    The pass log keeps only the slowest step, which says what one pass
+    waited for and not what moved. The times here are the whole plan, so
+    the next pass can name the step whose own number changed most.
+    """
+    out = {}
+    if not os.path.exists(path):
+        return out
+    with open(path, encoding="utf-8", errors="replace") as handle:
+        for line in handle:
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            parts = line.split(None, 2)
+            if len(parts) < 3:
+                continue
+            try:
+                secs = float(parts[0])
+            except ValueError:
+                continue
+            out.setdefault(parts[1], {})[parts[2].strip()] = secs
+    return out
+
+
+def moved(timed, before):
+    """The step whose time changed most since the last pass of its mode.
+
+    Only a step in both passes can be compared: a step that is new, or
+    that the earlier pass did not run, has no number to move from. The
+    change is signed, so a step that got faster is named as well, and a
+    tie goes to the later step in the plan.
+    """
+    if not timed or not before:
+        return None
+    changes = [(secs - before[label], label) for secs, label in timed
+               if label in before]
+    if not changes:
+        return None
+    delta, label = max(changes, key=lambda pair: (abs(pair[0]), pair[1]))
+    return label, delta
+
+
+def change(secs):
+    """A signed change in time: `+1 min 20 s`, `-4 s`."""
+    return ("+" if secs >= 0 else "-") + clock(abs(secs))
+
+
+def remember_steps(which, timed, path=STEP_LOG):
+    """Write this pass's step times, leaving the other modes as they were.
+
+    One pass overwrites its own mode's rows only, so a `--fast` run does
+    not erase the full pass's numbers the next full run compares with.
+    """
+    rows = step_times(path)
+    rows[which] = {label: secs for secs, label in timed}
+    folder = os.path.dirname(path)
+    if folder and not os.path.isdir(folder):
+        os.makedirs(folder, exist_ok=True)
+    with open(path, "w", encoding="utf-8", newline="\n") as handle:
+        handle.write("# each mode's last pass: seconds, mode and step\n")
+        handle.write("# so the close can name the step that moved\n")
+        for kind in sorted(rows):
+            for label, secs in rows[kind].items():
+                handle.write("%7.1f  %s  %s\n" % (secs, kind, label))
 
 
 def sample_windows(text):
@@ -683,8 +757,9 @@ def main():
     argv = sys.argv[1:]
     if "--repair-log" in argv:
         rows, fixed = repair()
-        say("passes: %d row(s) read, %d line(s) kept as a comment"
-            % (len(rows), fixed))
+        say("passes: %d row(s) read, %d line(s) kept as a comment;"
+            " the file before this is %s.bak" % (len(rows), fixed,
+                                                  GATE_LOG))
         return 0
     which = mode(argv)
     fix = fix_quotes(argv)
@@ -745,6 +820,12 @@ def main():
     total = time.monotonic() - began
     tail = "; slowest: " + slowest(timed) if timed else ""
     say("time: %s for %d step(s)%s" % (clock(total), len(steps), tail))
+    before = step_times().get(which, {})
+    moved_step = moved(timed, before)
+    if moved_step:
+        say("moved: %s %s since the last %s pass"
+            % (moved_step[0], change(moved_step[1]), which))
+    remember_steps(which, timed)
     if stale:
         failed.append("README.md counts")
     if doubles:

@@ -42,7 +42,7 @@ def loop_case():
     """main() times each step, names the slowest, and logs a failed pass."""
     names = ("plan", "run", "compared", "unread", "remember_pass",
              "passages", "window_days", "sample_windows", "notes",
-             "repair")
+             "repair", "step_times", "remember_steps")
     saved = {name: getattr(preflight, name) for name in names}
     preflight.plan = lambda which="full", refresh=False: [
         ("a.py", ["tools/a.py"]), ("b.py", ["tools/b.py"])]
@@ -65,6 +65,10 @@ def loop_case():
                       k.get("slow"))], 0)
 
         preflight.remember_pass = save_stub
+        preflight.step_times = lambda path=preflight.STEP_LOG: {
+            "fast": {"a.py": 10.0, "b.py": 0.0}}
+        preflight.remember_steps = (
+            lambda which, timed, path=preflight.STEP_LOG: None)
         preflight.run = lambda args: (True, ["%s: PASS" % args[0][-4:-3]])
         sys.argv = ["preflight.py", "--fast"]
         buf = io.StringIO()
@@ -83,6 +87,9 @@ def loop_case():
               logged[-1][2] in ("a.py", "b.py"), logged[-1])
         check("and names the usual slow step",
               "took most of 1 of them" in out, lines[-4:])
+        check("and names the step that moved most",
+              "moved: a.py -10 s since the last fast pass" in out,
+              lines[-6:])
 
         preflight.run = lambda args: (False, ["FAIL x"])
         sys.argv = ["preflight.py"]
@@ -173,9 +180,10 @@ def loop_case():
 
 
 def main():
-    # no case may write the machine's own pass log: a stubbed run that
-    # forgets to stub `remember_pass` would add a row here
+    # no case may write the machine's own pass log or step log: a stubbed
+    # run that forgets to stub the writer would add a row here
     before = preflight.passages()
+    before_steps = preflight.step_times()
     # the verdict is the last line and names a failure by itself, so the
     # lines above it are the only ones that can carry a cause
     check("a cause in the tail is kept",
@@ -296,6 +304,18 @@ def main():
           preflight.usual_step(old + new))
     check("and asking for fewer moves the answer",
           preflight.usual_step(old + new, 2) == ("run_benches.py", 2), "")
+
+    # each step's own time is kept, so the close can name the one whose
+    # number changed most; only a step both passes ran has moved
+    timed = [(2.0, "a.py"), (12.0, "b.py")]
+    check("the step with the largest change is named",
+          preflight.moved(timed, {"a.py": 20.0, "b.py": 10.0})
+          == ("a.py", -18.0),
+          preflight.moved(timed, {"a.py": 20.0, "b.py": 10.0}))
+    check("a step only one pass ran has not moved",
+          preflight.moved([(1.0, "c.py")], {"b.py": 1.0}) is None, "")
+    check("a change is signed", preflight.change(-80.0) == "-1 min 20 s"
+          and preflight.change(4.0) == "+4 s", "")
 
     # the README states a range for a full pass, and the log beside the
     # bench samples is what holds it: a pass outside the range says so
@@ -491,7 +511,13 @@ def main():
             handle.write("# rows seeded by hand\n"
                          " 1553.0  2026-12-08  ok  full\n"
                          "2122.0  when  ok  full\n")
+        with open(scrambled, encoding="utf-8") as handle:
+            original = handle.read()
         fixed, moved = preflight.repair(scrambled)
+        with open(scrambled + ".bak", encoding="utf-8") as handle:
+            kept_before = handle.read()
+        check("a repair keeps the file as it was beside it",
+              kept_before == original, kept_before)
         check("a repair keeps the row and moves the bad line",
               fixed == [(1553.0, "2026-12-08", "ok", "full", "-")]
               and moved == 1, (fixed, moved))
@@ -504,6 +530,19 @@ def main():
               and preflight.reading(scrambled)[1] == [], wrote)
         again, moved = preflight.repair(scrambled)
         check("a second repair has nothing to move", moved == 0, moved)
+        steps = os.path.join(folder, "gate_steps.txt")
+        preflight.remember_steps("fast", [(10.0, "a.py"), (2.5, "b.py")],
+                                 steps)
+        preflight.remember_steps("full", [(20.0, "a.py")], steps)
+        check("a step log keeps each mode's own rows",
+              preflight.step_times(steps) == {
+                  "fast": {"a.py": 10.0, "b.py": 2.5},
+                  "full": {"a.py": 20.0}}, preflight.step_times(steps))
+        preflight.remember_steps("fast", [(3.0, "a.py")], steps)
+        check("a fast pass leaves the full pass's rows alone",
+              preflight.step_times(steps)["full"] == {"a.py": 20.0}
+              and preflight.step_times(steps)["fast"] == {"a.py": 3.0},
+              preflight.step_times(steps))
     finally:
         shutil.rmtree(folder, ignore_errors=True)
 
@@ -663,6 +702,9 @@ def main():
     loop_case()
     check("no case writes the machine's pass log",
           preflight.passages() == before, preflight.passages())
+    check("no case writes the machine's step log",
+          preflight.step_times() == before_steps,
+          preflight.step_times())
     return cases.finish("test_check_preflight")
 
 
