@@ -17,11 +17,13 @@ named is implemented and has a testbench that exercises it; what is not there
 is written down rather than left to be discovered:
 
 - **M3, the 3D path** — the GXFIFO stream, the serialised matrix multiplier,
-  triangle and quad assembly, a flat RGB555 rasteriser, the VRAM write-back
-  and the 3D layer's compositing over engine A are in and measured. Missing:
-  W-buffer depth test, fog, edge marking, toon shading, the alpha test, and
-  the span fill — the rasteriser walks the bounding box a pixel per cycle,
-  which is correct but slower than the hardware's budget for a dense mesh.
+  triangle and quad assembly, a flat RGB555 rasteriser with a 256x192
+  W-buffer depth test, the VRAM write-back and the 3D layer's compositing
+  over engine A are in and measured. Missing: a frame clear for the depth
+  buffer, fog, edge marking, toon shading, the alpha test, and the span
+  fill — the rasteriser walks the bounding box a pixel per cycle and
+  divides once per pixel for the depth, which is correct but slower than
+  the hardware's budget for a dense mesh.
 - **M4, sound, saves and the cartridge** — the sixteen SPU channels, the AUXSPI
   probe with the emulated chip behind it (EEPROM and FRAM read *and* write),
   the MT-32-pi MIDI link and the system I/O a firmware boot needs are in.
@@ -81,7 +83,19 @@ only its own axes. `raster_engine` then assembles
 triangles (and strips, and quads as two triangles each), clips them to
 the 256x192 screen, fills them with a flat RGB555 colour and hands each
 pixel to `vram_arbiter` through
-a request/acknowledge handshake. Pixels land in the bank whose VRAMCNT
+a request/acknowledge handshake. Its depth test is a 256x192 buffer of
+16-bit depths, cleared to the far value at reset: the depth at a pixel is
+the edge-weighted mean of the three vertex depths, which is the same
+linear interpolation in screen space the coverage test implies, and a
+covered pixel is drawn only when it is nearer than, or as near as, the
+one already there, then writes its depth back — at the same depth it
+still draws, so coplanar geometry does not fall out. The z comes from the
+geometry engine, which now carries a transformed z out on its own port;
+`tb_raster_engine` checks one quad at three depths and a triangle whose
+depth runs across its columns, and `tb_3d_path` checks the same quad
+behind, in front of, and behind its own depth again. Nothing clears the
+buffer per frame yet, so a second frame keeps the first one's depths.
+Pixels land in the bank whose VRAMCNT
 MST selects the 3D engine as a 96 KB 256x192 16-bpp frame (a 128 KB
 bank, so A or I under this module's bank-size model), and engine A now
 composites that frame over its own line: after the BG and OBJ passes,
@@ -940,7 +954,8 @@ fpga/
                               VIEWPORT, all six VTX formats, GXSTAT;
                               32-bit (4.12) vertex output          [SIM-VERIFIED]
     video/raster_engine.sv    triangle/strip/quad assembly, bbox clip,
-                              edge-function fill, RGB555 pixel stream
+                              edge-function fill, RGB555 pixel stream,
+                              W-buffer depth test
                                                                   [SIM-VERIFIED]
     cpu/arm9_core.sv          ARM946E-S: ARMv5TE ARM + Thumb
                               (BLX, CLZ, the QADD/QSUB family, SMUL/SMLA xy,
@@ -1101,7 +1116,8 @@ fpga/
                           six vertex formats, MTX_LOAD_4x3 and MTX_MULT,
                           vertex emission, command resync [SIM-VERIFIED]
   tb/tb_raster_engine.sv  triangle and quad fill, strip assembly,
-                          colour, clipping, degenerate primitives
+                          colour, clipping, degenerate primitives,
+                          W-buffer depth test
                                                           [SIM-VERIFIED]
   tb/tb_3d_path.sv        end-to-end: GX triangle and quad -> rasterizer
                           -> VRAM -> engine A composite -> visible pixel,
@@ -3193,7 +3209,7 @@ diagnostics overlay only — NTSC-U, NTSC-J and PAL carts all boot.
 |---|-------|-------|------|
 | M1 | Skeleton, boot, HLE BIOS, main RAM, input + DDR3 cart paths | **complete** | — |
 | M2 | 2D engines A/B, VRAM banking, DMA | **complete** | — |
-| M3 | GXFIFO → serialised multiplier → triangle setup → flat rasteriser → VRAM write-back → 3D layer composited by engine A; both 2D engines' fetches in bursts and the OAM scan pipelined so a line fits its period | **working** | W-buffer depth, fog, edge marking, toon shading, alpha test, span fill |
+| M3 | GXFIFO → serialised multiplier → triangle setup → flat rasteriser → VRAM write-back → 3D layer composited by engine A; both 2D engines' fetches in bursts and the OAM scan pipelined so a line fits its period | **working** | A frame clear for the W-buffer, fog, edge marking, toon shading, alpha test, span fill |
 | M4 | Sixteen SPU channels (PCM8/PCM16/ADPCM, loops, pan, master volume, 48 kHz mix); AUXSPI save probe over an emulated EEPROM/FRAM/FLASH chip; MT-32-pi MIDI and its return mix; timers, IPC, maths, per-CPU IRQ banks, HALT, RTC and the three-device SPI bus | **working** | SPU capture units, `.sav` persistence and erase, cart unlock sequence, FLASH above its 64 KB backed window |
 | M5 | Microphone Off / R3 button / board ADC (LTC2308 at 48 kHz through the touchscreen's AUX channel) and the SPI touchscreen; slot-2 rumble pak (open-bus pattern, pad motors); the lid chord on `EXTKEYIN` | **working** | DS-to-DS wireless |
 | M6 | Cheat engine (Action Replay, 8 entries per clock), the DS-native menu, profiles, the video/audio filter rows, the input replay log and its status strip | **partial** | Save states, rewind |

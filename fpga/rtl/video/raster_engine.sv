@@ -20,6 +20,14 @@
 //   * Fill: every pixel centre inside the bounding box is tested against
 //     the three half-plane edge functions, with one covered pixel emitted
 //     per cycle as an RGB555 value and a linear 256-wide address.
+//   * W-buffer depth test: a 256x192 buffer of 16-bit depths, cleared to
+//     the far value at reset. The depth at a pixel is the edge-weighted
+//     mean of the three vertex depths (the same half-plane weights the
+//     coverage test uses, so it is linear in screen space), and a covered
+//     pixel is drawn only when it is nearer than, or as near as, the one
+//     already there. A drawn pixel writes its depth back. The divide is
+//     per pixel, which is correct but expensive; a per-triangle depth DDA
+//     is the area slice after this one.
 //
 // Pixel convention: a pixel is covered when its centre falls inside the
 // triangle, with edges treated as inclusive. The DS tie-break rule and
@@ -36,9 +44,12 @@
 // Pacing the geometry engine (and span fill) is the throughput slice.
 //
 // What is not here yet (later M3 slices):
-//   * W-buffer/depth, toon shading, edge marking, fog and alpha test —
-//     every covered pixel is written opaque, and the blend unit that
-//     would turn per-vertex alpha into a real alpha test is later work.
+//   * Toon shading, edge marking, fog and alpha test — every covered pixel
+//     is written opaque, and the blend unit that would turn per-vertex
+//     alpha into a real alpha test is later work.
+//   * A frame clear: the depth buffer starts at the far value on reset and
+//     no command clears it, so a second frame keeps the first one's depths
+//     until the core has a buffer swap to hang the clear on.
 //
 // Output colour convention: px_rgb555 = {1'b1, r5, g5, b5}. Bit 15 is the
 // coverage/alpha bit of the 3D colour word; `renderer_2d` treats a frame
@@ -52,6 +63,7 @@ module raster_engine (
 	input            vtx_valid,
 	input signed [31:0] vtx_x,     // 4.12 fixed, ±2048 px
 	input signed [31:0] vtx_y,
+	input signed [31:0] vtx_z,     // 4.12 depth, smaller is nearer
 	input      [7:0] vtx_color,
 	input      [1:0] vtx_poly,
 	input            vtx_first,    // first vertex since BEGIN_VTXS
@@ -76,9 +88,10 @@ localparam [1:0] P_TRIANGLES = 2'd0,
 //------------------------------------------------------------------
 // Vertex queue — {first(1), poly(2), colour(8), y(32), x(32)}
 //------------------------------------------------------------------
-localparam VF_FIRST = 74, VF_POLY = 73, VF_COL = 64, VF_Y = 32, VF_X = 0;
+localparam VF_FIRST = 106, VF_POLY = 105, VF_COL = 96, VF_Z = 64,
+           VF_Y = 32, VF_X = 0;
 
-reg [74:0] vfifo [0:15];
+reg [106:0] vfifo [0:15];
 reg  [3:0] vf_wr = 4'd0;
 reg  [3:0] vf_rd = 4'd0;
 reg  [4:0] vf_cnt = 5'd0;
@@ -89,12 +102,15 @@ wire       vf_empty = (vf_cnt == 5'd0);
 wire       vf_full  = (vf_cnt == 5'd16);
 wire       vf_push  = vtx_valid && !vf_full;
 wire       vf_pop   = (state == S_IDLE) && !vf_empty;
-wire [74:0] vf_head = vfifo[vf_rd];
+wire [106:0] vf_head = vfifo[vf_rd];
 
 // triangle vertices, integer screen coordinates
 reg signed [15:0] ax = 0, ay = 0;
 reg signed [15:0] bx = 0, by = 0;
 reg signed [15:0] cx = 0, cy = 0;
+
+// and their depths in 4.12, straight from the geometry engine
+reg signed [31:0] az = 0, bz = 0, cz = 0;
 
 reg  [15:0] vertex_count = 0;
 reg  [15:0] cur_rgb = 16'h7FFF;
@@ -105,6 +121,7 @@ reg  [15:0] cur_rgb = 16'h7FFF;
 // a quad strip, whose last two corners open the next quad.
 reg signed [15:0] qa_x = 0, qa_y = 0, qb_x = 0, qb_y = 0;
 reg signed [15:0] qc_x = 0, qc_y = 0, qd_x = 0, qd_y = 0;
+reg signed [31:0] qa_z = 0, qb_z = 0, qc_z = 0, qd_z = 0;
 reg  [1:0]  q_after = 2'd0;
 reg         q_strip = 1'b0;
 
@@ -115,6 +132,7 @@ wire        q_first = vf_head[VF_FIRST];
 // the first vertex of a list restarts assembly, so a partial strip can
 // never join the list that comes after it
 wire [15:0] vcount  = q_first ? 16'd0 : vertex_count;
+wire signed [31:0] qz = $signed(vf_head[VF_Z+31:VF_Z]);
 
 // fill state
 // the fill window: the y start needs no register of its own, because py is
@@ -122,6 +140,18 @@ wire [15:0] vcount  = q_first ? 16'd0 : vertex_count;
 reg signed [15:0] bbox_x0 = 0, bbox_x1 = 0, bbox_y1 = 0;
 reg signed [15:0] px = 0, py = 0;
 reg signed [31:0] area = 0;
+
+//------------------------------------------------------------------
+// W-buffer — 256x192 depths, 4.12 truncated to 16 bits (sign, 3 integer
+// bits, 12 fraction), cleared to the far value. A cleared entry is the
+// largest value, so any drawn pixel is nearer than it.
+//------------------------------------------------------------------
+localparam [15:0] W_FAR = 16'sh7FFF;
+
+reg signed [15:0] wbuf [0:49151];
+integer wi;
+
+wire [15:0] paddr = ({8'd0, py[7:0]} << 8) | {8'd0, px[7:0]};
 
 // the queued vertex, in integer pixels. The screen is 256 wide, so the low
 // 16 bits of the fixed-point shift are the whole coordinate
@@ -183,6 +213,20 @@ always @(*) begin
 end
 
 //------------------------------------------------------------------
+// The depth at this pixel: the edge functions are the sub-triangle areas,
+// so e1 weighs A, e2 weighs B and e0 weighs C, and their sum is the whole
+// triangle's area whatever pixel it is, which makes the mean linear in
+// screen space. 4.12 throughout; the buffer keeps the low 16 bits.
+//------------------------------------------------------------------
+wire signed [63:0] wsum = $signed(e0) + $signed(e1) + $signed(e2);
+wire signed [63:0] wmix = $signed(e1) * $signed(az) +
+                          $signed(e2) * $signed(bz) +
+                          $signed(e0) * $signed(cz);
+wire signed [63:0] wval = (wsum == 0) ? 64'sd0 : (wmix / wsum);
+wire signed [15:0] wdepth = wval[15:0];
+wire               wpass  = (wdepth <= wbuf[paddr]);
+
+//------------------------------------------------------------------
 // After a triangle: the quad's second one, or back to idle. The quad
 // strip keeps its last two corners as the next quad's first two, so the
 // vertex count resumes at two and the next vertex is that quad's v2.
@@ -191,17 +235,17 @@ task quad_next;
 	begin
 		case (q_after)
 		2'd1: begin
-			ax <= qa_x; ay <= qa_y;
-			bx <= qc_x; by <= qc_y;
-			cx <= qd_x; cy <= qd_y;
+			ax <= qa_x; ay <= qa_y; az <= qa_z;
+			bx <= qc_x; by <= qc_y; bz <= qc_z;
+			cx <= qd_x; cy <= qd_y; cz <= qd_z;
 			q_after <= 2'd2;
 			state   <= S_SETUP;
 		end
 		2'd2: begin
 			q_after <= 2'd0;
 			if (q_strip) begin
-				qa_x <= qc_x; qa_y <= qc_y;
-				qb_x <= qd_x; qb_y <= qd_y;
+				qa_x <= qc_x; qa_y <= qc_y; qa_z <= qc_z;
+				qb_x <= qd_x; qb_y <= qd_y; qb_z <= qd_z;
 				vertex_count <= 16'd2;
 			end
 			state <= S_IDLE;
@@ -226,8 +270,11 @@ always @(posedge clk) begin
 		vf_rd        <= 4'd0;
 		vf_cnt       <= 5'd0;
 		ax <= 0; ay <= 0; bx <= 0; by <= 0; cx <= 0; cy <= 0;
+		az <= 0; bz <= 0; cz <= 0;
 		qa_x <= 0; qa_y <= 0; qb_x <= 0; qb_y <= 0;
 		qc_x <= 0; qc_y <= 0; qd_x <= 0; qd_y <= 0;
+		qa_z <= 0; qb_z <= 0; qc_z <= 0; qd_z <= 0;
+		for (wi = 0; wi < 49152; wi = wi + 1) wbuf[wi] <= W_FAR;
 		q_after <= 2'd0;
 		q_strip <= 1'b0;
 		px <= 0; py <= 0; area <= 0;
@@ -236,7 +283,8 @@ always @(posedge clk) begin
 		// px_valid is only cleared by the handshake in S_EMIT (and reset),
 		// so a request stays asserted until the arbiter accepts it.
 		if (vf_push) begin
-			vfifo[vf_wr] <= {vtx_first, vtx_poly, vtx_color, vtx_y, vtx_x};
+			vfifo[vf_wr] <= {vtx_first, vtx_poly, vtx_color,
+			                vtx_z, vtx_y, vtx_x};
 			vf_wr        <= vf_wr + 4'd1;
 		end
 
@@ -249,10 +297,12 @@ always @(posedge clk) begin
 				case (q_poly)
 				P_TRIANGLES: begin
 					case (vcount)
-					16'd0: begin ax <= qvx; ay <= qvy; vertex_count <= 16'd1; end
-					16'd1: begin bx <= qvx; by <= qvy; vertex_count <= 16'd2; end
+					16'd0: begin ax <= qvx; ay <= qvy; az <= qz;
+					            vertex_count <= 16'd1; end
+					16'd1: begin bx <= qvx; by <= qvy; bz <= qz;
+					            vertex_count <= 16'd2; end
 					default: begin
-						cx <= qvx; cy <= qvy;
+						cx <= qvx; cy <= qvy; cz <= qz;
 						vertex_count <= 16'd0;
 						state <= S_SETUP;
 					end
@@ -261,19 +311,21 @@ always @(posedge clk) begin
 
 				P_STRIP: begin
 					case (vcount)
-					16'd0: begin ax <= qvx; ay <= qvy; vertex_count <= 16'd1; end
-					16'd1: begin bx <= qvx; by <= qvy; vertex_count <= 16'd2; end
+					16'd0: begin ax <= qvx; ay <= qvy; az <= qz;
+					            vertex_count <= 16'd1; end
+					16'd1: begin bx <= qvx; by <= qvy; bz <= qz;
+					            vertex_count <= 16'd2; end
 					16'd2: begin
 						// first triangle of the strip: (A,B,C)
-						cx <= qvx; cy <= qvy;
+						cx <= qvx; cy <= qvy; cz <= qz;
 						vertex_count <= 16'd3;
 						state <= S_SETUP;
 					end
 					default: begin
 						// window slides: (A,B,C) -> (B,C,new)
-						cx <= qvx;        cy <= qvy;
-						ax <= bx;         ay <= by;
-						bx <= cx;         by <= cy;
+						cx <= qvx;        cy <= qvy;        cz <= qz;
+						ax <= bx;         ay <= by;         az <= bz;
+						bx <= cx;         by <= cy;         bz <= cz;
 						vertex_count <= 16'd3;
 						state <= S_SETUP;
 					end
@@ -282,19 +334,23 @@ always @(posedge clk) begin
 
 				P_QUADS, P_QSTRIP: begin
 					case (vcount)
-					16'd0: begin qa_x <= qvx; qa_y <= qvy; vertex_count <= 16'd1; end
-					16'd1: begin qb_x <= qvx; qb_y <= qvy; vertex_count <= 16'd2; end
-					16'd2: begin qc_x <= qvx; qc_y <= qvy; vertex_count <= 16'd3; end
+					16'd0: begin qa_x <= qvx; qa_y <= qvy; qa_z <= qz;
+					            vertex_count <= 16'd1; end
+					16'd1: begin qb_x <= qvx; qb_y <= qvy; qb_z <= qz;
+					            vertex_count <= 16'd2; end
+					16'd2: begin qc_x <= qvx; qc_y <= qvy; qc_z <= qz;
+					            vertex_count <= 16'd3; end
 					default: begin
 						// the fourth corner. A separate quad is
 						// (TL,BL,BR,TR), so its first triangle is
 						// (v0,v1,v2); a quad strip's quads are laid out
 						// TL,BL,TR,BR and take the diagonal v0-v3
-						qd_x <= qvx;        qd_y <= qvy;
-						ax   <= qa_x;       ay   <= qa_y;
-						bx   <= qb_x;       by   <= qb_y;
+						qd_x <= qvx;        qd_y <= qvy;        qd_z <= qz;
+						ax   <= qa_x;       ay   <= qa_y;       az   <= qa_z;
+						bx   <= qb_x;       by   <= qb_y;       bz   <= qb_z;
 						cx   <= (q_poly == P_QSTRIP) ? qvx : qc_x;
 						cy   <= (q_poly == P_QSTRIP) ? qvy : qc_y;
+						cz   <= (q_poly == P_QSTRIP) ? qz  : qc_z;
 						vertex_count <= 16'd0;
 						q_strip <= (q_poly == P_QSTRIP);
 						q_after <= 2'd1;
@@ -323,10 +379,13 @@ always @(posedge clk) begin
 		end
 
 		S_FILL: begin
-			if (covered) begin
-				// hand the pixel to the VRAM master and wait for its ack
+			if (covered && wpass) begin
+				// hand the pixel to the VRAM master and wait for its ack;
+				// the depth goes into the buffer now, so the next triangle
+				// through this pixel is tested against it
+				wbuf[paddr] <= wdepth;
 				px_valid  <= 1'b1;
-				px_addr   <= ({8'd0, py[7:0]} << 8) | {8'd0, px[7:0]};
+				px_addr   <= paddr;
 				// coverage bit 15 set: the compositor treats a clear bit as
 				// transparent, so a black polygon still draws
 				px_rgb555 <= {1'b1, cur_rgb[14:0]};

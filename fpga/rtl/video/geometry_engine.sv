@@ -30,6 +30,10 @@
 //     the viewport orthographically (w is carried, not divided). That is
 //     exact for 2D-style submissions and the first 3D bring-up tests; the
 //     divide and clip arrive with the rasterizer.
+//   * The transformed z leaves as `vtx_z` for the rasterizer's W-buffer. It
+//     is the clip-space z, not w: with w always 1.0 the two differ only by
+//     the projection's scale, and the buffer compares depths of one scene,
+//     so the smaller value is the nearer one either way.
 //   * The matrix stack holds 8 of the hardware's 31 levels. The composite
 //     matrix and the vertex transform share one time-multiplexed 64x32
 //     multiplier (AREA.md item 1), so a vertex takes ten clocks and a
@@ -55,6 +59,7 @@ module geometry_engine (
 	output reg        vtx_valid,
 	output reg signed [31:0] vtx_x,   // 4.12 fixed
 	output reg signed [31:0] vtx_y,
+	output reg signed [31:0] vtx_z,   // 4.12 depth, for the W-buffer
 	output reg  [7:0] vtx_color,
 	output reg  [1:0] vtx_poly,  // polygon mode
 	output reg        vtx_first  // the first vertex since BEGIN_VTXS
@@ -225,9 +230,10 @@ reg  signed [63:0] mul_a = 64'sd0;
 reg  signed [31:0] mul_b = 32'sd0;
 wire signed [63:0] product = mul_a * mul_b;
 
-// comp[4k + col] — the k-th term of the cx (col 0) or cy (col 1) dot product
-function automatic [3:0] comp_term(input [2:0] n);
-	comp_term = {n[1:0], 1'b0, n[2]};
+// comp[4k + col] — the k-th term of the col dot product: col 0 is cx, 1 is
+// cy and 2 is cz, and vn[1:0] is k
+function automatic [3:0] comp_term(input [3:0] n);
+	comp_term = {n[1:0], n[3:2]};
 endfunction
 
 reg signed [31:0] mres [0:11];   // MTX_SCALE / MTX_TRANS results
@@ -235,6 +241,7 @@ reg signed [31:0] mm   [0:15];   // MTX_MULT_* result, copied in at F_WAIT
 reg signed [63:0] acc = 64'sd0;   // dot-product accumulator
 reg signed [63:0] cxr = 64'sd0;   // projected vertex, 4.12
 reg signed [63:0] cyr = 64'sd0;
+reg signed [63:0] czr = 64'sd0;   // its depth, 4.12
 reg signed [63:0] sxr = 64'sd0;   // mapped x, 4.12
 
 // normalised coordinate + 1.0
@@ -284,7 +291,7 @@ endfunction
 
 reg  [2:0] cst       = C_IDLE;
 reg  [5:0] cn        = 6'd0;      // 0..63 over the composite's products
-reg  [2:0] vn        = 3'd0;      // 0..7: the cx terms, then the cy terms
+reg  [3:0] vn        = 4'd0;      // 0..11: cx, then cy, then cz terms
 reg  [3:0] sn        = 4'd0;      // 0..11 (scale) or 0..8 (translate)
 	reg        need_comp = 1'b1;      // comp[] no longer matches the matrices
 reg        list_due  = 1'b0;      // a BEGIN_VTXS has no vertex yet
@@ -388,10 +395,12 @@ always @(posedge clk) begin
 		acc       <= 64'sd0;
 		cxr       <= 64'sd0;
 		cyr       <= 64'sd0;
+		czr       <= 64'sd0;
 		sxr       <= 64'sd0;
 		vtx_valid <= 1'b0;
 		vtx_x     <= 32'd0;
 		vtx_y     <= 32'd0;
+		vtx_z     <= 32'd0;
 		vtx_color <= 8'd0;
 		vtx_poly  <= 2'b00;
 		vtx_first <= 1'b0;
@@ -405,7 +414,7 @@ always @(posedge clk) begin
 			if (vtx_start) begin
 				acc <= 64'sd0;
 				cn  <= 6'd0;
-				vn  <= 3'd0;
+				vn  <= 4'd0;
 				cst <= need_comp ? C_MAC : C_VTX;
 			end else if (mmul_start) begin
 				acc <= 64'sd0;
@@ -437,17 +446,19 @@ always @(posedge clk) begin
 
 		C_VTX: begin
 			if (vn[1:0] == 2'd3) begin
-				if (vn[2]) cyr <= (acc + product) >>> 12;
-				else       cxr <= (acc + product) >>> 12;
+				// last term of this column: cx, then cy, then cz
+				if (vn[3:2] == 2'd0)      cxr <= (acc + product) >>> 12;
+				else if (vn[3:2] == 2'd1) cyr <= (acc + product) >>> 12;
+				else                      czr <= (acc + product) >>> 12;
 				acc <= 64'sd0;
 			end else begin
 				acc <= acc + product;
 			end
-			if (vn == 3'd7) begin
-				vn  <= 3'd0;
+			if (vn == 4'd11) begin
+				vn  <= 4'd0;
 				cst <= C_SX;
 			end else begin
-				vn <= vn + 3'd1;
+				vn <= vn + 4'd1;
 			end
 		end
 
@@ -460,6 +471,7 @@ always @(posedge clk) begin
 			vtx_valid <= 1'b1;
 			vtx_x     <= sxr[31:0];
 			vtx_y     <= sy_next[31:0];
+			vtx_z     <= czr[31:0];
 			vtx_color <= cur_color[7:0];
 			vtx_poly  <= prim;
 			// the list flag rides with the first vertex of the list only,

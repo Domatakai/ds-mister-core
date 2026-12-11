@@ -1219,7 +1219,7 @@ wire        gx_we;
 wire  [9:0] gx_addr;
 wire [31:0] gx_data, gx_rdata;
 wire        gx_vtx_valid;
-wire signed [31:0] gx_vtx_x, gx_vtx_y;
+wire signed [31:0] gx_vtx_x, gx_vtx_y, gx_vtx_z;
 wire  [7:0] gx_vtx_color;
 wire  [1:0] gx_vtx_poly;
 wire        gx_vtx_first;
@@ -1401,6 +1401,7 @@ geometry_engine geometry_engine (
 	.vtx_valid(gx_vtx_valid),
 	.vtx_x(gx_vtx_x),
 	.vtx_y(gx_vtx_y),
+	.vtx_z(gx_vtx_z),
 	.vtx_color(gx_vtx_color),
 	.vtx_poly(gx_vtx_poly),
 	.vtx_first(gx_vtx_first)
@@ -1412,6 +1413,7 @@ raster_engine raster_engine (
 	.vtx_valid(gx_vtx_valid),
 	.vtx_x(gx_vtx_x),
 	.vtx_y(gx_vtx_y),
+	.vtx_z(gx_vtx_z),
 	.vtx_color(gx_vtx_color),
 	.vtx_poly(gx_vtx_poly),
 	.vtx_first(gx_vtx_first),
@@ -1427,6 +1429,7 @@ raster_engine raster_engine (
 	assign gx_vtx_valid  = 1'b0;
 	assign gx_vtx_x      = 32'sd0;
 	assign gx_vtx_y      = 32'sd0;
+	assign gx_vtx_z      = 32'sd0;
 	assign gx_vtx_color  = 8'd0;
 	assign gx_vtx_poly   = 2'd0;
 	assign gx_vtx_first  = 1'b0;

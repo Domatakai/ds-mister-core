@@ -24,7 +24,7 @@ reg  [9:0]  reg_addr = 10'h0;
 reg  [31:0] reg_data = 0;
 wire [31:0] reg_rdata;
 wire        vtx_valid;
-wire signed [31:0] vtx_x, vtx_y;
+wire signed [31:0] vtx_x, vtx_y, vtx_z;
 wire  [7:0] vtx_color;
 wire  [1:0] vtx_poly;
 wire        vtx_first;
@@ -33,6 +33,8 @@ integer errors = 0;
 integer i;
 integer guard;
 reg     exp_first = 0;   // the list flag the next vertex must carry
+reg     z_on = 0;       // when set, vtx() also checks the emitted depth
+reg signed [31:0] exp_z = 0;
 
 geometry_engine dut (
 	.clk(clk),
@@ -44,6 +46,7 @@ geometry_engine dut (
 	.vtx_valid(vtx_valid),
 	.vtx_x(vtx_x),
 	.vtx_y(vtx_y),
+	.vtx_z(vtx_z),
 	.vtx_color(vtx_color),
 	.vtx_poly(vtx_poly),
 	.vtx_first(vtx_first)
@@ -118,6 +121,10 @@ task vtx(input signed [31:0] ex, input signed [31:0] ey, input [1:0] ep, input [
 			if (vtx_poly  != ep) fail("vtx_poly mismatch");
 			if (vtx_color != ec) fail("vtx_color mismatch");
 			if (vtx_first !== exp_first) fail("vtx_first mismatch");
+			if (z_on && vtx_z !== exp_z) begin
+				$display("   got z=%0d, expected %0d", $signed(vtx_z), $signed(exp_z));
+				fail("vtx_z mismatch");
+			end
 			if (vtx_x != ex || vtx_y != ey)
 				$display("   got x=%0d y=%0d, expected x=%0d y=%0d",
 				         $signed(vtx_x), $signed(vtx_y), $signed(ex), $signed(ey));
@@ -306,7 +313,25 @@ initial begin
 	exp_first = 0;
 	vtx(32'h000F_F000, 32'h0005_F800, 2'd0, 8'h00);  // 255.0, 95.5
 
-	// 19 — FIFO drains: everything queued has been consumed
+	// 19 — the transformed z leaves the engine: the same MTX_MULT path that
+	//      carries x and y also carries z, so a vertex at z = 1.0 through a
+	//      matrix that doubles z comes out at z = 2.0 (8192 in 4.12)
+	op(8'h15);                               // MTX_IDENTITY
+	op(8'h18);                               // MTX_MULT_4x4
+	wr(32'h0000_1000); wr(0); wr(0); wr(0);
+	wr(0); wr(32'h0000_1000); wr(0); wr(0);
+	wr(0); wr(0); wr(32'h0000_2000); wr(0);  // row 2: z *= 2.0
+	wr(0); wr(0); wr(0); wr(32'h0000_1000);
+	op(8'h23);                               // VTX_16 at (0, 0) with z = 1.0
+	wr(32'h0000_0000);
+	wr(32'h0000_1000);
+	exp_first = 0;
+	z_on  = 1;
+	exp_z = 8192;
+	vtx(32'h0007_F800, 32'h0005_F800, 2'd0, 8'h00);
+	z_on  = 0;
+
+	// 20 — FIFO drains: everything queued has been consumed
 	stat(s);
 	check(s[24] == 1'b1, "FIFO empty at end");
 	check(s[0] == 1'b0, "engine idle at end");

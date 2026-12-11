@@ -31,6 +31,8 @@
 //     list rule covers 3-vertex strips as well as quads
 //   * the frame address a pixel is written to is the one the compositor
 //     reads back (both go through the MST=2 bank, 256-wide, 16 bpp)
+//   * the W-buffer is in the path: the same quad at a greater depth reaches
+//     SDRAM not at all, and at a smaller depth it reaches it in full
 //   * with DISP3DCNT bit 0 clear nothing of the frame reaches the screen
 //   * a pixel written before the line is fetched does not appear on a line
 //     that was fetched earlier (no retroactive compositing)
@@ -65,7 +67,7 @@ reg  [9:0]  gx_addr = 10'h000;
 reg  [31:0] gx_data = 0;
 wire [31:0] gx_rdata;
 wire        vtx_valid;
-wire signed [31:0] vtx_x, vtx_y;
+wire signed [31:0] vtx_x, vtx_y, vtx_z;
 wire  [7:0] vtx_color;
 wire  [1:0] vtx_poly;
 wire        vtx_first;
@@ -80,6 +82,7 @@ geometry_engine geometry_engine (
 	.vtx_valid(vtx_valid),
 	.vtx_x(vtx_x),
 	.vtx_y(vtx_y),
+	.vtx_z(vtx_z),
 	.vtx_color(vtx_color),
 	.vtx_poly(vtx_poly),
 	.vtx_first(vtx_first)
@@ -99,6 +102,7 @@ raster_engine raster_engine (
 	.vtx_valid(vtx_valid),
 	.vtx_x(vtx_x),
 	.vtx_y(vtx_y),
+	.vtx_z(vtx_z),
 	.vtx_color(vtx_color),
 	.vtx_poly(vtx_poly),
 	.vtx_first(vtx_first),
@@ -563,6 +567,50 @@ initial begin
 	// rectangle, so the second triangle of the quad was drawn and no pixel
 	// was drawn twice. Where those pixels landed is checked on screen
 	// below, through the compositor's own frame reads.
+
+	// ---- the same quad at three depths --------------------------------
+	// The quad above left depth 0 at every one of its 3072 pixels. Sent
+	// again with every vertex at z = +1.0 it is behind them all, so the
+	// fill runs and rejects every pixel without a single frame write; at
+	// z = -1.0 it is in front and draws all 3072 again; sent far once more
+	// it is rejected again, now against the near depth it left behind.
+	// Each VTX_16 is (x,y) then (z,w), so the depth rides on the vertex.
+	wr_base = sdram_model.n_write;
+	op(8'h40); wr(32'h0000_0001);   // BEGIN_VTXS = quads
+	op(8'h23); wr(32'h0000_0000); wr(32'h0000_1000);  // v0 TL (127.5, 95.5) z=+1.0
+	op(8'h23); wr(32'h0800_0000); wr(32'h0000_1000);  // v1 BL z = +1.0
+	op(8'h23); wr(32'h0800_0800); wr(32'h0000_1000);  // v2 BR z = +1.0
+	op(8'h23); wr(32'h0000_0800); wr(32'h0000_1000);  // v3 TR z = +1.0
+	idle_gx;
+	// the fill still visits every pixel of the rectangle to reject it, so
+	// let it finish before the count is read: a rejected pixel never
+	// writes, so the count cannot rise after this point
+	repeat (20000) @(negedge clk);
+	check(sdram_model.n_write == wr_base,
+	      "the same quad behind the first one drew no pixel");
+
+	op(8'h40); wr(32'h0000_0001);   // BEGIN_VTXS = quads
+	op(8'h23); wr(32'h0000_0000); wr(32'h0000_F000);  // v0 TL, z = -1.0
+	op(8'h23); wr(32'h0800_0000); wr(32'h0000_F000);  // v1 BL
+	op(8'h23); wr(32'h0800_0800); wr(32'h0000_F000);  // v2 BR
+	op(8'h23); wr(32'h0000_0800); wr(32'h0000_F000);  // v3 TR
+	idle_gx;
+
+	drain(wr_base + 3072);
+	check(sdram_model.n_write - wr_base == 3072,
+	      "the nearer quad drew all 3072 pixels again");
+
+	op(8'h40); wr(32'h0000_0001);   // BEGIN_VTXS = quads
+	op(8'h23); wr(32'h0000_0000); wr(32'h0000_1000);  // v0 TL, z = +1.0
+	op(8'h23); wr(32'h0800_0000); wr(32'h0000_1000);  // v1 BL
+	op(8'h23); wr(32'h0800_0800); wr(32'h0000_1000);  // v2 BR
+	op(8'h23); wr(32'h0000_0800); wr(32'h0000_1000);  // v3 TR
+	idle_gx;
+	repeat (20000) @(negedge clk);
+	check(sdram_model.n_write - wr_base == 3072,
+	      "the far quad is still behind the near depth, so it is rejected");
+	check(sdram_model.errs == 0,
+	      "the depth cases left no SDRAM protocol error");
 
 	// ---- two QUAD_STRIP lists of the same mode must not join -----------
 	// A quad strip carries its last two corners into the next quad, but a

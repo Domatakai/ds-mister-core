@@ -16,6 +16,11 @@
 //     covers 16 pixels and draws the 4 of its diagonal twice: 20
 //     emissions. A quad strip carries the last two corners on, so two
 //     squares side by side give 32 distinct pixels in 40 emissions.
+//   * W-buffer: a quad at z = -1 draws 20, the same quad at z = +1 draws
+//     nothing because it is behind, and one at z = -2 draws 20 again.
+//   * Interpolated depth: a triangle whose z runs from -8.0 at x = 30 to
+//     0.0 at x = 38 stores a different depth per column, so a flat band at
+//     z = -4 is hidden for x <= 33 and drawn for x >= 34.
 //============================================================================
 `timescale 1ns/1ps
 
@@ -26,6 +31,7 @@ reg         reset = 1;
 reg         vtx_valid = 0;
 reg signed [31:0] vtx_x = 0;
 reg signed [31:0] vtx_y = 0;
+reg signed [31:0] vtx_z = 0;
 reg   [7:0] vtx_color = 8'hFF;
 reg   [1:0] vtx_poly = 2'd0;
 reg         vtx_first = 0;
@@ -44,6 +50,7 @@ raster_engine dut (
 	.vtx_valid(vtx_valid),
 	.vtx_x(vtx_x),
 	.vtx_y(vtx_y),
+	.vtx_z(vtx_z),
 	.vtx_color(vtx_color),
 	.vtx_poly(vtx_poly),
 	.vtx_first(vtx_first),
@@ -109,10 +116,19 @@ endtask
 // list flag is good for one vertex, so a list needs begin_list first
 task vert(input integer x, input integer y, input [7:0] col, input [1:0] mode);
 	begin
+		vertz(x, y, 0, col, mode);
+	end
+endtask
+
+// the same with a depth in 4.12: smaller is nearer, as the W-buffer reads it
+task vertz(input integer x, input integer y, input integer z,
+           input [7:0] col, input [1:0] mode);
+	begin
 		@(negedge clk);
 		vtx_valid = 1;
 		vtx_x     = x * 4096;
 		vtx_y     = y * 4096;
+		vtx_z     = z * 4096;
 		vtx_color = col;
 		vtx_poly  = mode;
 		@(negedge clk);
@@ -320,6 +336,72 @@ initial begin
 	check(hits(10) == 1, "the third quad covers x = 10");
 	check(hits(4)  == 2, "the second quad opens on the carried corner");
 	check(hits(8)  == 2, "the third quad opens on the carried corner");
+
+	// ---- 9: the W-buffer rejects a quad that is behind -----------------
+	// the depths here are negative so the fill beats the depth 0 that case
+	// 4 left over most of the screen; a vertex z of -1 is 4.12 -1.0
+	clear_capture();
+	begin_list;
+	vertz(20, 20, -1, 8'hFF, 2'd1);
+	vertz(20, 24, -1, 8'hFF, 2'd1);
+	vertz(24, 24, -1, 8'hFF, 2'd1);
+	vertz(24, 20, -1, 8'hFF, 2'd1);
+	settle();
+	check(cap_n == 20, "the near quad draws its 20 pixels");
+
+	clear_capture();
+	begin_list;
+	vertz(20, 20, 1, 8'hFF, 2'd1);
+	vertz(20, 24, 1, 8'hFF, 2'd1);
+	vertz(24, 24, 1, 8'hFF, 2'd1);
+	vertz(24, 20, 1, 8'hFF, 2'd1);
+	settle();
+	check(cap_n == 0, "the same quad behind it draws nothing");
+
+	clear_capture();
+	begin_list;
+	vertz(20, 20, -2, 8'hFF, 2'd1);
+	vertz(20, 24, -2, 8'hFF, 2'd1);
+	vertz(24, 24, -2, 8'hFF, 2'd1);
+	vertz(24, 20, -2, 8'hFF, 2'd1);
+	settle();
+	check(cap_n == 20, "a nearer quad replaces it, so the buffer is live");
+
+	// ---- 10: the stored depth is interpolated across the triangle ------
+	// z runs from -8.0 at x = 30 to 0.0 at x = 38, so at pixel centre
+	// (x+0.5, y+0.5) the depth is x - 37.5: negative everywhere inside,
+	// which keeps every drawn pixel in front of the depth 0 that case 4
+	// left on the screen. The pixel centres inside satisfy
+	// (x-30) + (y-40) <= 7, which is 36 of them.
+	clear_capture();
+	begin_list;
+	vertz(30, 40, -8, 8'hFF, 2'd0);
+	vertz(38, 40,  0, 8'hFF, 2'd0);
+	vertz(30, 48, -8, 8'hFF, 2'd0);
+	settle();
+	check(cap_n == 36, "the slanted triangle covers 36 pixels");
+
+	// a band at z = -4 over columns 31..36: hidden where the triangle is
+	// in front of it (depth < -4, so x <= 33), drawn where it is behind
+	// (x >= 34). Its diagonal runs through the centre of (35,42), so that
+	// pixel is the one drawn by both halves: 7 emissions, 6 pixels.
+	clear_capture();
+	begin_list;
+	vertz(31, 41, -4, 8'hFF, 2'd1);
+	vertz(31, 43, -4, 8'hFF, 2'd1);
+	vertz(37, 43, -4, 8'hFF, 2'd1);
+	vertz(37, 41, -4, 8'hFF, 2'd1);
+	settle();
+	$display("  depth band: %0d pixels", cap_n);
+	check(distinct() == 6, "six band pixels are in front, four hidden");
+	check(cap_n == 7, "the diagonal pixel is drawn by both halves");
+	check(hits(41*256+34) == 1, "band pixel (34,41) is in front of the triangle");
+	check(hits(41*256+35) == 1, "band pixel (35,41) is in front of the triangle");
+	check(hits(42*256+34) == 1, "band pixel (34,42) is in front of the triangle");
+	check(hits(41*256+33) == 0, "band pixel (33,41) is hidden");
+	check(hits(41*256+32) == 0, "band pixel (32,41) is hidden");
+	check(hits(41*256+31) == 0, "band pixel (31,41) is hidden");
+	check(hits(42*256+33) == 0, "band pixel (33,42) is hidden");
 
 	if (errors == 0) $display("tb_raster_engine: PASS");
 	else             $display("tb_raster_engine: %0d FAILURES", errors);
