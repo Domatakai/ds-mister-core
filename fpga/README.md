@@ -17,12 +17,11 @@ named is implemented and has a testbench that exercises it; what is not there
 is written down rather than left to be discovered:
 
 - **M3, the 3D path** — the GXFIFO stream, the serialised matrix multiplier,
-  triangle assembly, a flat RGB555 rasteriser, the VRAM write-back and the 3D
-  layer's compositing over engine A are in and measured. Missing: W-buffer
-  depth test, fog, edge marking, toon shading, the alpha test, QUADS and
-  QUAD_STRIP (their vertices are consumed, nothing is drawn), and the span
-  fill — the rasteriser walks the bounding box a pixel per cycle, which is
-  correct but slower than the hardware's budget for a dense mesh.
+  triangle and quad assembly, a flat RGB555 rasteriser, the VRAM write-back
+  and the 3D layer's compositing over engine A are in and measured. Missing:
+  W-buffer depth test, fog, edge marking, toon shading, the alpha test, and
+  the span fill — the rasteriser walks the bounding box a pixel per cycle,
+  which is correct but slower than the hardware's budget for a dense mesh.
 - **M4, sound, saves and the cartridge** — the sixteen SPU channels, the AUXSPI
   probe with the emulated chip behind it (EEPROM and FRAM read *and* write),
   the MT-32-pi MIDI link and the system I/O a firmware boot needs are in.
@@ -75,8 +74,9 @@ MTX_SCALE/MTX_TRANS products — is one time-multiplexed 64x32 multiplier:
 10 clocks a vertex, 64 to rebuild the composite, 12 and 9 for the two
 matrix commands. That took the engine from 22,433 ALUTs and 106 DSP
 blocks to 4,319 and 6 (AREA.md item 1). `raster_engine` then assembles
-triangles (and strips), clips them to the 256x192 screen, fills them
-with a flat RGB555 colour and hands each pixel to `vram_arbiter` through
+triangles (and strips, and quads as two triangles each), clips them to
+the 256x192 screen, fills them with a flat RGB555 colour and hands each
+pixel to `vram_arbiter` through
 a request/acknowledge handshake. Pixels land in the bank whose VRAMCNT
 MST selects the 3D engine as a 96 KB 256x192 16-bpp frame (a 128 KB
 bank, so A or I under this module's bank-size model), and engine A now
@@ -88,6 +88,16 @@ priority for the layer and DISP3DCNT bit 0 as its enable, per GBATEK.
 That merge is measured, not assumed, and measured through the real
 memory chain (`tb_3d_path` runs vram_arbiter, mem_arbiter, sdram_ctrl and
 a protocol-checking SDRAM device model).
+
+A quad is two triangles. A separate quad is (TL,BL,BR,TR), so the split is
+(v0,v1,v2) then (v0,v2,v3); a quad strip lays its quads out TL,BL,TR,BR and
+splits on the v0-v3 diagonal, then carries its last two corners into the
+next quad — the vertex count GBATEK gives is 4 + (N-1)*2 for N quads. A
+BEGIN_VTXS starts a new list, so a strip never carries corners into the
+list that follows, and `tb_3d_path` checks two quad strips in a row. The
+DS fills a quad from its four edges, so a pixel centre exactly on the
+diagonal is drawn twice here. `tb_raster_engine` checks both: a 4x4 square
+is 16 pixels in 20 emissions, and a two-quad strip is 32 in 40.
 
 Both CPUs are real cores. `arm9_core` (ARM946E-S) and `arm7_core`
 (ARM7TDMI) fetch, decode and execute through their own masters on that
@@ -676,7 +686,7 @@ instead of GBATEK's 1D tile order (a pre-existing simplification, now a
 single address function, `shw_addr`, that the row burst follows), a line
 with more than ~30 sprites will still overrun, the fill is one pixel per
 cycle versus the hardware's 15-cycle polygon budget, and depth/fog/edge
-marking, alpha test and QUAD primitives are not implemented.
+marking and the alpha test are not implemented.
 
 ### VRAM addressing
 
@@ -922,8 +932,9 @@ fpga/
     video/geometry_engine.sv  GXFIFO decode (GBATEK table), 4.12 matrix
                               stack, MTX_*, VIEWPORT, VTX_16/VTX_XY, GXSTAT;
                               32-bit (4.12) vertex output          [SIM-VERIFIED]
-    video/raster_engine.sv    triangle/strip assembly, bbox clip, edge-
-                              function fill, RGB555 pixel stream  [SIM-VERIFIED]
+    video/raster_engine.sv    triangle/strip/quad assembly, bbox clip,
+                              edge-function fill, RGB555 pixel stream
+                                                                  [SIM-VERIFIED]
     cpu/arm9_core.sv          ARM946E-S: ARMv5TE ARM + Thumb
                               (BLX, CLZ, the QADD/QSUB family, SMUL/SMLA xy,
                               LDRD/STRD), CP15, CPSR/SPSR banks, the six
@@ -1081,11 +1092,12 @@ fpga/
                           and 3D layer burst read-back    [SIM-VERIFIED]
   tb/tb_geometry_engine.sv GXFIFO decode, matrix stack, viewport,
                           vertex emission, command resync [SIM-VERIFIED]
-  tb/tb_raster_engine.sv  triangle fill, strip assembly, colour,
-                          clipping, degenerate primitives  [SIM-VERIFIED]
-  tb/tb_3d_path.sv        end-to-end: GX triangle -> rasterizer -> VRAM
-                          -> engine A composite -> visible pixel, through
-                          the real memory chain             [SIM-VERIFIED]
+  tb/tb_raster_engine.sv  triangle and quad fill, strip assembly,
+                          colour, clipping, degenerate primitives
+                                                          [SIM-VERIFIED]
+  tb/tb_3d_path.sv        end-to-end: GX triangle and quad -> rasterizer
+                          -> VRAM -> engine A composite -> visible pixel,
+                          through the real memory chain    [SIM-VERIFIED]
   tb/tb_sdram_ctrl.sv     controller vs a strict device model: init,
                           open-row reuse, row crossing, byte masks,
                           refresh, request-latch coverage, linear and
@@ -2455,7 +2467,7 @@ iverilog -g2012 -o /tmp/tb_gx tb/tb_geometry_engine.sv \
 vvp /tmp/tb_gx
 # tb_geometry_engine: PASS
 
-# 14. rasterizer — triangle fill, strips, colour, clipping
+# 14. rasterizer — triangle and quad fill, colour, clipping
 iverilog -g2012 -o /tmp/tb_ras tb/tb_raster_engine.sv \
          rtl/video/raster_engine.sv
 vvp /tmp/tb_ras
@@ -3173,7 +3185,7 @@ diagnostics overlay only — NTSC-U, NTSC-J and PAL carts all boot.
 |---|-------|-------|------|
 | M1 | Skeleton, boot, HLE BIOS, main RAM, input + DDR3 cart paths | **complete** | — |
 | M2 | 2D engines A/B, VRAM banking, DMA | **complete** | — |
-| M3 | GXFIFO → serialised multiplier → triangle setup → flat rasteriser → VRAM write-back → 3D layer composited by engine A; both 2D engines' fetches in bursts and the OAM scan pipelined so a line fits its period | **working** | W-buffer depth, fog, edge marking, toon shading, alpha test, QUADS/QUAD_STRIP, span fill |
+| M3 | GXFIFO → serialised multiplier → triangle setup → flat rasteriser → VRAM write-back → 3D layer composited by engine A; both 2D engines' fetches in bursts and the OAM scan pipelined so a line fits its period | **working** | W-buffer depth, fog, edge marking, toon shading, alpha test, span fill |
 | M4 | Sixteen SPU channels (PCM8/PCM16/ADPCM, loops, pan, master volume, 48 kHz mix); AUXSPI save probe over an emulated EEPROM/FRAM/FLASH chip; MT-32-pi MIDI and its return mix; timers, IPC, maths, per-CPU IRQ banks, HALT, RTC and the three-device SPI bus | **working** | SPU capture units, `.sav` persistence and erase, cart unlock sequence, FLASH above its 64 KB backed window |
 | M5 | Microphone Off / R3 button / board ADC (LTC2308 at 48 kHz through the touchscreen's AUX channel) and the SPI touchscreen; slot-2 rumble pak (open-bus pattern, pad motors); the lid chord on `EXTKEYIN` | **working** | DS-to-DS wireless |
 | M6 | Cheat engine (Action Replay, 8 entries per clock), the DS-native menu, profiles, the video/audio filter rows, the input replay log and its status strip | **partial** | Save states, rewind |

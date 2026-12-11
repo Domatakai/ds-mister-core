@@ -12,6 +12,10 @@
 //   * RGB555 expansion of 0x1B is 0x037F plus the bit-15 coverage
 //     marker -> 0x837F; white is 0xFFFF.
 //   * A triangle far off-screen must still clip to 0..255 x 0..191.
+//   * A quad is two triangles, (v0,v1,v2) then (v0,v2,v3). A 4x4 square
+//     covers 16 pixels and draws the 4 of its diagonal twice: 20
+//     emissions. A quad strip carries the last two corners on, so two
+//     squares side by side give 32 distinct pixels in 40 emissions.
 //============================================================================
 `timescale 1ns/1ps
 
@@ -24,6 +28,7 @@ reg signed [31:0] vtx_x = 0;
 reg signed [31:0] vtx_y = 0;
 reg   [7:0] vtx_color = 8'hFF;
 reg   [1:0] vtx_poly = 2'd0;
+reg         vtx_first = 0;
 
 wire        px_valid;
 wire [15:0] px_addr;
@@ -41,6 +46,7 @@ raster_engine dut (
 	.vtx_y(vtx_y),
 	.vtx_color(vtx_color),
 	.vtx_poly(vtx_poly),
+	.vtx_first(vtx_first),
 	.px_valid(px_valid),
 	.px_addr(px_addr),
 	.px_rgb555(px_rgb555),
@@ -236,7 +242,38 @@ initial begin
 	check(cap_n <= 49152, "fill stays inside the screen area");
 	check(oob == 0, "no pixel address outside 256x192");
 
-	// ---- 5: degenerate triangle draws nothing --------------------------
+	// ---- 5: separate quad is two triangles -----------------------------
+	clear_capture();
+	vert(0, 0, 8'hFF, 2'd1);
+	vert(4, 0, 8'hFF, 2'd1);
+	vert(4, 4, 8'hFF, 2'd1);
+	vert(0, 4, 8'hFF, 2'd1);
+	settle();
+
+	$display("  quad: %0d pixels, %0d distinct", cap_n, distinct());
+	check(cap_n == 20, "a quad emits two triangles (20 pixels)");
+	check(distinct() == 16, "a 4x4 quad covers 16 pixels");
+	check((hits(3) == 1) && (hits(768) == 1), "off-diagonal corners drawn once");
+	check(hits(257) == 2, "a diagonal pixel is drawn by both halves");
+
+	// ---- 6: quad strip keeps the last two corners ----------------------
+	clear_capture();
+	vert(0, 0, 8'hFF, 2'd3);
+	vert(0, 4, 8'hFF, 2'd3);
+	vert(4, 0, 8'hFF, 2'd3);
+	vert(4, 4, 8'hFF, 2'd3);
+	vert(8, 0, 8'hFF, 2'd3);
+	vert(8, 4, 8'hFF, 2'd3);
+	settle();
+
+	$display("  quad strip: %0d pixels, %0d distinct", cap_n, distinct());
+	check(cap_n == 40, "a two-quad strip emits four triangles (40 pixels)");
+	check(distinct() == 32, "two 4x4 squares cover 32 pixels");
+	check(hits(4) == 2, "a seam pixel is drawn by both halves of a quad");
+	check(hits(3) == 1, "the first quad ends at x = 3");
+	check(hits(7) == 1, "the second quad is drawn");
+
+	// ---- 7: degenerate triangle draws nothing --------------------------
 	clear_capture();
 	vert(2, 2, 8'hFF, 2'd0);
 	vert(2, 2, 8'hFF, 2'd0);

@@ -22,6 +22,13 @@
 // Checks:
 //   * a white TRIANGLES primitive covers the pixels inside its edges and
 //     leaves the rest at the backdrop colour
+//   * a green QUADS primitive of four vertices covers its whole rectangle
+//     and draws no pixel twice, so the GX chain carries 4-vertex
+//     primitives as well as 3-vertex ones
+//   * two QUAD_STRIP lists with the same polygon mode stay separate: the
+//     second BEGIN_VTXS drops the corners the first strip would carry
+//   * two TRIANGLE_STRIP lists of the same mode stay separate too, so the
+//     list rule covers 3-vertex strips as well as quads
 //   * the frame address a pixel is written to is the one the compositor
 //     reads back (both go through the MST=2 bank, 256-wide, 16 bpp)
 //   * with DISP3DCNT bit 0 clear nothing of the frame reaches the screen
@@ -37,7 +44,7 @@ always #10 clk = ~clk;   // 50 MHz
 reg reset = 1;
 
 integer errors = 0;
-integer i, guard, prev_wr, stall;
+integer i, guard, prev_wr, stall, wr_base;
 
 task check(input ok, input [8*64:1] what);
 	begin
@@ -61,6 +68,7 @@ wire        vtx_valid;
 wire signed [31:0] vtx_x, vtx_y;
 wire  [7:0] vtx_color;
 wire  [1:0] vtx_poly;
+wire        vtx_first;
 
 geometry_engine geometry_engine (
 	.clk(clk),
@@ -73,7 +81,8 @@ geometry_engine geometry_engine (
 	.vtx_x(vtx_x),
 	.vtx_y(vtx_y),
 	.vtx_color(vtx_color),
-	.vtx_poly(vtx_poly)
+	.vtx_poly(vtx_poly),
+	.vtx_first(vtx_first)
 );
 
 //------------------------------------------------------------------
@@ -92,6 +101,7 @@ raster_engine raster_engine (
 	.vtx_y(vtx_y),
 	.vtx_color(vtx_color),
 	.vtx_poly(vtx_poly),
+	.vtx_first(vtx_first),
 	.px_valid(px_valid),
 	.px_addr(px_addr),
 	.px_rgb555(px_rgb555),
@@ -440,6 +450,7 @@ end
 // stimulus
 //------------------------------------------------------------------
 localparam [15:0] WHITE    = 16'h7FFF;
+localparam [15:0] GREEN    = 16'h03E0;   // colour 0x1C in 3-3-2
 localparam [15:0] BACKDROP = 16'h001F;   // palette 0
 
 initial begin
@@ -471,8 +482,8 @@ initial begin
 	op(8'h20); wr(32'h0000_00FF);   // COLOR = white
 	op(8'h40); wr(32'h0000_0000);   // BEGIN_VTXS = triangles
 	op(8'h25); wr(32'hF000_F000);   // VTX_XY (-1.0, -1.0) -> (0, 0)
-	op(8'h25); wr(32'hF800_F000);   // VTX_XY (-0.5, -1.0) -> (63.75, 0)
-	op(8'h25); wr(32'hF000_F800);   // VTX_XY (-1.0, -0.5) -> (0, 47.75)
+	op(8'h25); wr(32'hF800_F000);   // VTX_XY (-1.0, -0.5) -> (0, 47.75)
+	op(8'h25); wr(32'hF000_F800);   // VTX_XY (-0.5, -1.0) -> (63.75, 0)
 	idle_gx;
 	// let the rasterizer drain through the real memory chain; every pixel
 	// is a full SDRAM write, so wait for the fill to finish instead of
@@ -503,6 +514,122 @@ initial begin
 	         sdram_model.n_write, sdram_model.n_act, sdram_model.n_pre);
 	check(sdram_model.errs == 0, "the memory chain ran without a protocol error");
 
+	// ---- one QUADS primitive: four vertices, two triangles -------------
+	// A quad is (TL,BL,BR,TR) and splits on the v0-v2 diagonal. The
+	// viewport maps -1 to 0 and +1 to 255, so (0.0,0.0) lands on 127.5,
+	// 95.5 and (0.5,0.5) on 191.25, 143.25: the raster truncates to whole
+	// pixels, giving a quad on rows 95..143 and columns 127..191. That
+	// keeps it clear of the triangle above. The diagonal passes through
+	// no pixel centre, so 64x48 = 3072 pixels are drawn once each.
+	// the count starts before the first command, so a pixel the fill
+	// emits while the vertices are still being submitted is included
+	wr_base = sdram_model.n_write;
+	op(8'h20); wr(32'h0000_001C);   // COLOR = green
+	op(8'h40); wr(32'h0000_0001);   // BEGIN_VTXS = quads
+	op(8'h25); wr(32'h0000_0000);   // v0 TL (127.5, 95.5)
+	op(8'h25); wr(32'h0800_0000);   // v1 BL (127.5, 143.25)
+	op(8'h25); wr(32'h0800_0800);   // v2 BR (191.25, 143.25)
+	op(8'h25); wr(32'h0000_0800);   // v3 TR (191.25, 95.5)
+	idle_gx;
+
+	guard = 0;
+	while (sdram_model.n_write < wr_base + 3072 && guard < 600000) begin
+		@(posedge clk);
+		guard = guard + 1;
+	end
+	stall = 0;
+	prev_wr = sdram_model.n_write;
+	while (stall < 1000 && guard < 600000) begin
+		@(posedge clk);
+		guard = guard + 1;
+		if (sdram_model.n_write == prev_wr) stall = stall + 1;
+		else begin stall = 0; prev_wr = sdram_model.n_write; end
+	end
+	check(sdram_model.n_write - wr_base == 3072,
+	      "the quad drew both triangles, 3072 pixels, none twice");
+	check(sdram_model.errs == 0, "the quad left no SDRAM protocol error");
+
+	// the exact count is the structural claim: 3072 centres for a 64x48
+	// rectangle, so the second triangle of the quad was drawn and no pixel
+	// was drawn twice. Where those pixels landed is checked on screen
+	// below, through the compositor's own frame reads.
+
+	// ---- two QUAD_STRIP lists of the same mode must not join -----------
+	// A quad strip carries its last two corners into the next quad, but a
+	// new BEGIN_VTXS starts a new list. Without a list flag the second
+	// list's first two vertices would become the first quad's third and
+	// fourth corners, and the second quad would never be drawn. Each list
+	// here is one 16x12 quad; both modes are the same, so only the list
+	// flag can split them.
+	wr_base = sdram_model.n_write;
+	op(8'h20); wr(32'h0000_001C);   // COLOR = green
+	op(8'h40); wr(32'h0000_0003);   // BEGIN_VTXS = quad strip
+	op(8'h25); wr(32'hFA00_F200);   // v0 TL (15, 59)
+	op(8'h25); wr(32'hFC00_F200);   // v1 BL (15, 71)
+	op(8'h25); wr(32'hFA00_F400);   // v2 TR (31, 59)
+	op(8'h25); wr(32'hFC00_F400);   // v3 BR (31, 71)
+	op(8'h40); wr(32'h0000_0003);   // BEGIN_VTXS = quad strip again
+	op(8'h25); wr(32'hFC00_F600);   // v0 TL (47, 71)
+	op(8'h25); wr(32'hFE00_F600);   // v1 BL (47, 83)
+	op(8'h25); wr(32'hFC00_F800);   // v2 TR (63, 71)
+	op(8'h25); wr(32'hFE00_F800);   // v3 BR (63, 83)
+	idle_gx;
+
+	guard = 0;
+	while (sdram_model.n_write < wr_base + 384 && guard < 600000) begin
+		@(posedge clk);
+		guard = guard + 1;
+	end
+	stall = 0;
+	prev_wr = sdram_model.n_write;
+	while (stall < 1000 && guard < 600000) begin
+		@(posedge clk);
+		guard = guard + 1;
+		if (sdram_model.n_write == prev_wr) stall = stall + 1;
+		else begin stall = 0; prev_wr = sdram_model.n_write; end
+	end
+	// 192 pixels per 16x12 quad: any merge would draw a quad between the
+	// two lists instead, and the second list would draw nothing
+	check(sdram_model.n_write - wr_base == 384,
+	      "two quad-strip lists drew 192 pixels each, none merged");
+	check(sdram_model.errs == 0, "the strips left no SDRAM protocol error");
+
+	// ---- two TRIANGLE_STRIP lists of the same mode must not join -------
+	// The same rule covers 3-vertex strips: without the list flag the
+	// second list's first vertex would slide the first strip's window to
+	// (v1,v2,new) and draw one triangle spanning both lists. Each list
+	// here is one 32x24 triangle, 384 pixels.
+	wr_base = sdram_model.n_write;
+	op(8'h20); wr(32'h0000_001C);   // COLOR = green
+	op(8'h40); wr(32'h0000_0002);   // BEGIN_VTXS = triangle strip
+	op(8'h25); wr(32'h0A00_FA00);   // v0 (79, 155)
+	op(8'h25); wr(32'h0A00_FE00);   // v1 (111, 155)
+	op(8'h25); wr(32'h0E00_FA00);   // v2 (79, 179)
+	op(8'h40); wr(32'h0000_0002);   // BEGIN_VTXS = triangle strip again
+	op(8'h25); wr(32'h0A00_0200);   // v0 (143, 155)
+	op(8'h25); wr(32'h0A00_0600);   // v1 (175, 155)
+	op(8'h25); wr(32'h0E00_0200);   // v2 (143, 179)
+	idle_gx;
+
+	guard = 0;
+	while (sdram_model.n_write < wr_base + 768 && guard < 600000) begin
+		@(posedge clk);
+		guard = guard + 1;
+	end
+	stall = 0;
+	prev_wr = sdram_model.n_write;
+	while (stall < 1000 && guard < 600000) begin
+		@(posedge clk);
+		guard = guard + 1;
+		if (sdram_model.n_write == prev_wr) stall = stall + 1;
+		else begin stall = 0; prev_wr = sdram_model.n_write; end
+	end
+	// a merged window would draw one wide triangle between the two lists
+	// instead of two of 384 pixels, so the count separates the two cases
+	check(sdram_model.n_write - wr_base == 768,
+	      "two triangle-strip lists drew 384 pixels each, none merged");
+	check(sdram_model.errs == 0, "the triangle strips left no SDRAM error");
+
 	// ---- a displayed frame, then blanking, so line 0 is fetched with the
 	//      triangle already in VRAM (the renderer fetches ahead of display)
 	for (i = 0; i < 8; i = i + 1) begin
@@ -530,6 +657,64 @@ initial begin
 	// happens into a line that has already been scanned out
 	sample(8'd1, 8'd100, v);
 	check(v === WHITE, "unfetched line still shows the fetched line 0");
+	on = 1'b0;
+
+	// ---- the quad is a screen pixel too: fetch lines 120 and 125 ------
+	// the samples above hold line 0 in the line buffer, so the quad's own
+	// rows have to be fetched before they can be composed
+	for (i = 0; i < 8; i = i + 1) begin
+		py = 8'd120; px = 8'd0; on = 1'b1; @(posedge clk);
+		py = 8'd125;                     @(posedge clk);
+	end
+	on = 1'b0;
+	px = 8'hFF;
+	py = 8'hFF;
+	repeat (7000) @(posedge clk);
+
+	// one sample in each of the quad's two triangles, and one on each side
+	// of it; its x range is the same on both fetched rows
+	sample(8'd180, 8'd120, v);
+	check(v === GREEN, "quad pixel right of the diagonal reaches the screen");
+	sample(8'd135, 8'd120, v);
+	check(v === GREEN, "quad pixel left of the diagonal reaches the screen");
+	sample(8'd126, 8'd120, v);
+	check(v === BACKDROP, "one column left of the quad stays backdrop");
+	sample(8'd191, 8'd120, v);
+	check(v === BACKDROP, "one column right of the quad stays backdrop");
+	on = 1'b0;
+
+	// ---- the second strip is its own quad on screen --------------------
+	for (i = 0; i < 8; i = i + 1) begin
+		py = 8'd71; px = 8'd0; on = 1'b1; @(posedge clk);
+		py = 8'd76;                    @(posedge clk);
+	end
+	on = 1'b0;
+	px = 8'hFF;
+	py = 8'hFF;
+	repeat (7000) @(posedge clk);
+
+	// rows 71 and 76 are both inside the second strip's 12 rows
+	sample(8'd50, 8'd71, v);
+	check(v === GREEN, "the second quad strip reaches the screen");
+	sample(8'd20, 8'd71, v);
+	check(v === BACKDROP, "left of the second quad strip stays backdrop");
+	on = 1'b0;
+
+	// ---- the second triangle strip is a screen pixel --------------------
+	for (i = 0; i < 8; i = i + 1) begin
+		py = 8'd160; px = 8'd0; on = 1'b1; @(posedge clk);
+		py = 8'd165;                     @(posedge clk);
+	end
+	on = 1'b0;
+	px = 8'hFF;
+	py = 8'hFF;
+	repeat (7000) @(posedge clk);
+
+	// rows 160 and 165 are both inside both strips' rows
+	sample(8'd150, 8'd160, v);
+	check(v === GREEN, "the second triangle strip reaches the screen");
+	sample(8'd120, 8'd160, v);
+	check(v === BACKDROP, "between the triangle strips stays backdrop");
 	on = 1'b0;
 
 	// ---- turning the layer off takes the frame off the screen ----------

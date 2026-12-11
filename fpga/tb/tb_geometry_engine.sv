@@ -24,6 +24,7 @@ wire        vtx_valid;
 wire signed [31:0] vtx_x, vtx_y;
 wire  [7:0] vtx_color;
 wire  [1:0] vtx_poly;
+wire        vtx_first;
 
 integer errors = 0;
 integer i;
@@ -40,7 +41,8 @@ geometry_engine dut (
 	.vtx_x(vtx_x),
 	.vtx_y(vtx_y),
 	.vtx_color(vtx_color),
-	.vtx_poly(vtx_poly)
+	.vtx_poly(vtx_poly),
+	.vtx_first(vtx_first)
 );
 
 always #5 clk = ~clk;
