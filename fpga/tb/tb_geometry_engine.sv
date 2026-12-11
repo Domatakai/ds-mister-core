@@ -5,7 +5,10 @@
 //   * GXSTAT after reset (idle, FIFO empty, stack level 0)
 //   * MTX_MODE / MTX_IDENTITY / MTX_LOAD_4x4
 //   * VIEWPORT mapping of 4.12 vertices (centre and corners)
-//   * VTX_16 and VTX_XY submission, COLOR and BEGIN_VTXS polygon mode
+//   * VTX_16, VTX_10, VTX_XY, VTX_XZ, VTX_YZ and VTX_DIFF submission,
+//     COLOR and BEGIN_VTXS polygon mode
+//   * MTX_LOAD_4x3 and MTX_MULT_4x4 / _4x3 / _3x3 through the shared
+//     multiplier, including the 4x3 load zeroing column 3
 //   * MTX_PUSH / MTX_POP stack level, and MTX_SCALE and MTX_TRANS on the
 //     modelview matrix (both now run through the engine's shared multiplier)
 //   * command-length resynchronisation for opcodes that are skipped
@@ -103,7 +106,7 @@ endtask
 task vtx(input signed [31:0] ex, input signed [31:0] ey, input [1:0] ep, input [7:0] ec);
 	begin
 		guard = 0;
-		while (!vtx_valid && guard < 100) begin
+		while (!vtx_valid && guard < 400) begin
 			@(negedge clk);
 			guard = guard + 1;
 		end
@@ -208,19 +211,86 @@ initial begin
 	vtx(32'h000F_F000, 32'h0005_F800, 2'd2, 8'h00);  // 255.0, 95.5
 
 	// 12 — back to identity, then prove a skipped opcode keeps the stream
-	//      in sync: TEXCOORD (1 param) and MTX_LOAD_4x3 (12 params) are
-	//      decoded but not executed, so the vertex behind them must still
-	//      land on the centre pixel.
+	//      in sync: TEXCOORD (1 param) and BOX_TEST (3 params) are decoded
+	//      but not executed, so the vertex behind them still lands on the
+	//      centre pixel.
 	op(8'h15);                               // MTX_IDENTITY (modelview)
 	op(8'h22); wr(32'hDEAD_BEEF);            // TEXCOORD — skipped
-	op(8'h17);                               // MTX_LOAD_4x3 — skipped
-	for (i = 0; i < 12; i = i + 1) wr(32'h1111_0000 + i);
+	op(8'h70); wr(32'h1111_0000);            // BOX_TEST — skipped
+	wr(32'h1111_0001); wr(32'h1111_0002);
 	op(8'h40); wr(32'h0000_0000);
 	op(8'h25); wr(32'h0000_0000);
 	exp_first = 1;
 	vtx(32'h0007_F800, 32'h0005_F800, 2'd0, 8'h00);
 
-	// 13 — FIFO drains: everything queued has been consumed
+	// 13 — VTX_10 carries x, y and z as 10-bit values with a 6-bit
+	//      fraction, so 1.0 is 64 and the engine shifts it into 4.12
+	op(8'h24); wr(32'h020F_0040);            // x=1.0, y=-1.0, z=0.5
+	exp_first = 0;
+	vtx(32'h000F_F000, 32'd0, 2'd0, 8'h00);  // 255.0, 0.0
+
+	// 13b — VTX_XZ writes x and z and leaves y where it was
+	op(8'h26); wr(32'h0000_0800);            // x=0.5, y stays -1.0
+	exp_first = 0;
+	vtx(32'h000B_F400, 32'd0, 2'd0, 8'h00);  // 191.25, 0.0
+
+	// 13c — VTX_YZ writes y and z and leaves x where it was
+	op(8'h27); wr(32'h0000_1000);            // y=1.0, x stays 0.5
+	exp_first = 0;
+	vtx(32'h000B_F400, 32'h000B_F000, 2'd0, 8'h00);  // 191.25, 191.0
+
+	// 13d — VTX_DIFF adds a 10-bit delta whose low bits are already a
+	//       4.12 value, so one field reaches 0.125; 0x100 is 0.0625
+	op(8'h28); wr(32'h0004_0100);            // dx = dy = +0.0625
+	exp_first = 0;
+	vtx(32'h000C_7380, 32'h000C_4F80, 2'd0, 8'h00);  // 199.22, 196.97
+
+	// 14 — MTX_LOAD_4x3: twelve words fill rows 0..2 and the translation
+	//      row, so a vertex at the origin moves by the translation
+	op(8'h17);                               // MTX_LOAD_4x3
+	wr(32'h0000_1000); wr(0); wr(0);         // row 0
+	wr(0); wr(32'h0000_1000); wr(0);         // row 1
+	wr(0); wr(0); wr(32'h0000_1000);         // row 2
+	wr(32'h0000_1000); wr(0); wr(0);         // row 3: translate x by 1.0
+	op(8'h25); wr(32'h0000_0000);
+	exp_first = 0;
+	vtx(32'h000F_F000, 32'h0005_F800, 2'd0, 8'h00);  // 255.0, 95.5
+
+	// 15 — MTX_MULT_4x4 sets C = M*C: the identity times a translation is
+	//      that translation, so the vertex at the origin moves a unit
+	op(8'h15);                               // MTX_IDENTITY
+	op(8'h18);                               // MTX_MULT_4x4
+	wr(32'h0000_1000); wr(0); wr(0); wr(0);
+	wr(0); wr(32'h0000_1000); wr(0); wr(0);
+	wr(0); wr(0); wr(32'h0000_1000); wr(0);
+	wr(32'h0000_1000); wr(0); wr(0); wr(32'h0000_1000);
+	op(8'h25); wr(32'h0000_0000);
+	exp_first = 0;
+	vtx(32'h000F_F000, 32'h0005_F800, 2'd0, 8'h00);  // 255.0, 95.5
+
+	// 16 — MTX_MULT_4x3 takes the same twelve words and translates y
+	op(8'h15);                               // MTX_IDENTITY
+	op(8'h19);                               // MTX_MULT_4x3
+	wr(32'h0000_1000); wr(0); wr(0);
+	wr(0); wr(32'h0000_1000); wr(0);
+	wr(0); wr(0); wr(32'h0000_1000);
+	wr(0); wr(32'h0000_1000); wr(0);         // row 3: translate y by 1.0
+	op(8'h25); wr(32'h0000_0000);
+	exp_first = 0;
+	vtx(32'h0007_F800, 32'h000B_F000, 2'd0, 8'h00);  // 127.5, 191.0
+
+	// 17 — MTX_MULT_3x3 scales the upper 3x3 and leaves the rest alone:
+	//      the current matrix is the identity, so y is halved
+	op(8'h15);                               // MTX_IDENTITY
+	op(8'h1A);                               // MTX_MULT_3x3
+	wr(32'h0000_1000); wr(0); wr(0);         // row 0
+	wr(0); wr(32'h0000_0800); wr(0);         // row 1: y *= 0.5
+	wr(0); wr(0); wr(32'h0000_1000);         // row 2
+	op(8'h25); wr(32'h1000_0000);            // x=0, y=1.0
+	exp_first = 0;
+	vtx(32'h0007_F800, 32'h0008_F400, 2'd0, 8'h00);  // 127.5, 143.25
+
+	// 18 — FIFO drains: everything queued has been consumed
 	stat(s);
 	check(s[24] == 1'b1, "FIFO empty at end");
 	check(s[0] == 1'b0, "engine idle at end");
@@ -235,5 +305,6 @@ initial begin
 	$display("tb_geometry_engine: TIMEOUT");
 	$finish;
 end
+
 
 endmodule

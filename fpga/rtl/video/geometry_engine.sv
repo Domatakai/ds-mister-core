@@ -13,14 +13,19 @@
 //     MTX_MODE / MTX_PUSH / MTX_POP / MTX_IDENTITY / MTX_LOAD_4x4 /
 //     MTX_SCALE / MTX_TRANS, and a composite (modelview x projection)
 //     matrix evaluated per vertex.
-//   * Vertex submission (VTX_16, VTX_XY), COLOR, VIEWPORT, BEGIN_VTXS /
-//     END_VTXS, and GXSTAT (busy, matrix stack level, FIFO level/empty/full).
+//   * Vertex submission (VTX_16, VTX_10, VTX_XY, VTX_XZ, VTX_YZ, VTX_DIFF),
+//     COLOR, VIEWPORT, BEGIN_VTXS / END_VTXS, and GXSTAT (busy, matrix
+//     stack level, FIFO level/empty/full). The vertex registers persist
+//     between commands, so a partial VTX writes only its own axes.
+//   * MTX_LOAD_4x3 and MTX_MULT_4x4 / _4x3 / _3x3. A multiply is 64
+//     products through the shared multiplier (one per clock), the same
+//     stage the composite rebuild uses, because C = M*C and comp = mv*proj
+//     are the same index pattern.
 //
 // What is not here yet (later M3 slices):
-//   * MTX_STORE / MTX_RESTORE, MTX_LOAD_4x3, MTX_MULT_4x4 / _4x3 / _3x3,
-//     NORMAL / TEXCOORD, VTX_10 / VTX_XZ / VTX_YZ / VTX_DIFF, lighting,
-//     texture parameters, POLYGON_ATTR and the box/pos/vec tests. They are
-//     decoded and skipped — never mis-parsed — until their execution lands.
+//   * MTX_STORE / MTX_RESTORE, NORMAL / TEXCOORD, lighting, texture
+//     parameters, POLYGON_ATTR and the box/pos/vec tests. They are decoded
+//     and skipped — never mis-parsed — until their execution lands.
 //   * Perspective divide and near/far clipping: vertices are mapped through
 //     the viewport orthographically (w is carried, not divided). That is
 //     exact for 2D-style submissions and the first 3D bring-up tests; the
@@ -165,10 +170,25 @@ reg  [7:0] vp_x1 = 8'd0, vp_y1 = 8'd0, vp_x2 = 8'd255, vp_y2 = 8'd191;
 // Vertex under submission — driven by the current command's parameters,
 // so no separate vertex register can hide the value being transformed.
 //------------------------------------------------------------------
-wire signed [31:0] pvx = (cmd == C_VTX_16 || cmd == C_VTX_XY) ? $signed(params[0][15:0])  : 32'sd0;
-wire signed [31:0] pvy = (cmd == C_VTX_16 || cmd == C_VTX_XY) ? $signed(params[0][31:16]) : 32'sd0;
-wire signed [31:0] pvz = (cmd == C_VTX_16) ? $signed(params[1][15:0])  : 32'sd0;
-wire signed [31:0] pvw = (cmd == C_VTX_16) ? $signed(params[1][31:16]) : 32'sd4096;
+// The coordinates persist between VTX commands: VTX_XY writes x and y and
+// keeps z, VTX_XZ keeps y, VTX_YZ keeps x, and VTX_DIFF adds to all three.
+// w is always 1.0 on the DS — VTX_16's second word carries z only — so it
+// needs no register of its own.
+reg signed [31:0] vx = 32'sd0, vy = 32'sd0, vz = 32'sd0;
+wire signed [31:0] pvx = vx;
+wire signed [31:0] pvy = vy;
+wire signed [31:0] pvz = vz;
+wire signed [31:0] pvw = 32'sd4096;
+
+// VTX_10 is 1.6 fixed point, so one unit is 64 and the shift makes it 4.12.
+// VTX_DIFF carries its delta as a 4.12 value in the low ten bits (the 1.9
+// field is scaled by 1/8), so one step reaches ±0.125 with no shift at all.
+wire signed [31:0] d10x = {{22{params[0][9]}},  params[0][9:0]};
+wire signed [31:0] d10y = {{22{params[0][19]}}, params[0][19:10]};
+wire signed [31:0] d10z = {{22{params[0][29]}}, params[0][29:20]};
+wire signed [31:0] v10x = d10x <<< 6;
+wire signed [31:0] v10y = d10y <<< 6;
+wire signed [31:0] v10z = d10z <<< 6;
 
 //------------------------------------------------------------------
 // Composite modelview x projection matrix (4.12)
@@ -211,6 +231,7 @@ function automatic [3:0] comp_term(input [2:0] n);
 endfunction
 
 reg signed [31:0] mres [0:11];   // MTX_SCALE / MTX_TRANS results
+reg signed [31:0] mm   [0:15];   // MTX_MULT_* result, copied in at F_WAIT
 reg signed [63:0] acc = 64'sd0;   // dot-product accumulator
 reg signed [63:0] cxr = 64'sd0;   // projected vertex, 4.12
 reg signed [63:0] cyr = 64'sd0;
@@ -233,11 +254,32 @@ localparam [2:0] C_IDLE  = 3'd0,  // ready for the next job
                  C_SX    = 3'd3,  // viewport x multiply
                  C_SY    = 3'd4,  // viewport y multiply
                  C_SCALE = 3'd5,  // MTX_SCALE: twelve products, row by row
-                 C_TRANS = 3'd6;  // MTX_TRANS: three rows of three products
+                 C_TRANS = 3'd6,  // MTX_TRANS: three rows of three products
+                 C_MMUL  = 3'd7;  // MTX_MULT_*: 64 products of M x C
 
 // the active matrix, for the stages that read it
 function automatic [31:0] mtx_get(input [4:0] i);
 	mtx_get = (mtx_mode == 2'b00) ? m_proj[i] : m_mv[i];
+endfunction
+
+// a 4x3 matrix as MTX_LOAD_4x3 and MTX_MULT_4x3 lay it out: rows 0..2 are
+// the twelve words three at a time, column 3 is 0, and row 3 is the
+// translation followed by 1.0
+function automatic [31:0] m43(input [1:0] row, input [1:0] col);
+	if (col == 2'd3) m43 = (row == 2'd3) ? 32'sd4096 : 32'sd0;
+	else             m43 = params[row*3 + col];
+endfunction
+
+// one element of the matrix a multiply was given: 4x4 is the sixteen words
+// as written, 4x3 is m43, and 3x3 keeps only the upper nine words
+function automatic [31:0] m_par(input [1:0] row, input [1:0] col);
+	case (cmd)
+	C_MTX_MULT44: m_par = params[{row, col}];
+	C_MTX_MULT43: m_par = m43(row, col);
+	default:        m_par = (row == 2'd3 || col == 2'd3)
+	                        ? ((row == 2'd3 && col == 2'd3) ? 32'sd4096 : 32'sd0)
+	                        : params[row*3 + col];
+	endcase
 endfunction
 
 reg  [2:0] cst       = C_IDLE;
@@ -268,7 +310,14 @@ wire signed [31:0] trans_val = mtx_get({2'd3, sn[3:2]}) + mac_sum[43:12];
 // The command engine never reaches F_EXEC with the pipeline busy — F_WAIT
 // holds it there until cst returns to C_IDLE — so these are the only places
 // a job can start.
-wire vtx_start   = (fsm == F_EXEC) && (cmd == C_VTX_16 || cmd == C_VTX_XY);
+wire vtx_start   = (fsm == F_EXEC) &&
+                   (cmd == C_VTX_16 || cmd == C_VTX_10 ||
+                    cmd == C_VTX_XY || cmd == C_VTX_XZ ||
+                    cmd == C_VTX_YZ || cmd == C_VTX_DIFF);
+// C = M*C runs in the same 64-product stage the composite rebuild uses
+wire mmul_start  = (fsm == F_EXEC) &&
+                   (cmd == C_MTX_MULT44 || cmd == C_MTX_MULT43 ||
+                    cmd == C_MTX_MULT33);
 // one cycle per BEGIN_VTXS. The vertex stage latches this as a pending
 // flag, so an empty list — two BEGIN_VTXS with no vertex between them —
 // still marks the next vertex as the start of a list.
@@ -279,7 +328,9 @@ wire trans_start = (fsm == F_EXEC) && (cmd == C_MTX_TRANS);
 // any command that rewrites the active matrix invalidates comp[]
 wire mtx_change = (fsm == F_EXEC) &&
                   (cmd == C_MTX_POP   || cmd == C_MTX_IDENT ||
-                   cmd == C_MTX_LOAD44 || cmd == C_MTX_SCALE ||
+                   cmd == C_MTX_LOAD44 || cmd == C_MTX_LOAD43 ||
+                   cmd == C_MTX_MULT44 || cmd == C_MTX_MULT43 ||
+                   cmd == C_MTX_MULT33 || cmd == C_MTX_SCALE ||
                    cmd == C_MTX_TRANS);
 
 always @(*) begin
@@ -304,6 +355,12 @@ always @(*) begin
 	C_SX: begin
 		mul_a = px412;
 		mul_b = vp_w9;
+	end
+	C_MMUL: begin
+		// cn[5:4] = row of the given matrix, cn[3:2] = column of the
+		// current one, cn[1:0] = term — the same order C_MAC uses
+		mul_a = m_par(cn[5:4], cn[1:0]);
+		mul_b = mtx_get({cn[1:0], cn[3:2]});
 	end
 	C_SCALE: begin
 		// sn[3:2] = row (0..2), sn[1:0] = column: row *= s_row
@@ -350,6 +407,10 @@ always @(posedge clk) begin
 				cn  <= 6'd0;
 				vn  <= 3'd0;
 				cst <= need_comp ? C_MAC : C_VTX;
+			end else if (mmul_start) begin
+				acc <= 64'sd0;
+				cn  <= 6'd0;
+				cst <= C_MMUL;
 			end else if (scale_start || trans_start) begin
 				acc <= 64'sd0;
 				sn  <= 4'd0;
@@ -406,6 +467,22 @@ always @(posedge clk) begin
 			vtx_first <= list_due;
 			list_due  <= 1'b0;
 			cst       <= C_IDLE;
+		end
+
+		C_MMUL: begin
+			if (cn[1:0] == 2'd3) begin
+				// last term of this entry: scale to 4.12 and keep it in mm[]
+				mm[{cn[5:4], cn[3:2]}] <= (acc + product) >>> 12;
+				acc <= 64'sd0;
+			end else begin
+				acc <= acc + product;
+			end
+			if (cn == 6'd63) begin
+				cn  <= 6'd0;
+				cst <= C_IDLE;
+			end else begin
+				cn <= cn + 6'd1;
+			end
 		end
 
 		C_SCALE: begin
@@ -487,6 +564,9 @@ always @(posedge clk) begin
 			m_proj[mi]  <= (mi % 5 == 0) ? 32'sd4096 : 32'sd0;
 			m_stack[mi] <= (mi % 5 == 0) ? 32'sd4096 : 32'sd0;
 		end
+		vx <= 32'sd0;
+		vy <= 32'sd0;
+		vz <= 32'sd0;
 	end else begin
 		if (fifo_push) begin
 			fifo[fifo_wr] <= reg_data;
@@ -554,6 +634,20 @@ always @(posedge clk) begin
 				end
 			end
 
+			C_MTX_LOAD43: begin
+				// rows 0..2 and the translation row; column 3 becomes 0
+				for (mi = 0; mi < 16; mi = mi + 1) begin
+					if (mtx_mode == 2'b00) m_proj[mi] <= m43(mi[3:2], mi[1:0]);
+					else                   m_mv[mi]   <= m43(mi[3:2], mi[1:0]);
+				end
+			end
+
+			C_MTX_MULT44, C_MTX_MULT43, C_MTX_MULT33: begin
+				// C = M*C runs in the pipeline; F_WAIT copies mm[] in, so the
+				// matrix registers keep one writer
+				fsm <= F_WAIT;
+			end
+
 			C_MTX_SCALE: begin
 				// row r *= s_r — scales the local axes only. The twelve products
 				// go through the shared multiplier (one per clock); F_WAIT copies
@@ -578,9 +672,42 @@ always @(posedge clk) begin
 
 			C_BEGIN_VTXS: prim <= params[0][1:0];   // list_begin marks the list
 
-			C_VTX_16, C_VTX_XY: begin
-				// the matrix pipeline transforms it and raises vtx_valid
-				// when the last product lands (C_SY above)
+			C_VTX_16: begin
+				vx <= $signed(params[0][15:0]);
+				vy <= $signed(params[0][31:16]);
+				vz <= $signed(params[1][15:0]);
+				fsm <= F_WAIT;
+			end
+
+			C_VTX_10: begin
+				vx <= v10x;
+				vy <= v10y;
+				vz <= v10z;
+				fsm <= F_WAIT;
+			end
+
+			C_VTX_XY: begin
+				vx <= $signed(params[0][15:0]);
+				vy <= $signed(params[0][31:16]);
+				fsm <= F_WAIT;
+			end
+
+			C_VTX_XZ: begin
+				vx <= $signed(params[0][15:0]);
+				vz <= $signed(params[0][31:16]);
+				fsm <= F_WAIT;
+			end
+
+			C_VTX_YZ: begin
+				vy <= $signed(params[0][15:0]);
+				vz <= $signed(params[0][31:16]);
+				fsm <= F_WAIT;
+			end
+
+			C_VTX_DIFF: begin
+				vx <= vx + d10x;
+				vy <= vy + d10y;
+				vz <= vz + d10z;
 				fsm <= F_WAIT;
 			end
 
@@ -616,6 +743,12 @@ always @(posedge clk) begin
 						if (mtx_mode == 2'b00) m_proj[12 + mi] <= mres[mi];
 						else                   m_mv[12 + mi]   <= mres[mi];
 					end
+				end else if (cmd == C_MTX_MULT44 || cmd == C_MTX_MULT43 ||
+				             cmd == C_MTX_MULT33) begin
+					for (mi = 0; mi < 16; mi = mi + 1) begin
+						if (mtx_mode == 2'b00) m_proj[mi] <= mm[mi];
+						else                   m_mv[mi]   <= mm[mi];
+					end
 				end
 				started <= 1'b0;
 				fsm     <= F_IDLE;
@@ -630,9 +763,8 @@ always @(posedge clk) begin
 	end
 end
 
-wire _unused = &{1'b0, C_NOP, C_MTX_LOAD43, C_MTX_MULT44, C_MTX_MULT43,
-                 C_MTX_MULT33, C_NORMAL, C_TEXCOORD, C_VTX_10, C_VTX_XZ,
-                 C_VTX_YZ, C_END_VTXS, C_VTX_DIFF, C_POLY_ATTR, C_TEXIMG,
+wire _unused = &{1'b0, C_NOP, C_NORMAL, C_TEXCOORD,
+                 C_END_VTXS, C_POLY_ATTR, C_TEXIMG,
                  C_PLTT_BASE, C_DIF_AMB, C_SPE_EMI, C_LIGHT_VEC, C_LIGHT_COL,
                  C_SHININESS, C_SWAPBUF, C_BOX_TEST, C_POS_TEST, C_VEC_TEST,
                  C_MTX_STORE, C_MTX_REST, need};

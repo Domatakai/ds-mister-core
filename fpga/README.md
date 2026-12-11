@@ -70,10 +70,14 @@ of that, the video/audio filter layer (`video_filter`, `palette`,
 projection and modelview matrices with a push/pop stack, maps vertices
 through the viewport and feeds `raster_engine`. Every multiply in that
 path — the 4x4 composite, the vertex transform, the viewport map and the
-MTX_SCALE/MTX_TRANS products — is one time-multiplexed 64x32 multiplier:
-10 clocks a vertex, 64 to rebuild the composite, 12 and 9 for the two
-matrix commands. That took the engine from 22,433 ALUTs and 106 DSP
-blocks to 4,319 and 6 (AREA.md item 1). `raster_engine` then assembles
+MTX_SCALE/MTX_TRANS products and now the MTX_MULT ones — is one
+time-multiplexed 64x32 multiplier: 10 clocks a vertex, 64 to rebuild the
+composite, 64 for an MTX_MULT, 12 and 9 for the two matrix commands.
+That took the engine from 22,433 ALUTs and 106 DSP
+blocks to 4,319 and 6 (AREA.md item 1). Vertices arrive in all six
+formats (`VTX_16`, `VTX_10`, `VTX_XY`, `VTX_XZ`, `VTX_YZ`, `VTX_DIFF`)
+and share the vertex registers the DS keeps, so a partial command changes
+only its own axes. `raster_engine` then assembles
 triangles (and strips, and quads as two triangles each), clips them to
 the 256x192 screen, fills them with a flat RGB555 colour and hands each
 pixel to `vram_arbiter` through
@@ -932,7 +936,8 @@ fpga/
                               read masters, burst ports for engine A/B
                               and the 3D read, SDRAM master   [SIM-VERIFIED]
     video/geometry_engine.sv  GXFIFO decode (GBATEK table), 4.12 matrix
-                              stack, MTX_*, VIEWPORT, VTX_16/VTX_XY, GXSTAT;
+                              stack, MTX_* load/scale/translate/multiply,
+                              VIEWPORT, all six VTX formats, GXSTAT;
                               32-bit (4.12) vertex output          [SIM-VERIFIED]
     video/raster_engine.sv    triangle/strip/quad assembly, bbox clip,
                               edge-function fill, RGB555 pixel stream
@@ -1092,7 +1097,8 @@ fpga/
   tb/tb_dma_engine.sv     4 channels, triggers, repeat, IRQ [SIM-VERIFIED]
   tb/tb_vram_arbiter.sv   bank map, MST decode, priority, 3D write-back
                           and 3D layer burst read-back    [SIM-VERIFIED]
-  tb/tb_geometry_engine.sv GXFIFO decode, matrix stack, viewport,
+  tb/tb_geometry_engine.sv GXFIFO decode, matrix stack, viewport, the
+                          six vertex formats, MTX_LOAD_4x3 and MTX_MULT,
                           vertex emission, command resync [SIM-VERIFIED]
   tb/tb_raster_engine.sv  triangle and quad fill, strip assembly,
                           colour, clipping, degenerate primitives
