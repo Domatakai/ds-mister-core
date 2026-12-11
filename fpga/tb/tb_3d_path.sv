@@ -560,7 +560,8 @@ initial begin
 	// list's first two vertices would become the first quad's third and
 	// fourth corners, and the second quad would never be drawn. Each list
 	// here is one 16x12 quad; both modes are the same, so only the list
-	// flag can split them.
+	// flag can split them. An empty list sits between them, which a flag
+	// that toggles would cancel.
 	wr_base = sdram_model.n_write;
 	op(8'h20); wr(32'h0000_001C);   // COLOR = green
 	op(8'h40); wr(32'h0000_0003);   // BEGIN_VTXS = quad strip
@@ -569,6 +570,7 @@ initial begin
 	op(8'h25); wr(32'hFA00_F400);   // v2 TR (31, 59)
 	op(8'h25); wr(32'hFC00_F400);   // v3 BR (31, 71)
 	op(8'h40); wr(32'h0000_0003);   // BEGIN_VTXS = quad strip again
+	op(8'h40); wr(32'h0000_0003);   // and once more: an empty list
 	op(8'h25); wr(32'hFC00_F600);   // v0 TL (47, 71)
 	op(8'h25); wr(32'hFE00_F600);   // v1 BL (47, 83)
 	op(8'h25); wr(32'hFC00_F800);   // v2 TR (63, 71)

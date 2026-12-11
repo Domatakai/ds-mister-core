@@ -29,6 +29,7 @@ wire        vtx_first;
 integer errors = 0;
 integer i;
 integer guard;
+reg     exp_first = 0;   // the list flag the next vertex must carry
 
 geometry_engine dut (
 	.clk(clk),
@@ -113,6 +114,7 @@ task vtx(input signed [31:0] ex, input signed [31:0] ey, input [1:0] ep, input [
 			check(vtx_y == ey, "vtx_y mismatch");
 			if (vtx_poly  != ep) fail("vtx_poly mismatch");
 			if (vtx_color != ec) fail("vtx_color mismatch");
+			if (vtx_first !== exp_first) fail("vtx_first mismatch");
 			if (vtx_x != ex || vtx_y != ey)
 				$display("   got x=%0d y=%0d, expected x=%0d y=%0d",
 				         $signed(vtx_x), $signed(vtx_y), $signed(ex), $signed(ey));
@@ -152,21 +154,34 @@ initial begin
 	op(8'h23);
 	wr(32'h0000_0000);                       // x = 0, y = 0
 	wr(32'h0000_1000);                       // z = 0, w = 1.0
+	exp_first = 1;                           // first vertex of the list
 	vtx(32'h0007_F800, 32'h0005_F800, 2'd0, 8'hFF);  // 127.5, 95.5
 
 	// 7 — VTX_XY at (1.0, -1.0) maps to the right edge / top edge
 	op(8'h25);
 	wr(32'hF000_1000);                       // x = 1.0, y = -1.0
+	exp_first = 0;
 	vtx(32'h000F_F000, 32'd0, 2'd0, 8'hFF);  // 255.0, 0.0
 
 	// 8 — a new colour shows up in the next vertex
 	op(8'h20); wr(32'h0000_7C00);            // COLOR (red)
 	op(8'h25); wr(32'h0000_0000);
+	exp_first = 0;
 	vtx(32'h0007_F800, 32'h0005_F800, 2'd0, 8'h00);
 
 	// 9 — BEGIN_VTXS carries the polygon mode through to the vertex
 	op(8'h40); wr(32'h0000_0002);            // BEGIN_VTXS triangle strip
 	op(8'h25); wr(32'h0000_0000);
+	exp_first = 1;
+	vtx(32'h0007_F800, 32'h0005_F800, 2'd2, 8'h00);
+
+	// 9b — two BEGIN_VTXS with no vertex between them: the next vertex is
+	//      still the first of a list, so an empty list cannot cancel the
+	//      flag the way a toggle would
+	op(8'h40); wr(32'h0000_0002);            // BEGIN_VTXS triangle strip
+	op(8'h40); wr(32'h0000_0002);            // and again: an empty list
+	op(8'h25); wr(32'h0000_0000);
+	exp_first = 1;
 	vtx(32'h0007_F800, 32'h0005_F800, 2'd2, 8'h00);
 
 	// 10 — matrix stack: push twice, pop both
@@ -181,6 +196,7 @@ initial begin
 	// 11 — MTX_SCALE on the modelview halves x
 	op(8'h1B); wr(32'h0000_0800); wr(32'h0000_1000); wr(32'h0000_1000);
 	op(8'h25); wr(32'h0000_1000);            // x = 1.0 -> 0.5
+	exp_first = 0;
 	vtx(32'h000B_F400, 32'h0005_F800, 2'd2, 8'h00);  // 191.25, 95.5
 
 	// 11b — MTX_TRANS moves row 3 through the upper 3x3: translate by
@@ -188,6 +204,7 @@ initial begin
 	op(8'h15);                               // MTX_IDENTITY (modelview)
 	op(8'h1C); wr(32'h0000_1000); wr(32'h0000_0000); wr(32'h0000_0000);
 	op(8'h25); wr(32'h0000_0000);
+	exp_first = 0;
 	vtx(32'h000F_F000, 32'h0005_F800, 2'd2, 8'h00);  // 255.0, 95.5
 
 	// 12 — back to identity, then prove a skipped opcode keeps the stream
@@ -200,6 +217,7 @@ initial begin
 	for (i = 0; i < 12; i = i + 1) wr(32'h1111_0000 + i);
 	op(8'h40); wr(32'h0000_0000);
 	op(8'h25); wr(32'h0000_0000);
+	exp_first = 1;
 	vtx(32'h0007_F800, 32'h0005_F800, 2'd0, 8'h00);
 
 	// 13 — FIFO drains: everything queued has been consumed

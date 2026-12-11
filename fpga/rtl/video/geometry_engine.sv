@@ -159,9 +159,6 @@ reg  [1:0] mtx_mode = 2'b00;       // 0 = projection, others = modelview
 
 reg [15:0] cur_color = 16'h7FFF;
 reg  [1:0] prim = 2'b00;
-// a BEGIN_VTXS toggles this, and the vertex stage compares it with the last
-// value it saw: the toggle is the list flag, with one driver per bit
-reg        list_toggle = 1'b0;
 reg  [7:0] vp_x1 = 8'd0, vp_y1 = 8'd0, vp_x2 = 8'd255, vp_y2 = 8'd191;
 
 //------------------------------------------------------------------
@@ -248,7 +245,7 @@ reg  [5:0] cn        = 6'd0;      // 0..63 over the composite's products
 reg  [2:0] vn        = 3'd0;      // 0..7: the cx terms, then the cy terms
 reg  [3:0] sn        = 4'd0;      // 0..11 (scale) or 0..8 (translate)
 	reg        need_comp = 1'b1;      // comp[] no longer matches the matrices
-reg        list_seen = 1'b0;      // the list toggle value of the last vertex
+reg        list_due  = 1'b0;      // a BEGIN_VTXS has no vertex yet
 
 // only rows 0..2 of the matrix are scaled or translated, so only params[0..2]
 // are ever read here — a named select keeps the array index a constant
@@ -272,6 +269,10 @@ wire signed [31:0] trans_val = mtx_get({2'd3, sn[3:2]}) + mac_sum[43:12];
 // holds it there until cst returns to C_IDLE — so these are the only places
 // a job can start.
 wire vtx_start   = (fsm == F_EXEC) && (cmd == C_VTX_16 || cmd == C_VTX_XY);
+// one cycle per BEGIN_VTXS. The vertex stage latches this as a pending
+// flag, so an empty list — two BEGIN_VTXS with no vertex between them —
+// still marks the next vertex as the start of a list.
+wire list_begin  = (fsm == F_EXEC) && (cmd == C_BEGIN_VTXS);
 wire scale_start = (fsm == F_EXEC) && (cmd == C_MTX_SCALE);
 wire trans_start = (fsm == F_EXEC) && (cmd == C_MTX_TRANS);
 
@@ -337,7 +338,7 @@ always @(posedge clk) begin
 		vtx_color <= 8'd0;
 		vtx_poly  <= 2'b00;
 		vtx_first <= 1'b0;
-		list_seen <= 1'b0;
+		list_due  <= 1'b0;
 	end else begin
 		vtx_valid <= 1'b0;
 		if (mtx_change) need_comp <= 1'b1;
@@ -402,8 +403,8 @@ always @(posedge clk) begin
 			vtx_poly  <= prim;
 			// the list flag rides with the first vertex of the list only,
 			// so the raster can drop any window left over from the last one
-			vtx_first <= (list_toggle != list_seen);
-			list_seen <= list_toggle;
+			vtx_first <= list_due;
+			list_due  <= 1'b0;
 			cst       <= C_IDLE;
 		end
 
@@ -435,6 +436,10 @@ always @(posedge clk) begin
 			end
 		end
 		endcase
+
+		// a BEGIN_VTXS with no vertex yet stays pending, so an empty list
+		// cannot swallow the start of the next one
+		if (list_begin) list_due <= 1'b1;
 	end
 end
 
@@ -471,9 +476,8 @@ always @(posedge clk) begin
 		fifo_cnt  <= 5'd0;
 		sp        <= 4'd0;
 		mtx_mode  <= 2'b00;
-		cur_color   <= 16'h7FFF;
-		prim        <= 2'b00;
-		list_toggle <= 1'b0;
+		cur_color <= 16'h7FFF;
+		prim      <= 2'b00;
 		vp_x1     <= 8'd0;
 		vp_y1     <= 8'd0;
 		vp_x2     <= 8'd255;
@@ -572,10 +576,7 @@ always @(posedge clk) begin
 				vp_y2 <= params[0][31:24];
 			end
 
-			C_BEGIN_VTXS: begin
-				prim        <= params[0][1:0];
-				list_toggle <= ~list_toggle;
-			end
+			C_BEGIN_VTXS: prim <= params[0][1:0];   // list_begin marks the list
 
 			C_VTX_16, C_VTX_XY: begin
 				// the matrix pipeline transforms it and raises vtx_valid

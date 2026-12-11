@@ -94,7 +94,8 @@ A quad is two triangles. A separate quad is (TL,BL,BR,TR), so the split is
 splits on the v0-v3 diagonal, then carries its last two corners into the
 next quad — the vertex count GBATEK gives is 4 + (N-1)*2 for N quads. A
 BEGIN_VTXS starts a new list, so a strip never carries corners into the
-list that follows, and `tb_3d_path` checks two quad strips in a row. The
+list that follows, even across an empty list, and `tb_3d_path` checks two
+quad strips in a row. The
 DS fills a quad from its four edges, so a pixel centre exactly on the
 diagonal is drawn twice here. `tb_raster_engine` checks both: a 4x4 square
 is 16 pixels in 20 emissions, and a two-quad strip is 32 in 40.
