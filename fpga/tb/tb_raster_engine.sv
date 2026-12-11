@@ -98,7 +98,15 @@ task clear_capture;
 	end
 endtask
 
-// one vertex in 4.12 fixed point, coordinates given in whole pixels
+// the next vertex opens a list, as BEGIN_VTXS would on the hardware
+task begin_list;
+	begin
+		vtx_first = 1;
+	end
+endtask
+
+// one vertex in 4.12 fixed point, coordinates given in whole pixels; the
+// list flag is good for one vertex, so a list needs begin_list first
 task vert(input integer x, input integer y, input [7:0] col, input [1:0] mode);
 	begin
 		@(negedge clk);
@@ -109,6 +117,7 @@ task vert(input integer x, input integer y, input [7:0] col, input [1:0] mode);
 		vtx_poly  = mode;
 		@(negedge clk);
 		vtx_valid = 0;
+		vtx_first = 0;
 	end
 endtask
 
@@ -173,6 +182,7 @@ initial begin
 
 	// ---- 1: corner triangle, white -------------------------------------
 	clear_capture();
+	begin_list;
 	vert(0, 0, 8'hFF, 2'd0);
 	vert(4, 0, 8'hFF, 2'd0);
 	vert(0, 4, 8'hFF, 2'd0);
@@ -204,6 +214,7 @@ initial begin
 
 	// ---- 2: 4-vertex triangle strip ------------------------------------
 	clear_capture();
+	begin_list;
 	vert(0, 0, 8'hFF, 2'd2);
 	vert(4, 0, 8'hFF, 2'd2);
 	vert(0, 4, 8'hFF, 2'd2);
@@ -221,6 +232,7 @@ initial begin
 
 	// ---- 3: colour expansion -------------------------------------------
 	clear_capture();
+	begin_list;
 	vert(0, 0, 8'h1B, 2'd0);
 	vert(2, 0, 8'h1B, 2'd0);
 	vert(0, 2, 8'h1B, 2'd0);
@@ -233,6 +245,7 @@ initial begin
 
 	// ---- 4: clipping far off screen ------------------------------------
 	clear_capture();
+	begin_list;
 	vert(-10, -10, 8'hFF, 2'd0);
 	vert(300, -10, 8'hFF, 2'd0);
 	vert(-10, 300, 8'hFF, 2'd0);
@@ -244,6 +257,7 @@ initial begin
 
 	// ---- 5: separate quad is two triangles -----------------------------
 	clear_capture();
+	begin_list;
 	vert(0, 0, 8'hFF, 2'd1);
 	vert(4, 0, 8'hFF, 2'd1);
 	vert(4, 4, 8'hFF, 2'd1);
@@ -258,6 +272,7 @@ initial begin
 
 	// ---- 6: quad strip keeps the last two corners ----------------------
 	clear_capture();
+	begin_list;
 	vert(0, 0, 8'hFF, 2'd3);
 	vert(0, 4, 8'hFF, 2'd3);
 	vert(4, 0, 8'hFF, 2'd3);
@@ -275,6 +290,7 @@ initial begin
 
 	// ---- 7: degenerate triangle draws nothing --------------------------
 	clear_capture();
+	begin_list;
 	vert(2, 2, 8'hFF, 2'd0);
 	vert(2, 2, 8'hFF, 2'd0);
 	vert(2, 2, 8'hFF, 2'd0);

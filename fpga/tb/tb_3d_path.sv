@@ -419,6 +419,42 @@ endtask
 
 reg [15:0] v;
 
+// wait until the frame has reached SDRAM: `target` writes committed and
+// then 1000 clocks with no new write, so nothing is still in flight
+task drain(input integer target);
+	begin
+		guard = 0;
+		while (sdram_model.n_write < target && guard < 600000) begin
+			@(posedge clk);
+			guard = guard + 1;
+		end
+		stall   = 0;
+		prev_wr = sdram_model.n_write;
+		while (stall < 1000 && guard < 600000) begin
+			@(posedge clk);
+			guard = guard + 1;
+			if (sdram_model.n_write == prev_wr) stall = stall + 1;
+			else begin stall = 0; prev_wr = sdram_model.n_write; end
+		end
+	end
+endtask
+
+// drive two display lines, then let the merge pass run, so the samples
+// that follow see a fetched line in the line buffer
+task fetch(input [7:0] a, input [7:0] b);
+	integer n;
+	begin
+		for (n = 0; n < 8; n = n + 1) begin
+			py = a; px = 8'd0; on = 1'b1; @(posedge clk);
+			py = b;                      @(posedge clk);
+		end
+		on = 1'b0;
+		px = 8'hFF;
+		py = 8'hFF;
+		repeat (7000) @(posedge clk);
+	end
+endtask
+
 //------------------------------------------------------------------
 // measurement: cycles the 3D merge pass spends on each line, recorded per
 // line rather than averaged. A line is four 64-halfword burst reads of the
@@ -493,20 +529,7 @@ initial begin
 	// count (not on an idle raster) also covers the vertices arriving late
 	// from the command engine, and keeps the raster from competing with the
 	// line fetch that is measured below.
-	guard = 0;
-	while (sdram_model.n_write < 1470 && guard < 300000) begin
-		@(posedge clk);
-		guard = guard + 1;
-	end
-	// let the last pixels settle (no new write for 1000 clocks)
-	stall = 0;
-	prev_wr = sdram_model.n_write;
-	while (stall < 1000 && guard < 300000) begin
-		@(posedge clk);
-		guard = guard + 1;
-		if (sdram_model.n_write == prev_wr) stall = stall + 1;
-		else begin stall = 0; prev_wr = sdram_model.n_write; end
-	end
+	drain(1470);
 	check(sdram_model.n_write >= 1470, "the whole triangle reached SDRAM");
 
 
@@ -532,22 +555,9 @@ initial begin
 	op(8'h25); wr(32'h0000_0800);   // v3 TR (191.25, 95.5)
 	idle_gx;
 
-	guard = 0;
-	while (sdram_model.n_write < wr_base + 3072 && guard < 600000) begin
-		@(posedge clk);
-		guard = guard + 1;
-	end
-	stall = 0;
-	prev_wr = sdram_model.n_write;
-	while (stall < 1000 && guard < 600000) begin
-		@(posedge clk);
-		guard = guard + 1;
-		if (sdram_model.n_write == prev_wr) stall = stall + 1;
-		else begin stall = 0; prev_wr = sdram_model.n_write; end
-	end
+	drain(wr_base + 3072);
 	check(sdram_model.n_write - wr_base == 3072,
 	      "the quad drew both triangles, 3072 pixels, none twice");
-	check(sdram_model.errs == 0, "the quad left no SDRAM protocol error");
 
 	// the exact count is the structural claim: 3072 centres for a 64x48
 	// rectangle, so the second triangle of the quad was drawn and no pixel
@@ -577,24 +587,13 @@ initial begin
 	op(8'h25); wr(32'hFE00_F800);   // v3 BR (63, 83)
 	idle_gx;
 
-	guard = 0;
-	while (sdram_model.n_write < wr_base + 384 && guard < 600000) begin
-		@(posedge clk);
-		guard = guard + 1;
-	end
-	stall = 0;
-	prev_wr = sdram_model.n_write;
-	while (stall < 1000 && guard < 600000) begin
-		@(posedge clk);
-		guard = guard + 1;
-		if (sdram_model.n_write == prev_wr) stall = stall + 1;
-		else begin stall = 0; prev_wr = sdram_model.n_write; end
-	end
+	drain(wr_base + 384);
 	// 192 pixels per 16x12 quad: any merge would draw a quad between the
 	// two lists instead, and the second list would draw nothing
 	check(sdram_model.n_write - wr_base == 384,
 	      "two quad-strip lists drew 192 pixels each, none merged");
-	check(sdram_model.errs == 0, "the strips left no SDRAM protocol error");
+	check(sdram_model.errs == 0,
+	      "the two-list cases left no SDRAM protocol error");
 
 	// ---- two TRIANGLE_STRIP lists of the same mode must not join -------
 	// The same rule covers 3-vertex strips: without the list flag the
@@ -613,39 +612,17 @@ initial begin
 	op(8'h25); wr(32'h0E00_0200);   // v2 (143, 179)
 	idle_gx;
 
-	guard = 0;
-	while (sdram_model.n_write < wr_base + 768 && guard < 600000) begin
-		@(posedge clk);
-		guard = guard + 1;
-	end
-	stall = 0;
-	prev_wr = sdram_model.n_write;
-	while (stall < 1000 && guard < 600000) begin
-		@(posedge clk);
-		guard = guard + 1;
-		if (sdram_model.n_write == prev_wr) stall = stall + 1;
-		else begin stall = 0; prev_wr = sdram_model.n_write; end
-	end
+	drain(wr_base + 768);
 	// a merged window would draw one wide triangle between the two lists
 	// instead of two of 384 pixels, so the count separates the two cases
 	check(sdram_model.n_write - wr_base == 768,
 	      "two triangle-strip lists drew 384 pixels each, none merged");
-	check(sdram_model.errs == 0, "the triangle strips left no SDRAM error");
+	check(sdram_model.errs == 0,
+	      "the quad and strip cases left no SDRAM protocol error");
 
 	// ---- a displayed frame, then blanking, so line 0 is fetched with the
 	//      triangle already in VRAM (the renderer fetches ahead of display)
-	for (i = 0; i < 8; i = i + 1) begin
-		py = 8'd0;
-		px = 8'd0;
-		on = 1'b1;
-		@(posedge clk);
-		py = 8'd5;
-		@(posedge clk);
-	end
-	on  = 1'b0;
-	px  = 8'hFF;
-	py  = 8'hFF;
-	repeat (7000) @(posedge clk);
+	fetch(8'd0, 8'd5);
 
 	// ---- line 0: inside the wedge white, outside the backdrop ----------
 	sample(8'd1,  8'd0, v);
@@ -664,14 +641,7 @@ initial begin
 	// ---- the quad is a screen pixel too: fetch lines 120 and 125 ------
 	// the samples above hold line 0 in the line buffer, so the quad's own
 	// rows have to be fetched before they can be composed
-	for (i = 0; i < 8; i = i + 1) begin
-		py = 8'd120; px = 8'd0; on = 1'b1; @(posedge clk);
-		py = 8'd125;                     @(posedge clk);
-	end
-	on = 1'b0;
-	px = 8'hFF;
-	py = 8'hFF;
-	repeat (7000) @(posedge clk);
+	fetch(8'd120, 8'd125);
 
 	// one sample in each of the quad's two triangles, and one on each side
 	// of it; its x range is the same on both fetched rows
@@ -686,14 +656,7 @@ initial begin
 	on = 1'b0;
 
 	// ---- the second strip is its own quad on screen --------------------
-	for (i = 0; i < 8; i = i + 1) begin
-		py = 8'd71; px = 8'd0; on = 1'b1; @(posedge clk);
-		py = 8'd76;                    @(posedge clk);
-	end
-	on = 1'b0;
-	px = 8'hFF;
-	py = 8'hFF;
-	repeat (7000) @(posedge clk);
+	fetch(8'd71, 8'd76);
 
 	// rows 71 and 76 are both inside the second strip's 12 rows
 	sample(8'd50, 8'd71, v);
@@ -703,14 +666,7 @@ initial begin
 	on = 1'b0;
 
 	// ---- the second triangle strip is a screen pixel --------------------
-	for (i = 0; i < 8; i = i + 1) begin
-		py = 8'd160; px = 8'd0; on = 1'b1; @(posedge clk);
-		py = 8'd165;                     @(posedge clk);
-	end
-	on = 1'b0;
-	px = 8'hFF;
-	py = 8'hFF;
-	repeat (7000) @(posedge clk);
+	fetch(8'd160, 8'd165);
 
 	// rows 160 and 165 are both inside both strips' rows
 	sample(8'd150, 8'd160, v);
@@ -722,12 +678,7 @@ initial begin
 	// ---- turning the layer off takes the frame off the screen ----------
 	wr_reg(7'h60, 16'h0000);
 	repeat (4) @(posedge clk);
-	for (i = 0; i < 8; i = i + 1) begin
-		py = 8'd0;  px = 8'd0;  on = 1'b1; @(posedge clk);
-		py = 8'd5;              @(posedge clk);
-	end
-	on = 1'b0;
-	repeat (7000) @(posedge clk);
+	fetch(8'd0, 8'd5);
 	sample(8'd1, 8'd0, v);
 	check(v === BACKDROP, "DISP3DCNT bit 0 clear hides the 3D layer");
 	on = 1'b0;

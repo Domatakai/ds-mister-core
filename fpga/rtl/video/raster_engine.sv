@@ -7,9 +7,9 @@
 //
 // What is real here:
 //   * Triangle assembly for TRIANGLES and TRIANGLE_STRIP, with the strip
-//     sliding its window (v0,v1,v2 -> v1,v2,v3). A mode change and the
-//     first vertex after BEGIN_VTXS both restart assembly, so a stale
-//     window never forms a triangle or joins the next list.
+//     sliding its window (v0,v1,v2 -> v1,v2,v3). `vtx_first` marks the
+//     first vertex of each BEGIN_VTXS list and restarts assembly there, so
+//     a stale window never forms a triangle or joins the next list.
 //   * QUADS and QUAD_STRIP: a quad (v0,v1,v2,v3) is two triangles,
 //     (v0,v1,v2) then (v0,v2,v3), drawn one after the other. The quad strip
 //     carries its last two vertices into the next quad, as GBATEK's
@@ -98,22 +98,23 @@ reg signed [15:0] cx = 0, cy = 0;
 
 reg  [15:0] vertex_count = 0;
 reg  [15:0] cur_rgb = 16'h7FFF;
-reg  [1:0]  prim = P_TRIANGLES;
 
 // the four corners of the quad being assembled, and what the fill does
 // when the current triangle is done: 0 to idle, 1 to draw the second
-// triangle of a quad, 2 to finish the quad
+// triangle of the quad, 2 to finish it. q_strip says the quad came from
+// a quad strip, whose last two corners open the next quad.
 reg signed [15:0] qa_x = 0, qa_y = 0, qb_x = 0, qb_y = 0;
 reg signed [15:0] qc_x = 0, qc_y = 0, qd_x = 0, qd_y = 0;
 reg  [1:0]  q_after = 2'd0;
+reg         q_strip = 1'b0;
 
 // a mode change restarts assembly, so a stale window never forms a triangle
 wire [1:0]  q_poly  = vf_head[VF_POLY:VF_POLY-1];
 wire [7:0]  q_col   = vf_head[VF_COL+7:VF_COL];
 wire        q_first = vf_head[VF_FIRST];
-// a mode change or a new list restarts assembly, so a partial strip can
+// the first vertex of a list restarts assembly, so a partial strip can
 // never join the list that comes after it
-wire [15:0] vcount  = (q_first || (q_poly != prim)) ? 16'd0 : vertex_count;
+wire [15:0] vcount  = q_first ? 16'd0 : vertex_count;
 
 // fill state
 // the fill window: the y start needs no register of its own, because py is
@@ -198,7 +199,7 @@ task quad_next;
 		end
 		2'd2: begin
 			q_after <= 2'd0;
-			if (prim == P_QSTRIP) begin
+			if (q_strip) begin
 				qa_x <= qc_x; qa_y <= qc_y;
 				qb_x <= qd_x; qb_y <= qd_y;
 				vertex_count <= 16'd2;
@@ -217,7 +218,6 @@ always @(posedge clk) begin
 	if (reset) begin
 		state        <= S_IDLE;
 		vertex_count <= 16'd0;
-		prim         <= P_TRIANGLES;
 		cur_rgb      <= 16'h7FFF;
 		px_valid     <= 1'b0;
 		px_addr      <= 16'd0;
@@ -229,6 +229,7 @@ always @(posedge clk) begin
 		qa_x <= 0; qa_y <= 0; qb_x <= 0; qb_y <= 0;
 		qc_x <= 0; qc_y <= 0; qd_x <= 0; qd_y <= 0;
 		q_after <= 2'd0;
+		q_strip <= 1'b0;
 		px <= 0; py <= 0; area <= 0;
 		bbox_x0 <= 0; bbox_x1 <= 0; bbox_y1 <= 0;
 	end else begin
@@ -243,7 +244,6 @@ always @(posedge clk) begin
 		S_IDLE: begin
 			if (!vf_empty) begin
 				vf_rd  <= vf_rd + 4'd1;
-				prim   <= q_poly;
 				cur_rgb <= {q_r5, q_g5, q_b5};
 
 				case (q_poly)
@@ -293,9 +293,10 @@ always @(posedge clk) begin
 						qd_x <= qvx;        qd_y <= qvy;
 						ax   <= qa_x;       ay   <= qa_y;
 						bx   <= qb_x;       by   <= qb_y;
-						cx   <= (prim == P_QSTRIP) ? qvx : qc_x;
-						cy   <= (prim == P_QSTRIP) ? qvy : qc_y;
+						cx   <= (q_poly == P_QSTRIP) ? qvx : qc_x;
+						cy   <= (q_poly == P_QSTRIP) ? qvy : qc_y;
 						vertex_count <= 16'd0;
+						q_strip <= (q_poly == P_QSTRIP);
 						q_after <= 2'd1;
 						state   <= S_SETUP;
 					end
