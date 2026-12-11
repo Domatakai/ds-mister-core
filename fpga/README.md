@@ -98,7 +98,8 @@ list that follows, even across an empty list, and `tb_3d_path` checks two
 quad strips in a row. The
 DS fills a quad from its four edges, so a pixel centre exactly on the
 diagonal is drawn twice here. `tb_raster_engine` checks both: a 4x4 square
-is 16 pixels in 20 emissions, and a two-quad strip is 32 in 40.
+is 16 pixels in 20 emissions, a two-quad strip is 32 in 40, and a
+three-quad strip is 48 in 60.
 
 Both CPUs are real cores. `arm9_core` (ARM946E-S) and `arm7_core`
 (ARM7TDMI) fetch, decode and execute through their own masters on that

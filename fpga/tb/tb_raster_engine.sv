@@ -297,6 +297,30 @@ initial begin
 	settle();
 	check(cap_n == 0, "zero-area triangle emits nothing");
 
+	// ---- 8: three-quad strip carries the corners twice -----------------
+	// eight vertices, so the third quad can only be drawn if the carry
+	// from the second one works as well as the carry from the first
+	clear_capture();
+	begin_list;
+	vert(0,  0, 8'hFF, 2'd3);
+	vert(0,  4, 8'hFF, 2'd3);
+	vert(4,  0, 8'hFF, 2'd3);
+	vert(4,  4, 8'hFF, 2'd3);
+	vert(8,  0, 8'hFF, 2'd3);
+	vert(8,  4, 8'hFF, 2'd3);
+	vert(12, 0, 8'hFF, 2'd3);
+	vert(12, 4, 8'hFF, 2'd3);
+	settle();
+
+	$display("  three-quad strip: %0d pixels, %0d distinct", cap_n, distinct());
+	check(cap_n == 60, "three quads emit six triangles (60 pixels)");
+	check(distinct() == 48, "three 4x4 quads cover 48 pixels");
+	check(hits(3)  == 1, "the first quad covers x = 3");
+	check(hits(7)  == 1, "the second quad covers x = 7");
+	check(hits(10) == 1, "the third quad covers x = 10");
+	check(hits(4)  == 2, "the second quad opens on the carried corner");
+	check(hits(8)  == 2, "the third quad opens on the carried corner");
+
 	if (errors == 0) $display("tb_raster_engine: PASS");
 	else             $display("tb_raster_engine: %0d FAILURES", errors);
 	$finish;
