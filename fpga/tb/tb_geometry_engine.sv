@@ -290,7 +290,23 @@ initial begin
 	exp_first = 0;
 	vtx(32'h0007_F800, 32'h0008_F400, 2'd0, 8'h00);  // 127.5, 143.25
 
-	// 18 — FIFO drains: everything queued has been consumed
+	// 18 — MTX_MULT multiplies the current matrix on its right (C = M*C),
+	//      which only shows when neither matrix is the identity: translate
+	//      x by 1.0, then scale x by 0.5. M*C leaves the translation
+	//      unscaled, so the origin lands on x = 1.0; the other order would
+	//      scale it too and put it on 0.5, which fails here.
+	op(8'h15);                               // MTX_IDENTITY
+	op(8'h1C); wr(32'h0000_1000); wr(0); wr(0);  // translate x by 1.0
+	op(8'h18);                               // MTX_MULT_4x4: scale x by 0.5
+	wr(32'h0000_0800); wr(0); wr(0); wr(0);
+	wr(0); wr(32'h0000_1000); wr(0); wr(0);
+	wr(0); wr(0); wr(32'h0000_1000); wr(0);
+	wr(0); wr(0); wr(0); wr(32'h0000_1000);
+	op(8'h25); wr(32'h0000_0000);            // x=0, y=0
+	exp_first = 0;
+	vtx(32'h000F_F000, 32'h0005_F800, 2'd0, 8'h00);  // 255.0, 95.5
+
+	// 19 — FIFO drains: everything queued has been consumed
 	stat(s);
 	check(s[24] == 1'b1, "FIFO empty at end");
 	check(s[0] == 1'b0, "engine idle at end");
