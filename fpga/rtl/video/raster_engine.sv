@@ -21,13 +21,13 @@
 //     the three half-plane edge functions, with one covered pixel emitted
 //     per cycle as an RGB555 value and a linear 256-wide address.
 //   * W-buffer depth test: a 256x192 buffer of 16-bit depths, cleared to
-//     the far value at reset. The depth at a pixel is the edge-weighted
-//     mean of the three vertex depths (the same half-plane weights the
-//     coverage test uses, so it is linear in screen space), and a covered
-//     pixel is drawn only when it is nearer than, or as near as, the one
-//     already there. A drawn pixel writes its depth back. The divide is
-//     per pixel, which is correct but expensive; a per-triangle depth DDA
-//     is the area slice after this one.
+//     the far value at reset. The depth is a plane over the triangle, so
+//     setup divides once: 1/S from the doubled signed area, then the
+//     depth at the first fill pixel and its two steps. The fill keeps that
+//     in a 16.16 accumulator and adds one step per pixel, so no divider
+//     sits in the fill loop. A covered pixel is drawn only when it is
+//     nearer than, or as near as, the one already there, and then writes
+//     its depth back.
 //
 // Pixel convention: a pixel is covered when its centre falls inside the
 // triangle, with edges treated as inclusive. The DS tie-break rule and
@@ -151,6 +151,13 @@ localparam [15:0] W_FAR = 16'sh7FFF;
 reg signed [15:0] wbuf [0:49151];
 integer wi;
 
+// depth DDA, 16.16: this pixel, the current row's first column, and the
+// steps in x and y. Setup loads all four; the fill only adds.
+reg signed [63:0] wdda  = 0;
+reg signed [63:0] wrow  = 0;
+reg signed [63:0] wstep_x = 0;
+reg signed [63:0] wstep_y = 0;
+
 wire [15:0] paddr = ({8'd0, py[7:0]} << 8) | {8'd0, px[7:0]};
 
 // the queued vertex, in integer pixels. The screen is 256 wide, so the low
@@ -188,6 +195,14 @@ wire signed [31:0] edge_ca_y = ($signed(ay) - $signed(cy)) * 2;
 wire signed [31:0] area_w = ($signed(bx) - $signed(ax)) * ($signed(cy) - $signed(ay)) -
                            ($signed(by) - $signed(ay)) * ($signed(cx) - $signed(ax));
 
+// the edge spans, in 64 bits, so a step product cannot wrap
+wire signed [63:0] wab_x = $signed(bx) - $signed(ax);
+wire signed [63:0] wab_y = $signed(by) - $signed(ay);
+wire signed [63:0] wbc_x = $signed(cx) - $signed(bx);
+wire signed [63:0] wbc_y = $signed(cy) - $signed(by);
+wire signed [63:0] wca_x = $signed(ax) - $signed(cx);
+wire signed [63:0] wca_y = $signed(ay) - $signed(cy);
+
 wire bbox_ok = (clamp_x0 <= clamp_x1) && (clamp_y0 <= clamp_y1) && (area_w != 32'sd0);
 
 //------------------------------------------------------------------
@@ -197,6 +212,9 @@ wire bbox_ok = (clamp_x0 <= clamp_x1) && (clamp_y0 <= clamp_y1) && (area_w != 32
 reg signed [31:0] px2, py2, ax2, ay2;
 reg signed [31:0] e0, e1, e2;
 reg               covered;
+
+// the same three functions at the first fill pixel, for setup
+reg signed [31:0] sx2, sy2, se0, se1, se2;
 
 always @(*) begin
 	ax2 = $signed(ax) * 2;
@@ -210,21 +228,56 @@ always @(*) begin
 
 	covered = (area > 0) ? ((e0 >= 0) && (e1 >= 0) && (e2 >= 0))
 	                     : ((e0 <= 0) && (e1 <= 0) && (e2 <= 0));
+
+	sx2 = ($signed(clamp_x0) * 2) + 32'sd1;
+	sy2 = ($signed(clamp_y0) * 2) + 32'sd1;
+	se0 = edge_ab_x * (sy2 - ay2) - edge_ab_y * (sx2 - ax2);
+	se1 = edge_bc_x * (sy2 - ($signed(by) * 2)) - edge_bc_y * (sx2 - ($signed(bx) * 2));
+	se2 = edge_ca_x * (sy2 - ($signed(cy) * 2)) - edge_ca_y * (sx2 - ($signed(cx) * 2));
 end
 
 //------------------------------------------------------------------
-// The depth at this pixel: the edge functions are the sub-triangle areas,
-// so e1 weighs A, e2 weighs B and e0 weighs C, and their sum is the whole
-// triangle's area whatever pixel it is, which makes the mean linear in
-// screen space. 4.12 throughout; the buffer keeps the low 16 bits.
+// Depth plane. The edge functions are the sub-triangle areas, so e1
+// weighs A, e2 weighs B and e0 weighs C; they scale with the doubled
+// coordinates, so their sum S is 4*area_w whatever pixel it is. The
+// numerator N = e1*az + e2*bz + e0*cz is linear in the pixel centre, so
+// setup divides once (1/S with 32 fraction bits) and keeps the depth at
+// the first fill pixel and its two steps in 16.16.
 //------------------------------------------------------------------
-wire signed [63:0] wsum = $signed(e0) + $signed(e1) + $signed(e2);
-wire signed [63:0] wmix = $signed(e1) * $signed(az) +
-                          $signed(e2) * $signed(bz) +
-                          $signed(e0) * $signed(cz);
-wire signed [63:0] wval = (wsum == 0) ? 64'sd0 : (wmix / wsum);
-wire signed [15:0] wdepth = wval[15:0];
+wire signed [63:0] wS     = $signed(area_w) <<< 2;
+wire signed [63:0] wSabs  = (wS < 0) ? -wS : wS;
+wire signed [63:0] wrecip = (wSabs == 0) ? 64'sd0 : ((64'sd1 << 32) / wSabs);
+wire signed [63:0] winv   = (wS < 0) ? -wrecip : wrecip;
+
+wire signed [63:0] wN = $signed(se1) * $signed(az) +
+                        $signed(se2) * $signed(bz) +
+                        $signed(se0) * $signed(cz);
+
+// dN/dx = az*de1 + bz*de2 + cz*de0, and de/px = -4 * the edge's y span;
+// dN/dy is the same with +4 and the x span
+wire signed [63:0] wdNx = -4 * (wbc_y * $signed(az) +
+                               wca_y * $signed(bz) +
+                               wab_y * $signed(cz));
+wire signed [63:0] wdNy =  4 * (wbc_x * $signed(az) +
+                               wca_x * $signed(bz) +
+                               wab_x * $signed(cz));
+
+// N/S is in 4.12, so 28 of the 32 fraction bits of the product come back
+// out and 4 stay: the result is world depth in 16.16
+wire signed [63:0] wstart = (wN   * winv + 64'sd134217728) >>> 28;
+wire signed [63:0] wstepx = (wdNx * winv + 64'sd134217728) >>> 28;
+wire signed [63:0] wstepy = (wdNy * winv + 64'sd134217728) >>> 28;
+
+// the depth of this pixel is the accumulator shifted to 4.12: one 4.12
+// LSB is 16 accumulator LSBs, so the word is bits 19 down to 4
+wire signed [15:0] wdepth = wdda[19:4];
 wire               wpass  = (wdepth <= wbuf[paddr]);
+
+// one step per pixel; a row wrap returns to the row start plus one step
+// down, and the fill takes this branch in both S_FILL and S_EMIT
+wire               wwrap  = (px >= bbox_x1);
+wire signed [63:0] wrow_nx = wwrap ? (wrow + wstep_y) : wrow;
+wire signed [63:0] wdda_nx = wwrap ? (wrow + wstep_y) : (wdda + wstep_x);
 
 //------------------------------------------------------------------
 // After a triangle: the quad's second one, or back to idle. The quad
@@ -279,6 +332,7 @@ always @(posedge clk) begin
 		q_strip <= 1'b0;
 		px <= 0; py <= 0; area <= 0;
 		bbox_x0 <= 0; bbox_x1 <= 0; bbox_y1 <= 0;
+		wdda <= 0; wrow <= 0; wstep_x <= 0; wstep_y <= 0;
 	end else begin
 		// px_valid is only cleared by the handshake in S_EMIT (and reset),
 		// so a request stays asserted until the arbiter accepts it.
@@ -369,6 +423,10 @@ always @(posedge clk) begin
 			bbox_x0 <= clamp_x0;
 			bbox_x1 <= clamp_x1;
 			bbox_y1 <= clamp_y1;
+			wrow    <= wstart;
+			wdda    <= wstart;
+			wstep_x <= wstepx;
+			wstep_y <= wstepy;
 			if (bbox_ok) begin
 				px    <= clamp_x0;
 				py    <= clamp_y0;
@@ -391,11 +449,14 @@ always @(posedge clk) begin
 				px_rgb555 <= {1'b1, cur_rgb[14:0]};
 				state     <= S_EMIT;
 			end else if (px >= bbox_x1) begin
-				px <= bbox_x0;
+				px   <= bbox_x0;
+				wrow <= wrow_nx;
+				wdda <= wdda_nx;
 				if (py >= bbox_y1) quad_next;
 				else               py <= py + 16'sd1;
 			end else begin
-				px <= px + 16'sd1;
+				px   <= px + 16'sd1;
+				wdda <= wdda_nx;
 			end
 		end
 
@@ -404,11 +465,14 @@ always @(posedge clk) begin
 				px_valid <= 1'b0;
 				state    <= S_FILL;
 				if (px >= bbox_x1) begin
-					px <= bbox_x0;
+					px   <= bbox_x0;
+					wrow <= wrow_nx;
+					wdda <= wdda_nx;
 					if (py >= bbox_y1) quad_next;
 					else               py <= py + 16'sd1;
 				end else begin
-					px <= px + 16'd1;
+					px   <= px + 16'd1;
+					wdda <= wdda_nx;
 				end
 			end
 		end

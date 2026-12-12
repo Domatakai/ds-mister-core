@@ -21,6 +21,12 @@
 //   * Interpolated depth: a triangle whose z runs from -8.0 at x = 30 to
 //     0.0 at x = 38 stores a different depth per column, so a flat band at
 //     z = -4 is hidden for x <= 33 and drawn for x >= 34.
+//   * The depth DDA: one step per column and one down a row, loaded at the
+//     clipped bounding-box corner. Cases 11 to 17 read the buffer back:
+//     a slope down the rows only, a plane with both slopes, a slope that
+//     is not a whole 4.12 step, an origin off the left edge, the second
+//     triangle of a quad, depths either side of zero, and a slope that
+//     runs across all 256 columns.
 //============================================================================
 `timescale 1ns/1ps
 
@@ -402,6 +408,138 @@ initial begin
 	check(hits(41*256+32) == 0, "band pixel (32,41) is hidden");
 	check(hits(41*256+31) == 0, "band pixel (31,41) is hidden");
 	check(hits(42*256+33) == 0, "band pixel (33,42) is hidden");
+
+	// ---- 11: the depth steps down the rows, not across them -----------
+	// z runs from -8.0 at y = 30 to 0.0 at y = 38, so the depth at a
+	// pixel centre is y - 37.5: the same along a row, one depth unit
+	// every two rows. A missing or misplaced row step shows up here.
+	clear_capture();
+	begin_list;
+	vertz(120, 30, -8, 8'hFF, 2'd0);
+	vertz(120, 38,  0, 8'hFF, 2'd0);
+	vertz(128, 30, -8, 8'hFF, 2'd0);
+	settle();
+	$display("  row slope: %0d pixels", cap_n);
+	check(cap_n == 36, "the row-slope triangle covers 36 pixels");
+	check(dut.wbuf[31*256+121] == -26624, "depth at (121,31) is -6.5");
+	check(dut.wbuf[34*256+121] == -14336, "depth at (121,34) is -3.5");
+	check(dut.wbuf[34*256+122] == -14336, "the row has no x drift");
+	check(dut.wbuf[36*256+120] == -6144,  "depth at (120,36) is -1.5");
+	check(dut.wbuf[30*256+128] == 0, "a pixel outside the triangle keeps 0");
+
+	// ---- 12: the depth slopes in both axes ----------------------------
+	// z is -2.0 at (60,60), 0.0 at (68,60) and -4.0 at (60,68), so the
+	// plane is -2 + 0.25*(x-60) - 0.25*(y-60) at the pixel centres. All
+	// four values are whole quarter units, so a correct DDA stores them
+	// exactly.
+	clear_capture();
+	begin_list;
+	vertz(60, 60, -2, 8'hFF, 2'd0);
+	vertz(68, 60,  0, 8'hFF, 2'd0);
+	vertz(60, 68, -4, 8'hFF, 2'd0);
+	settle();
+	check(cap_n == 36, "the two-axis triangle covers 36 pixels");
+	check(dut.wbuf[60*256+60] == -8192,  "corner depth (60,60) is -2.0");
+	check(dut.wbuf[60*256+67] == -1024,  "the x step reaches (67,60) = -0.25");
+	check(dut.wbuf[67*256+60] == -15360, "the y step reaches (60,67) = -3.75");
+	check(dut.wbuf[63*256+63] == -8192,  "the diagonal pixel is -2.0");
+
+	// ---- 13: a slope that is not a whole 4.12 step ---------------------
+	// z runs from -2.0 to -1.0 over nine columns, so one column is 1/9 of
+	// a depth unit. The stored word is the floor of the plane, which pins
+	// where the low bit falls.
+	clear_capture();
+	begin_list;
+	vertz(80, 60, -2, 8'hFF, 2'd0);
+	vertz(89, 60, -1, 8'hFF, 2'd0);
+	vertz(80, 69, -2, 8'hFF, 2'd0);
+	settle();
+	check(cap_n == 45, "the ninth-slope triangle covers 45 pixels");
+	check(dut.wbuf[60*256+80] == -7965, "column 80 floors to -7965");
+	check(dut.wbuf[60*256+81] == -7510, "column 81 floors to -7510");
+	check(dut.wbuf[60*256+84] == -6144, "column 84 lands on -1.5 exactly");
+	check(dut.wbuf[60*256+88] == -4324, "column 88 floors to -4324");
+	check(dut.wbuf[68*256+80] == -7965, "the ninth slope has no y drift");
+
+	// ---- 14: the steps start on the clipped bbox corner ----------------
+	// the triangle begins 20 pixels off the left edge, so the fill's first
+	// pixel is column 0 and its depth must already be the value for column
+	// 0, not the one for x = -20.
+	clear_capture();
+	begin_list;
+	vertz(-20, 100, -8, 8'hFF, 2'd0);
+	vertz( 10, 100, -2, 8'hFF, 2'd0);
+	vertz(-20, 140, -8, 8'hFF, 2'd0);
+	settle();
+	$display("  clipped start: %0d pixels", cap_n);
+	check(cap_n == 67, "the clipped triangle covers 67 pixels");
+	check(oob == 0, "the clipped start stays on the screen");
+	check(dut.wbuf[100*256+0] == -15975, "depth at (0,100) is -3.9");
+	check(dut.wbuf[100*256+9] == -8602,  "depth at (9,100) is -2.1");
+	check(dut.wbuf[100*256+10] == 0, "column 10 is outside and keeps 0");
+
+	// ---- 15: the second triangle of a quad sets up its own plane -------
+	// the first half is flat at -4.0; the second runs to -2.0 at its
+	// top-right corner, so a pixel only its plane reaches proves that
+	// setup reran instead of carrying the first triangle's DDA.
+	clear_capture();
+	begin_list;
+	vertz(140, 60, -4, 8'hFF, 2'd1);
+	vertz(140, 64, -4, 8'hFF, 2'd1);
+	vertz(144, 64, -4, 8'hFF, 2'd1);
+	vertz(144, 60, -2, 8'hFF, 2'd1);
+	settle();
+	check(cap_n == 20, "the split-depth quad emits 20 pixels");
+	check(distinct() == 16, "the split-depth quad covers 16 pixels");
+	check(dut.wbuf[63*256+140] == -16384, "the first half stays flat at -4.0");
+	check(dut.wbuf[60*256+143] == -10240, "the second half reaches -2.5");
+
+	// ---- 16: depths either side of zero --------------------------------
+	// a flat quad at +4.0 raises the untouched corner of the screen first,
+	// then a triangle runs from -4.0 to +3.0 across it: every pixel passes,
+	// and the stored words span both signs without wrapping.
+	clear_capture();
+	begin_list;
+	vertz(240, 170, 4, 8'hFF, 2'd1);
+	vertz(240, 180, 4, 8'hFF, 2'd1);
+	vertz(250, 180, 4, 8'hFF, 2'd1);
+	vertz(250, 170, 4, 8'hFF, 2'd1);
+	settle();
+	check(cap_n == 110, "the far quad emits 110 pixels");
+	check(distinct() == 100, "the far quad covers 100 pixels");
+	clear_capture();
+	begin_list;
+	vertz(242, 172, -4, 8'hFF, 2'd0);
+	vertz(249, 172,  3, 8'hFF, 2'd0);
+	vertz(242, 179, -4, 8'hFF, 2'd0);
+	settle();
+	check(cap_n == 28, "the rising triangle passes all 28 pixels");
+	check(dut.wbuf[172*256+242] == -14336, "depth at (242,172) is -3.5");
+	check(dut.wbuf[172*256+245] == -2048,  "depth at (245,172) is -0.5");
+	check(dut.wbuf[172*256+248] == 10240,  "depth at (248,172) is +2.5");
+	check(dut.wbuf[179*256+249] == 16384,  "the far quad's value stays outside");
+
+	// ---- 17: a depth slope across all 256 columns ----------------------
+	// the base runs from 128 pixels off the left edge to 128 past the
+	// right, so row 20 fills every column before the accumulator wraps,
+	// stepping 1/64 of a depth unit per column. The wedge is four rows
+	// tall, so the whole fill is 512 pixels.
+	clear_capture();
+	begin_list;
+	vertz(-128, 20, -8, 8'hFF, 2'd0);
+	vertz( 384, 20,  0, 8'hFF, 2'd0);
+	vertz(-128, 24, -8, 8'hFF, 2'd0);
+	settle();
+	$display("  full width: %0d pixels", cap_n);
+	check(cap_n == 512, "the full-width triangle covers 512 pixels");
+	check(distinct() == 512, "no pixel of the wedge is drawn twice");
+	check(hits(20*256+255) == 1, "row 20 reaches the last column");
+	check(dut.wbuf[20*256+0] == -24544, "row 20 starts at -5.992");
+	check(dut.wbuf[20*256+128] == -16352, "column 128 is -3.992");
+	check(dut.wbuf[20*256+255] == -8224, "column 255 is -2.008");
+	check(dut.wbuf[21*256+0] == -24544, "the wrap returns to the row start");
+	check(dut.wbuf[22*256+0] == -24544, "the slope has no y part");
+	check(dut.wbuf[21*256+192] == 0, "column 192 is outside row 21");
 
 	if (errors == 0) $display("tb_raster_engine: PASS");
 	else             $display("tb_raster_engine: %0d FAILURES", errors);
