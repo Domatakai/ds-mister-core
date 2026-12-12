@@ -31,8 +31,11 @@
 //     list rule covers 3-vertex strips as well as quads
 //   * the frame address a pixel is written to is the one the compositor
 //     reads back (both go through the MST=2 bank, 256-wide, 16 bpp)
-//   * the W-buffer is in the path: the same quad at a greater depth reaches
-//     SDRAM not at all, and at a smaller depth it reaches it in full
+//   * the perspective divide is in the path: with the projection's w row
+//     set to -z the same quad at w = 1.0 draws the same 3072 pixels, at
+//     w = 2.0 it is behind and draws nothing, at w = 0.5 with half the
+//     x and y it is the same size again and nearer, and a vertex behind
+//     the camera (w negative) is dropped instead of wrapped
 //   * with DISP3DCNT bit 0 clear nothing of the frame reaches the screen
 //   * a pixel written before the line is fetched does not appear on a line
 //     that was fetched earlier (no retroactive compositing)
@@ -71,6 +74,7 @@ wire signed [31:0] vtx_x, vtx_y, vtx_z;
 wire  [7:0] vtx_color;
 wire  [1:0] vtx_poly;
 wire        vtx_first;
+wire        vtx_clip;
 
 geometry_engine geometry_engine (
 	.clk(clk),
@@ -83,6 +87,7 @@ geometry_engine geometry_engine (
 	.vtx_x(vtx_x),
 	.vtx_y(vtx_y),
 	.vtx_z(vtx_z),
+	.vtx_clip(vtx_clip),
 	.vtx_color(vtx_color),
 	.vtx_poly(vtx_poly),
 	.vtx_first(vtx_first)
@@ -103,6 +108,7 @@ raster_engine raster_engine (
 	.vtx_x(vtx_x),
 	.vtx_y(vtx_y),
 	.vtx_z(vtx_z),
+	.vtx_clip(vtx_clip),
 	.vtx_color(vtx_color),
 	.vtx_poly(vtx_poly),
 	.vtx_first(vtx_first),
@@ -358,6 +364,19 @@ localparam [9:0] A_FIFO = 10'h000, A_GXSTAT = 10'h200;
 
 task wr(input [31:0] word);
 	begin
+		// the CPU waits while GXFIFO is full (GXSTAT bit 25): a vertex now
+		// takes about 120 clocks through the divide, far longer than 16
+		// queued words cover, so a bench that never waits drops commands
+		guard = 0;
+		gx_addr = A_GXSTAT;
+		#1;
+		while (gx_rdata[25] && guard < 8000) begin
+			@(negedge clk);
+			#1;
+			guard = guard + 1;
+		end
+		gx_addr = A_FIFO;
+		#1;
 		@(negedge clk);
 		gx_we   = 1;
 		gx_addr = A_FIFO;
@@ -568,27 +587,23 @@ initial begin
 	// was drawn twice. Where those pixels landed is checked on screen
 	// below, through the compositor's own frame reads.
 
-	// ---- the same quad at three depths --------------------------------
-	// The quad above left depth 0 at every one of its 3072 pixels. Sent
-	// again with every vertex at z = +1.0 it is behind them all, so the
-	// fill runs and rejects every pixel without a single frame write; at
-	// z = -1.0 it is in front and draws all 3072 again; sent far once more
-	// it is rejected again, now against the near depth it left behind.
-	// Each VTX_16 is (x,y) then (z,w), so the depth rides on the vertex.
-	wr_base = sdram_model.n_write;
-	op(8'h40); wr(32'h0000_0001);   // BEGIN_VTXS = quads
-	op(8'h23); wr(32'h0000_0000); wr(32'h0000_1000);  // v0 TL (127.5, 95.5) z=+1.0
-	op(8'h23); wr(32'h0800_0000); wr(32'h0000_1000);  // v1 BL z = +1.0
-	op(8'h23); wr(32'h0800_0800); wr(32'h0000_1000);  // v2 BR z = +1.0
-	op(8'h23); wr(32'h0000_0800); wr(32'h0000_1000);  // v3 TR z = +1.0
-	idle_gx;
-	// the fill still visits every pixel of the rectangle to reject it, so
-	// let it finish before the count is read: a rejected pixel never
-	// writes, so the count cannot rise after this point
-	repeat (20000) @(negedge clk);
-	check(sdram_model.n_write == wr_base,
-	      "the same quad behind the first one drew no pixel");
+	// ---- the perspective divide and the W-buffer ----------------------
+	// The quad above left depth 8 (W = 1.0 in 12.3) at every one of its
+	// 3072 pixels. Set the projection's w row to -z, as a real camera
+	// matrix does, and the same x and y at z = -1.0 still divide by 1.0:
+	// the same 3072 pixels are drawn again at the same depth, so the divide
+	// moves nothing. At z = -2.0 the quad is half the size and behind, so
+	// the fill rejects every pixel; at z = -0.5 with x and y halved it is
+	// the same size again and nearer, so all 3072 write. A vertex behind
+	// the camera (w negative) is dropped by the view-volume test.
+	op(8'h10); wr(32'h0000_0000);   // MTX_MODE = projection
+	op(8'h16);                      // MTX_LOAD_4x4: w = -z, no constant
+	wr(32'h0000_1000); wr(0); wr(0); wr(0);
+	wr(0); wr(32'h0000_1000); wr(0); wr(0);
+	wr(0); wr(0); wr(32'h0000_1000); wr(32'hFFFF_F000);
+	wr(0); wr(0); wr(0); wr(0);
 
+	wr_base = sdram_model.n_write;
 	op(8'h40); wr(32'h0000_0001);   // BEGIN_VTXS = quads
 	op(8'h23); wr(32'h0000_0000); wr(32'h0000_F000);  // v0 TL, z = -1.0
 	op(8'h23); wr(32'h0800_0000); wr(32'h0000_F000);  // v1 BL
@@ -598,17 +613,49 @@ initial begin
 
 	drain(wr_base + 3072);
 	check(sdram_model.n_write - wr_base == 3072,
-	      "the nearer quad drew all 3072 pixels again");
+	      "w = 1.0 through the divide draws the same 3072 pixels");
+	check(raster_engine.wbuf[95*256+127] == 8,
+	      "the depth word there is W = 1.0 in 12.3");
 
+	wr_base = sdram_model.n_write;
 	op(8'h40); wr(32'h0000_0001);   // BEGIN_VTXS = quads
-	op(8'h23); wr(32'h0000_0000); wr(32'h0000_1000);  // v0 TL, z = +1.0
-	op(8'h23); wr(32'h0800_0000); wr(32'h0000_1000);  // v1 BL
-	op(8'h23); wr(32'h0800_0800); wr(32'h0000_1000);  // v2 BR
-	op(8'h23); wr(32'h0000_0800); wr(32'h0000_1000);  // v3 TR
+	op(8'h23); wr(32'h0000_0000); wr(32'h0000_E000);  // v0 TL, z = -2.0
+	op(8'h23); wr(32'h0800_0000); wr(32'h0000_E000);  // v1 BL
+	op(8'h23); wr(32'h0800_0800); wr(32'h0000_E000);  // v2 BR
+	op(8'h23); wr(32'h0000_0800); wr(32'h0000_E000);  // v3 TR
+	idle_gx;
+	// the fill still visits every pixel of the rectangle to reject it, so
+	// let it finish before the count is read: a rejected pixel never
+	// writes, so the count cannot rise after this point
+	repeat (20000) @(negedge clk);
+	check(sdram_model.n_write == wr_base,
+	      "the same quad at w = 2.0 is behind, so it drew no pixel");
+
+	wr_base = sdram_model.n_write;
+	op(8'h40); wr(32'h0000_0001);   // BEGIN_VTXS = quads
+	op(8'h23); wr(32'h0000_0000); wr(32'h0000_F800);  // v0 TL, z = -0.5
+	op(8'h23); wr(32'h0400_0000); wr(32'h0000_F800);  // v1 BL
+	op(8'h23); wr(32'h0400_0400); wr(32'h0000_F800);  // v2 BR
+	op(8'h23); wr(32'h0000_0400); wr(32'h0000_F800);  // v3 TR
+	idle_gx;
+
+	drain(wr_base + 3072);
+	check(sdram_model.n_write - wr_base == 3072,
+	      "half the x and y at w = 0.5 is the same size and nearer: 3072");
+
+	wr_base = sdram_model.n_write;
+	op(8'h40); wr(32'h0000_0000);   // BEGIN_VTXS = triangles
+	op(8'h23); wr(32'h0000_0000); wr(32'h0000_1000);  // z = +1.0 -> w = -1.0
+	op(8'h23); wr(32'h0800_0000); wr(32'h0000_1000);
+	op(8'h23); wr(32'h0000_0800); wr(32'h0000_1000);
 	idle_gx;
 	repeat (20000) @(negedge clk);
-	check(sdram_model.n_write - wr_base == 3072,
-	      "the far quad is still behind the near depth, so it is rejected");
+	check(sdram_model.n_write == wr_base,
+	      "a triangle behind the camera is dropped, not wrapped");
+	// the cases after this one expect the orthographic map again, so the
+	// projection goes back to identity (z does not matter while w = 1.0)
+	op(8'h10); wr(32'h0000_0000);   // MTX_MODE = projection
+	op(8'h15);                      // MTX_IDENTITY
 	check(sdram_model.errs == 0,
 	      "the depth cases left no SDRAM protocol error");
 

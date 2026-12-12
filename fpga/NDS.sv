@@ -1223,6 +1223,7 @@ wire signed [31:0] gx_vtx_x, gx_vtx_y, gx_vtx_z;
 wire  [7:0] gx_vtx_color;
 wire  [1:0] gx_vtx_poly;
 wire        gx_vtx_first;
+wire        gx_vtx_clip;
 
 // 3D pixel stream into the bank mapped to the 3D engine (M3)
 wire        px3_valid, px3_ready;
@@ -1402,6 +1403,7 @@ geometry_engine geometry_engine (
 	.vtx_x(gx_vtx_x),
 	.vtx_y(gx_vtx_y),
 	.vtx_z(gx_vtx_z),
+	.vtx_clip(gx_vtx_clip),
 	.vtx_color(gx_vtx_color),
 	.vtx_poly(gx_vtx_poly),
 	.vtx_first(gx_vtx_first)
@@ -1414,6 +1416,7 @@ raster_engine raster_engine (
 	.vtx_x(gx_vtx_x),
 	.vtx_y(gx_vtx_y),
 	.vtx_z(gx_vtx_z),
+	.vtx_clip(gx_vtx_clip),
 	.vtx_color(gx_vtx_color),
 	.vtx_poly(gx_vtx_poly),
 	.vtx_first(gx_vtx_first),
@@ -1433,6 +1436,7 @@ raster_engine raster_engine (
 	assign gx_vtx_color  = 8'd0;
 	assign gx_vtx_poly   = 2'd0;
 	assign gx_vtx_first  = 1'b0;
+	assign gx_vtx_clip   = 1'b0;
 	assign px3_valid     = 1'b0;
 	assign px3_addr      = 16'd0;
 	assign px3_rgb555    = 16'd0;

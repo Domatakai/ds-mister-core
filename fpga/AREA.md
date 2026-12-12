@@ -136,6 +136,35 @@ committed area settings, the macro passed on the command line:
 Those two reduced rows predate the cart read cache and the per-game overclock
 lookup; the default row above is the current measurement of all of it.
 
+
+### The 3D path, measured with the perspective divide (2026-12-12)
+
+Two `quartus_map` runs on this tree, both with the other four switches as
+`NDS.qsf` sets them, so the only difference between them is the 3D pipeline:
+
+| build | ALMs | ALUTs | registers | DSP | memory bits |
+|---|---|---|---|---|---|
+| `NDS_NO_3D` (the release) | 37,931 | 55,070 | 34,818 | 66 | 2,644,299 |
+| 3D in, depth clear stubbed | 48,099 | 72,268 | 43,482 | 106 | 3,432,971 |
+| difference | **+10,168** | **+17,198** | **+8,664** | **+40** | **+788,672** |
+
+The second row is a probe, not a build. With `NDS_NO_3D` removed and nothing
+else changed, `quartus_map` stops at
+
+```
+Error (10106): Verilog HDL Loop error at raster_engine.sv(351): loop must
+terminate within 5000 iterations
+```
+
+and that loop is the depth buffer's 49,152-iteration reset. The 3D path has
+never been through synthesis: every release build compiles it out, and the
+loop is simulation-only. The probe deletes the loop -- leaving the buffer
+uninitialised -- so the rest of the path can be priced; the frame clear the
+README lists as missing is what will replace it. The +10,168 ALMs carry the
+perspective divide's 33-step divider, the now 16-product vertex transform and
+the rasteriser's clip flag and depth DDA. The memory jump is the 96 KB depth
+buffer, 49,152 halfwords, and the registers are the divider and the queue.
+
 ### The cut ladder, measured (2026-11-01)
 
 Two more switches price the coarse cuts the ranked list could not deliver:

@@ -20,8 +20,14 @@
 //   * Fill: every pixel centre inside the bounding box is tested against
 //     the three half-plane edge functions, with one covered pixel emitted
 //     per cycle as an RGB555 value and a linear 256-wide address.
+//   * View-volume clipping, as far as it goes: a vertex the geometry engine
+//     marked outside the view volume (behind the camera or past the far
+//     plane) drops its whole triangle, and the quad after it still draws.
+//     Splitting a triangle that straddles an edge is later work.
 //   * W-buffer depth test: a 256x192 buffer of 16-bit depths, cleared to
-//     the far value at reset. The depth is a plane over the triangle, so
+//     the far value at reset. The depth word is W in 12.3, as GBATEK gives
+//     the 15-bit W-buffer entry (0 = closest, 7FFFh = most distant), and
+//     the depth is a plane over the triangle, so
 //     setup divides once: 1/S from the doubled signed area, then the
 //     depth at the first fill pixel and its two steps. The fill keeps that
 //     in a 16.16 accumulator and adds one step per pixel, so no divider
@@ -63,7 +69,8 @@ module raster_engine (
 	input            vtx_valid,
 	input signed [31:0] vtx_x,     // 4.12 fixed, ±2048 px
 	input signed [31:0] vtx_y,
-	input signed [31:0] vtx_z,     // 4.12 depth, smaller is nearer
+	input signed [31:0] vtx_z,     // W in 12.3, smaller is nearer
+	input            vtx_clip,     // outside the view volume
 	input      [7:0] vtx_color,
 	input      [1:0] vtx_poly,
 	input            vtx_first,    // first vertex since BEGIN_VTXS
@@ -86,12 +93,12 @@ localparam [1:0] P_TRIANGLES = 2'd0,
                  P_QSTRIP    = 2'd3;
 
 //------------------------------------------------------------------
-// Vertex queue — {first(1), poly(2), colour(8), y(32), x(32)}
+// Vertex queue — {clip(1), first(1), poly(2), colour(8), z(32), y(32), x(32)}
 //------------------------------------------------------------------
-localparam VF_FIRST = 106, VF_POLY = 105, VF_COL = 96, VF_Z = 64,
-           VF_Y = 32, VF_X = 0;
+localparam VF_CLIP = 107, VF_FIRST = 106, VF_POLY = 105, VF_COL = 96,
+           VF_Z = 64, VF_Y = 32, VF_X = 0;
 
-reg [106:0] vfifo [0:15];
+reg [107:0] vfifo [0:15];
 reg  [3:0] vf_wr = 4'd0;
 reg  [3:0] vf_rd = 4'd0;
 reg  [4:0] vf_cnt = 5'd0;
@@ -102,14 +109,18 @@ wire       vf_empty = (vf_cnt == 5'd0);
 wire       vf_full  = (vf_cnt == 5'd16);
 wire       vf_push  = vtx_valid && !vf_full;
 wire       vf_pop   = (state == S_IDLE) && !vf_empty;
-wire [106:0] vf_head = vfifo[vf_rd];
+wire [107:0] vf_head = vfifo[vf_rd];
 
 // triangle vertices, integer screen coordinates
 reg signed [15:0] ax = 0, ay = 0;
 reg signed [15:0] bx = 0, by = 0;
 reg signed [15:0] cx = 0, cy = 0;
 
-// and their depths in 4.12, straight from the geometry engine
+// a corner outside the view volume drops the whole triangle: GBATEK says a
+// polygon fully outside is not stored, and a chopped one is later work
+reg         aclip = 1'b0, bclip = 1'b0, cclip = 1'b0;
+
+// and their depths in W 12.3, straight from the geometry engine
 reg signed [31:0] az = 0, bz = 0, cz = 0;
 
 reg  [15:0] vertex_count = 0;
@@ -122,6 +133,7 @@ reg  [15:0] cur_rgb = 16'h7FFF;
 reg signed [15:0] qa_x = 0, qa_y = 0, qb_x = 0, qb_y = 0;
 reg signed [15:0] qc_x = 0, qc_y = 0, qd_x = 0, qd_y = 0;
 reg signed [31:0] qa_z = 0, qb_z = 0, qc_z = 0, qd_z = 0;
+reg         qa_c = 1'b0, qb_c = 1'b0, qc_c = 1'b0, qd_c = 1'b0;
 reg  [1:0]  q_after = 2'd0;
 reg         q_strip = 1'b0;
 
@@ -129,6 +141,7 @@ reg         q_strip = 1'b0;
 wire [1:0]  q_poly  = vf_head[VF_POLY:VF_POLY-1];
 wire [7:0]  q_col   = vf_head[VF_COL+7:VF_COL];
 wire        q_first = vf_head[VF_FIRST];
+wire        q_clip  = vf_head[VF_CLIP];
 // the first vertex of a list restarts assembly, so a partial strip can
 // never join the list that comes after it
 wire [15:0] vcount  = q_first ? 16'd0 : vertex_count;
@@ -203,7 +216,8 @@ wire signed [63:0] wbc_y = $signed(cy) - $signed(by);
 wire signed [63:0] wca_x = $signed(ax) - $signed(cx);
 wire signed [63:0] wca_y = $signed(ay) - $signed(cy);
 
-wire bbox_ok = (clamp_x0 <= clamp_x1) && (clamp_y0 <= clamp_y1) && (area_w != 32'sd0);
+wire bbox_ok = (clamp_x0 <= clamp_x1) && (clamp_y0 <= clamp_y1) &&
+               (area_w != 32'sd0) && !(aclip || bclip || cclip);
 
 //------------------------------------------------------------------
 // Edge test at the centre of the current pixel: doubled coordinates keep
@@ -289,8 +303,11 @@ task quad_next;
 		case (q_after)
 		2'd1: begin
 			ax <= qa_x; ay <= qa_y; az <= qa_z;
+			aclip <= qa_c;
 			bx <= qc_x; by <= qc_y; bz <= qc_z;
+			bclip <= qc_c;
 			cx <= qd_x; cy <= qd_y; cz <= qd_z;
+			cclip <= qd_c;
 			q_after <= 2'd2;
 			state   <= S_SETUP;
 		end
@@ -298,7 +315,9 @@ task quad_next;
 			q_after <= 2'd0;
 			if (q_strip) begin
 				qa_x <= qc_x; qa_y <= qc_y; qa_z <= qc_z;
+				qa_c <= qc_c;
 				qb_x <= qd_x; qb_y <= qd_y; qb_z <= qd_z;
+				qb_c <= qd_c;
 				vertex_count <= 16'd2;
 			end
 			state <= S_IDLE;
@@ -324,9 +343,11 @@ always @(posedge clk) begin
 		vf_cnt       <= 5'd0;
 		ax <= 0; ay <= 0; bx <= 0; by <= 0; cx <= 0; cy <= 0;
 		az <= 0; bz <= 0; cz <= 0;
+		aclip <= 1'b0; bclip <= 1'b0; cclip <= 1'b0;
 		qa_x <= 0; qa_y <= 0; qb_x <= 0; qb_y <= 0;
 		qc_x <= 0; qc_y <= 0; qd_x <= 0; qd_y <= 0;
 		qa_z <= 0; qb_z <= 0; qc_z <= 0; qd_z <= 0;
+		qa_c <= 1'b0; qb_c <= 1'b0; qc_c <= 1'b0; qd_c <= 1'b0;
 		for (wi = 0; wi < 49152; wi = wi + 1) wbuf[wi] <= W_FAR;
 		q_after <= 2'd0;
 		q_strip <= 1'b0;
@@ -337,7 +358,7 @@ always @(posedge clk) begin
 		// px_valid is only cleared by the handshake in S_EMIT (and reset),
 		// so a request stays asserted until the arbiter accepts it.
 		if (vf_push) begin
-			vfifo[vf_wr] <= {vtx_first, vtx_poly, vtx_color,
+			vfifo[vf_wr] <= {vtx_clip, vtx_first, vtx_poly, vtx_color,
 			                vtx_z, vtx_y, vtx_x};
 			vf_wr        <= vf_wr + 4'd1;
 		end
@@ -352,11 +373,14 @@ always @(posedge clk) begin
 				P_TRIANGLES: begin
 					case (vcount)
 					16'd0: begin ax <= qvx; ay <= qvy; az <= qz;
+					            aclip <= q_clip;
 					            vertex_count <= 16'd1; end
 					16'd1: begin bx <= qvx; by <= qvy; bz <= qz;
+					            bclip <= q_clip;
 					            vertex_count <= 16'd2; end
 					default: begin
 						cx <= qvx; cy <= qvy; cz <= qz;
+						cclip <= q_clip;
 						vertex_count <= 16'd0;
 						state <= S_SETUP;
 					end
@@ -366,20 +390,26 @@ always @(posedge clk) begin
 				P_STRIP: begin
 					case (vcount)
 					16'd0: begin ax <= qvx; ay <= qvy; az <= qz;
+					            aclip <= q_clip;
 					            vertex_count <= 16'd1; end
 					16'd1: begin bx <= qvx; by <= qvy; bz <= qz;
+					            bclip <= q_clip;
 					            vertex_count <= 16'd2; end
 					16'd2: begin
 						// first triangle of the strip: (A,B,C)
 						cx <= qvx; cy <= qvy; cz <= qz;
+						cclip <= q_clip;
 						vertex_count <= 16'd3;
 						state <= S_SETUP;
 					end
 					default: begin
 						// window slides: (A,B,C) -> (B,C,new)
 						cx <= qvx;        cy <= qvy;        cz <= qz;
+						cclip <= q_clip;
 						ax <= bx;         ay <= by;         az <= bz;
+						aclip <= bclip;
 						bx <= cx;         by <= cy;         bz <= cz;
+						bclip <= cclip;
 						vertex_count <= 16'd3;
 						state <= S_SETUP;
 					end
@@ -389,10 +419,13 @@ always @(posedge clk) begin
 				P_QUADS, P_QSTRIP: begin
 					case (vcount)
 					16'd0: begin qa_x <= qvx; qa_y <= qvy; qa_z <= qz;
+					            qa_c <= q_clip;
 					            vertex_count <= 16'd1; end
 					16'd1: begin qb_x <= qvx; qb_y <= qvy; qb_z <= qz;
+					            qb_c <= q_clip;
 					            vertex_count <= 16'd2; end
 					16'd2: begin qc_x <= qvx; qc_y <= qvy; qc_z <= qz;
+					            qc_c <= q_clip;
 					            vertex_count <= 16'd3; end
 					default: begin
 						// the fourth corner. A separate quad is
@@ -400,11 +433,15 @@ always @(posedge clk) begin
 						// (v0,v1,v2); a quad strip's quads are laid out
 						// TL,BL,TR,BR and take the diagonal v0-v3
 						qd_x <= qvx;        qd_y <= qvy;        qd_z <= qz;
+						qd_c <= q_clip;
 						ax   <= qa_x;       ay   <= qa_y;       az   <= qa_z;
+						aclip <= qa_c;
 						bx   <= qb_x;       by   <= qb_y;       bz   <= qb_z;
+						bclip <= qb_c;
 						cx   <= (q_poly == P_QSTRIP) ? qvx : qc_x;
 						cy   <= (q_poly == P_QSTRIP) ? qvy : qc_y;
 						cz   <= (q_poly == P_QSTRIP) ? qz  : qc_z;
+						cclip <= (q_poly == P_QSTRIP) ? q_clip : qc_c;
 						vertex_count <= 16'd0;
 						q_strip <= (q_poly == P_QSTRIP);
 						q_after <= 2'd1;

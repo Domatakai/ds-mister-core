@@ -27,6 +27,11 @@
 //     is not a whole 4.12 step, an origin off the left edge, the second
 //     triangle of a quad, depths either side of zero, and a slope that
 //     runs across all 256 columns.
+//   * The view-volume flag: a quad whose last corner the geometry engine
+//     flagged keeps its first triangle, and a flagged triangle is dropped
+//     without leaving anything behind for the one after it.
+//   * The depth word is W in 12.3 now, so a W-style plane of small whole
+//     numbers is stepped and read back the same way.
 //============================================================================
 `timescale 1ns/1ps
 
@@ -41,6 +46,7 @@ reg signed [31:0] vtx_z = 0;
 reg   [7:0] vtx_color = 8'hFF;
 reg   [1:0] vtx_poly = 2'd0;
 reg         vtx_first = 0;
+reg         vtx_clip = 0;
 
 wire        px_valid;
 wire [15:0] px_addr;
@@ -57,6 +63,7 @@ raster_engine dut (
 	.vtx_x(vtx_x),
 	.vtx_y(vtx_y),
 	.vtx_z(vtx_z),
+	.vtx_clip(vtx_clip),
 	.vtx_color(vtx_color),
 	.vtx_poly(vtx_poly),
 	.vtx_first(vtx_first),
@@ -140,6 +147,26 @@ task vertz(input integer x, input integer y, input integer z,
 		@(negedge clk);
 		vtx_valid = 0;
 		vtx_first = 0;
+	end
+endtask
+
+// the same, but with the depth and the view-volume flag the geometry engine
+// sends: the word is W in 12.3, not 4.12, so the caller gives it whole
+task vertd(input integer x, input integer y, input integer wd,
+           input [7:0] col, input [1:0] mode, input clip);
+	begin
+		@(negedge clk);
+		vtx_valid = 1;
+		vtx_x     = x * 4096;
+		vtx_y     = y * 4096;
+		vtx_z     = wd;
+		vtx_color = col;
+		vtx_poly  = mode;
+		vtx_clip  = clip;
+		@(negedge clk);
+		vtx_valid = 0;
+		vtx_first = 0;
+		vtx_clip  = 0;
 	end
 endtask
 
@@ -540,6 +567,55 @@ initial begin
 	check(dut.wbuf[21*256+0] == -24544, "the wrap returns to the row start");
 	check(dut.wbuf[22*256+0] == -24544, "the slope has no y part");
 	check(dut.wbuf[21*256+192] == 0, "column 192 is outside row 21");
+
+	// ---- 18: a W plane in 12.3 ----------------------------------------
+	// the depth word the geometry engine sends is W in 12.3, so the plane
+	// is small whole numbers: -8 at (100,60), -1 a column, no y slope
+	clear_capture();
+	begin_list;
+	vertd(100, 60, -8, 8'hFF, 2'd0, 1'b0);
+	vertd(116, 60, -40, 8'hFF, 2'd0, 1'b0);
+	vertd(100, 76, -8, 8'hFF, 2'd0, 1'b0);
+	settle();
+	$display("  W plane: %0d pixels", cap_n);
+	check(cap_n == 136, "the W-plane triangle covers 136 centres");
+	check(dut.wbuf[60*256+100] == -9, "the W plane starts at -9");
+	check(dut.wbuf[60*256+108] == -25, "column 108 is -25");
+	check(dut.wbuf[60*256+115] == -39, "the last covered column is -39");
+	check(dut.wbuf[61*256+100] == -9, "the W plane has no y slope");
+	check(dut.wbuf[60*256+116] == 0, "column 116 is outside row 60");
+
+	// ---- 19: a flagged corner drops one triangle of a quad ------------
+	// the fourth corner of the quad is outside the view volume, so setup
+	// drops the second triangle (v0,v2,v3) and keeps the first one
+	clear_capture();
+	begin_list;
+	vertd(100, 44, 0, 8'hFF, 2'd1, 1'b0);
+	vertd(100, 48, 0, 8'hFF, 2'd1, 1'b0);
+	vertd(104, 48, 0, 8'hFF, 2'd1, 1'b0);
+	vertd(104, 44, 0, 8'hFF, 2'd1, 1'b1);
+	settle();
+	$display("  clipped quad: %0d pixels", cap_n);
+	check(cap_n == 10, "only the unclipped triangle of the quad draws");
+	check(distinct() == 10, "and it draws each pixel once");
+
+	// ---- 20: a flagged triangle leaves nothing behind -----------------
+	clear_capture();
+	begin_list;
+	vertd(110, 44, 0, 8'hFF, 2'd0, 1'b1);
+	vertd(114, 44, 0, 8'hFF, 2'd0, 1'b0);
+	vertd(110, 48, 0, 8'hFF, 2'd0, 1'b0);
+	settle();
+	check(cap_n == 0, "a triangle with a clipped corner draws nothing");
+
+	begin_list;
+	vertd(110, 44, 0, 8'hFF, 2'd0, 1'b0);
+	vertd(114, 44, 0, 8'hFF, 2'd0, 1'b0);
+	vertd(110, 48, 0, 8'hFF, 2'd0, 1'b0);
+	settle();
+	$display("  after a clipped triangle: %0d pixels", cap_n);
+	check(cap_n == 10, "the next triangle draws normally");
+	check(distinct() == 10, "and it draws each pixel once");
 
 	if (errors == 0) $display("tb_raster_engine: PASS");
 	else             $display("tb_raster_engine: %0d FAILURES", errors);

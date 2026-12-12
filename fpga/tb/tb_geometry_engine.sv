@@ -11,6 +11,11 @@
 //     multiplier, including the 4x3 load zeroing column 3
 //   * MTX_PUSH / MTX_POP stack level, and MTX_SCALE and MTX_TRANS on the
 //     modelview matrix (both now run through the engine's shared multiplier)
+//   * the perspective divide: a w column in the vertex transform, a
+//     33-step divider for 1/w, the viewport map that uses it (w = 2.0 and
+//     w = -z cases) and the W depth word in 12.3
+//   * the view volume: a vertex behind the camera or past the far edge is
+//     saturated and flagged, and the clock count of a divided vertex
 //   * command-length resynchronisation for opcodes that are skipped
 //============================================================================
 `timescale 1ns/1ps
@@ -25,6 +30,7 @@ reg  [31:0] reg_data = 0;
 wire [31:0] reg_rdata;
 wire        vtx_valid;
 wire signed [31:0] vtx_x, vtx_y, vtx_z;
+wire        vtx_clip;
 wire  [7:0] vtx_color;
 wire  [1:0] vtx_poly;
 wire        vtx_first;
@@ -32,7 +38,9 @@ wire        vtx_first;
 integer errors = 0;
 integer i;
 integer guard;
+integer lat;
 reg     exp_first = 0;   // the list flag the next vertex must carry
+reg     exp_clip = 0;    // the view-volume flag the next vertex must carry
 reg     z_on = 0;       // when set, vtx() also checks the emitted depth
 reg signed [31:0] exp_z = 0;
 
@@ -47,6 +55,7 @@ geometry_engine dut (
 	.vtx_x(vtx_x),
 	.vtx_y(vtx_y),
 	.vtx_z(vtx_z),
+	.vtx_clip(vtx_clip),
 	.vtx_color(vtx_color),
 	.vtx_poly(vtx_poly),
 	.vtx_first(vtx_first)
@@ -73,6 +82,17 @@ endtask
 // push one command/parameter word into the GXFIFO
 task wr(input [31:0] word);
 	begin
+		// the CPU waits while GXFIFO is full (GXSTAT bit 25)
+		guard = 0;
+		reg_addr = A_GXSTAT;
+		#1;
+		while (reg_rdata[25] && guard < 8000) begin
+			@(negedge clk);
+			#1;
+			guard = guard + 1;
+		end
+		reg_addr = A_FIFO;
+		#1;
 		@(negedge clk);
 		reg_we   = 1;
 		reg_addr = A_FIFO;
@@ -121,6 +141,7 @@ task vtx(input signed [31:0] ex, input signed [31:0] ey, input [1:0] ep, input [
 			if (vtx_poly  != ep) fail("vtx_poly mismatch");
 			if (vtx_color != ec) fail("vtx_color mismatch");
 			if (vtx_first !== exp_first) fail("vtx_first mismatch");
+			if (vtx_clip  !== exp_clip)  fail("vtx_clip mismatch");
 			if (z_on && vtx_z !== exp_z) begin
 				$display("   got z=%0d, expected %0d", $signed(vtx_z), $signed(exp_z));
 				fail("vtx_z mismatch");
@@ -327,9 +348,115 @@ initial begin
 	wr(32'h0000_1000);
 	exp_first = 0;
 	z_on  = 1;
-	exp_z = 8192;
+	exp_z = 8;          // W = 1.0 in 12.3, the 15-bit W-buffer word
 	vtx(32'h0007_F800, 32'h0005_F800, 2'd0, 8'h00);
 	z_on  = 0;
+
+	// ---- the perspective divide, and the view volume -------------------
+	// GBATEK: screen_x = (xx+ww)*viewport_width/(2*ww) + viewport_x1, and
+	// the W-buffer word is W in 12.3. Both matrices go back to identity
+	// first, because case 19's MTX_MULT left a doubled z in the modelview.
+	op(8'h10); wr(32'h0000_0003);   // MTX_MODE = modelview
+	op(8'h15);                      // MTX_IDENTITY
+	op(8'h10); wr(32'h0000_0000);   // MTX_MODE = projection
+
+	// 21 — constant w = 2.0 from the bottom-right word, so every vertex
+	//      divides by 2: (1.0, 0) maps to (4096+8192)*255/(2*8192) = 191.25
+	//      and (0+8192)*191/16384 = 95.5, with a depth word of 16
+	op(8'h16);                      // MTX_LOAD_4x4
+	wr(32'h0000_1000); wr(0); wr(0); wr(0);
+	wr(0); wr(32'h0000_1000); wr(0); wr(0);
+	wr(0); wr(0); wr(32'h0000_1000); wr(0);
+	wr(0); wr(0); wr(0); wr(32'h0000_2000);
+	op(8'h40); wr(32'h0000_0000);   // BEGIN_VTXS = triangles
+	op(8'h25); wr(32'h0000_1000);   // x = 1.0, y = 0
+	exp_first = 1;
+	exp_clip  = 0;
+	z_on  = 1;
+	exp_z = 16;
+	vtx(32'h000B_F400, 32'h0005_F800, 2'd0, 8'h00);
+	z_on  = 0;
+
+	// 22 — w from z: row 2, column 3 is -1.0, so w = -z. At z = -2.0 the
+	//      same (1.0, 0) vertex divides by 2.0 and lands in the same place
+	op(8'h16);                      // MTX_LOAD_4x4
+	wr(32'h0000_1000); wr(0); wr(0); wr(0);
+	wr(0); wr(32'h0000_1000); wr(0); wr(0);
+	wr(0); wr(0); wr(32'h0000_1000); wr(32'hFFFF_F000);
+	wr(0); wr(0); wr(0); wr(0);
+	op(8'h23);                      // VTX_16: (x,y) then z
+	wr(32'h0000_1000);
+	wr(32'h0000_E000);              // z = -2.0 -> w = 2.0
+	exp_first = 0;
+	exp_clip  = 0;
+	z_on  = 1;
+	exp_z = 16;
+	vtx(32'h000B_F400, 32'h0005_F800, 2'd0, 8'h00);
+	z_on  = 0;
+
+	// 23 — behind the camera: z = +2.0 gives w = -2.0, so the vertex is
+	//      saturated and flagged, never wrapped into a screen position
+	op(8'h23);
+	wr(32'h0000_1000);
+	wr(32'h0000_2000);              // z = +2.0 -> w = -2.0
+	exp_first = 0;
+	exp_clip  = 1;
+	z_on  = 1;
+	exp_z = 32767;                  // the far word, so a caller sees a depth
+	vtx(32'd0, 32'd0, 2'd0, 8'h00);
+	z_on  = 0;
+
+	// 24 — w = 0 exactly: the divider does not run and the vertex is
+	//      still emitted, so the next one is not swallowed
+	op(8'h23);
+	wr(32'h0000_1000);
+	wr(32'h0000_0000);              // z = 0 -> w = 0
+	exp_first = 0;
+	exp_clip  = 1;
+	z_on  = 1;
+	exp_z = 32767;
+	vtx(32'd0, 32'd0, 2'd0, 8'h00);
+	z_on  = 0;
+
+	// 25 — past the far edge: a projection that puts w at 16384.0 is beyond
+	//      the 7FFFh W word in 12.3, so the vertex is flagged too
+	op(8'h16);                      // MTX_LOAD_4x4
+	wr(32'h0000_1000); wr(0); wr(0); wr(0);
+	wr(0); wr(32'h0000_1000); wr(0); wr(0);
+	wr(0); wr(0); wr(32'h0000_1000); wr(0);
+	wr(0); wr(0); wr(0); wr(32'h0400_0000);
+	op(8'h23);
+	wr(32'h0000_1000);
+	wr(32'h0000_0000);
+	exp_first = 0;
+	exp_clip  = 1;
+	z_on  = 1;
+	exp_z = 32767;
+	vtx(32'd0, 32'd0, 2'd0, 8'h00);
+	z_on  = 0;
+
+	// 26 — the divide is not free: count the clocks from the VTX command to
+	//      the emitted vertex, so a change in the divider's length shows up
+	//      here rather than as a mystery in the frame rate. The projection
+	//      is identity again, so w = 1.0 and the vertex lands on the centre
+	op(8'h15);                      // MTX_IDENTITY (projection)
+	op(8'h23);                      // VTX_16 at (0,0)
+	wr(32'h0000_0000);
+	wr(32'h0000_F000);              // z = -1.0
+	exp_first = 0;
+	exp_clip  = 0;
+	lat = 0;
+	while (!vtx_valid && lat < 400) begin
+		@(negedge clk);
+		lat = lat + 1;
+	end
+	$display("  vertex latency: %0d clocks", lat);
+	check(lat <= 200, "a divided vertex takes under 200 clocks");
+	check(vtx_x == 32'h0007_F800 && vtx_y == 32'h0005_F800,
+	      "the divided vertex lands on the centre");
+	check(vtx_z == 32'sd8, "its depth word is 8, one whole unit of W");
+	check(vtx_clip == 1'b0, "and it is inside the view volume");
+	@(negedge clk);
 
 	// 20 — FIFO drains: everything queued has been consumed
 	stat(s);

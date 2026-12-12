@@ -17,14 +17,15 @@ named is implemented and has a testbench that exercises it; what is not there
 is written down rather than left to be discovered:
 
 - **M3, the 3D path** — the GXFIFO stream, the serialised matrix multiplier,
-  triangle and quad assembly, a flat RGB555 rasteriser with a 256x192
-  W-buffer depth test, the VRAM write-back and the 3D layer's compositing
-  over engine A are in and measured. Missing: a frame clear for the depth
-  buffer, fog, edge marking, toon shading, the alpha test, and the span
-  fill — the rasteriser walks the bounding box a pixel per cycle, and the
-  depth is a per-triangle plane stepped one pixel at a time from a single
-  divide in setup, which is correct but still slower than the hardware's
-  budget for a dense mesh.
+  the perspective divide, triangle and quad assembly, a flat RGB555
+  rasteriser with a 256x192 W-buffer depth test, the VRAM write-back and the
+  3D layer's compositing over engine A are in and measured. Missing: a frame
+  clear for the depth buffer, fog, edge marking, toon shading, the alpha
+  test, the polygon clip that splits a triangle at a view-volume edge (a
+  triangle with a corner outside is dropped whole today), and the span fill
+  — the rasteriser walks the bounding box a pixel per cycle, and a divided
+  vertex takes about 120 clocks, so a dense mesh still overruns the
+  hardware's per-vertex budget.
 - **M4, sound, saves and the cartridge** — the sixteen SPU channels, the AUXSPI
   probe with the emulated chip behind it (EEPROM and FRAM read *and* write),
   the MT-32-pi MIDI link and the system I/O a firmware boot needs are in.
@@ -77,31 +78,41 @@ MTX_SCALE/MTX_TRANS products and now the MTX_MULT ones — is one
 time-multiplexed 64x32 multiplier: 10 clocks a vertex, 64 to rebuild the
 composite, 64 for an MTX_MULT, 12 and 9 for the two matrix commands.
 That took the engine from 22,433 ALUTs and 106 DSP
-blocks to 4,319 and 6 (AREA.md item 1). Vertices arrive in all six
-formats (`VTX_16`, `VTX_10`, `VTX_XY`, `VTX_XZ`, `VTX_YZ`, `VTX_DIFF`)
-and share the vertex registers the DS keeps, so a partial command changes
-only its own axes. `raster_engine` then assembles
+blocks to 4,319 and 6 (AREA.md item 1). The vertex transform is four
+columns now, x, y, z and w, so it is 16 products; a 33-step restoring
+divider beside the multiplier turns w into 1/w, and one vertex takes about
+120 clocks end to end (tb_geometry_engine measures it). Vertices arrive
+in all six formats (`VTX_16`, `VTX_10`, `VTX_XY`, `VTX_XZ`, `VTX_YZ`,
+`VTX_DIFF`) and share the vertex registers the DS keeps, so a partial
+command changes only its own axes. `raster_engine` then assembles
 triangles (and strips, and quads as two triangles each), clips them to
 the 256x192 screen, fills them with a flat RGB555 colour and hands each
 pixel to `vram_arbiter` through
-a request/acknowledge handshake. Its depth test is a 256x192 buffer of
-16-bit depths, cleared to the far value at reset: the depth is a plane
-over each triangle, so setup divides once (1/S from the doubled signed
-area) and keeps the depth at the first fill pixel plus its two steps in a
-16.16 accumulator. The fill adds one step per pixel and, on a row wrap,
-returns to the row start plus one step down, so no divider sits in the
-pixel loop; the stored word is the accumulator's top part, one 4.12 LSB
-being sixteen accumulator LSBs. A covered pixel is drawn only when it is
-nearer than, or as near as, the one already there, then writes its depth
-back — at the same depth it still draws, so coplanar geometry does not
-fall out. The z comes from the geometry engine, which now carries a
-transformed z out on its own port; `tb_raster_engine` reads the buffer
+a request/acknowledge handshake. A vertex behind the camera or past the
+far edge is marked outside the view volume, and a triangle with a marked
+corner is dropped, which is GBATEK's rule that a polygon fully outside is
+not stored; splitting one that straddles an edge is later work. Its depth
+test is a 256x192 buffer of 16-bit depths, cleared to the far value at
+reset: the depth is a plane over each triangle, so setup divides once (1/S
+from the doubled signed area) and keeps the depth at the first fill pixel
+plus its two steps in a 16.16 accumulator. The fill adds one step per
+pixel and, on a row wrap, returns to the row start plus one step down, so
+no divider sits in the pixel loop. The stored word is W in 12.3, as GBATEK
+gives the 15-bit W-buffer entry (0 = closest, 7FFFh = most distant), so
+one 12.3 LSB is sixteen accumulator LSBs. A covered pixel is drawn only
+when it is nearer than, or as near as, the one already there, then writes
+its depth back — at the same depth it still draws, so coplanar geometry
+does not fall out. The depth comes from the geometry engine, which divides
+the vertex by its own w (screen_x = (xx+ww)*width/(2*ww) + x1, per GBATEK)
+and carries W out on its own port; `tb_raster_engine` reads the buffer
 back for a slope down the rows, a plane with both slopes, a slope that is
 not a whole 4.12 step, a start off the left edge, the second triangle of
-a quad, depths either side of zero and a slope across all 256 columns,
-and `tb_3d_path` checks the same
-quad behind, in front of, and behind its own depth again. Nothing clears
-the buffer per frame yet, so a second frame keeps the first one's depths.
+a quad, depths either side of zero, a slope across all 256 columns and a
+W plane in 12.3, and it checks that a quad with a clipped corner keeps its
+first triangle. `tb_3d_path` checks the same quad at w = 1.0, w = 2.0 and
+w = 0.5 and a triangle behind the camera that draws nothing. Nothing
+clears the buffer per frame yet, so a second frame keeps the first one's
+depths.
 Pixels land in the bank whose VRAMCNT
 MST selects the 3D engine as a 96 KB 256x192 16-bpp frame (a 128 KB
 bank, so A or I under this module's bank-size model), and engine A now

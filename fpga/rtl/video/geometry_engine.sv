@@ -30,10 +30,18 @@
 //     the viewport orthographically (w is carried, not divided). That is
 //     exact for 2D-style submissions and the first 3D bring-up tests; the
 //     divide and clip arrive with the rasterizer.
-//   * The transformed z leaves as `vtx_z` for the rasterizer's W-buffer. It
-//     is the clip-space z, not w: with w always 1.0 the two differ only by
-//     the projection's scale, and the buffer compares depths of one scene,
-//     so the smaller value is the nearer one either way.
+//   * The perspective divide: the vertex row of the clip matrix is four
+//     columns now, x, y, z and w. A 32-step restoring divider turns w into
+//     1/w, the viewport map multiplies by it (GBATEK: screen_x =
+//     (xx+ww)*viewport_width/(2*ww) + viewport_x1), and the depth handed on
+//     is W itself in 12.3, which is what the 15-bit W-buffer word holds in
+//     W-buffering mode (0 = closest, 7FFFh = most distant).
+//   * The near and far edges: a vertex with w <= 0 is behind the camera and
+//     a W at or past 7FFFh in 12.3 is past the far plane. Such a vertex is
+//     still emitted, saturated and marked with `vtx_clip`, so triangle
+//     assembly keeps its place; the rasterizer drops a triangle with a
+//     marked corner, which is GBATEK's "fully outside is not stored".
+//     Clipping a polygon that straddles an edge into a fan is later work.
 //   * The matrix stack holds 8 of the hardware's 31 levels. The composite
 //     matrix and the vertex transform share one time-multiplexed 64x32
 //     multiplier (AREA.md item 1), so a vertex takes ten clocks and a
@@ -59,7 +67,8 @@ module geometry_engine (
 	output reg        vtx_valid,
 	output reg signed [31:0] vtx_x,   // 4.12 fixed
 	output reg signed [31:0] vtx_y,
-	output reg signed [31:0] vtx_z,   // 4.12 depth, for the W-buffer
+	output reg signed [31:0] vtx_z,   // W in 12.3, for the W-buffer
+	output reg        vtx_clip,       // outside the view volume: drop it
 	output reg  [7:0] vtx_color,
 	output reg  [1:0] vtx_poly,  // polygon mode
 	output reg        vtx_first  // the first vertex since BEGIN_VTXS
@@ -241,28 +250,61 @@ reg signed [31:0] mm   [0:15];   // MTX_MULT_* result, copied in at F_WAIT
 reg signed [63:0] acc = 64'sd0;   // dot-product accumulator
 reg signed [63:0] cxr = 64'sd0;   // projected vertex, 4.12
 reg signed [63:0] cyr = 64'sd0;
-reg signed [63:0] czr = 64'sd0;   // its depth, 4.12
+reg signed [63:0] czr = 64'sd0;
+reg signed [63:0] cwr = 64'sd0;   // its w, 4.12
 reg signed [63:0] sxr = 64'sd0;   // mapped x, 4.12
+reg signed [63:0] syr = 64'sd0;   // mapped y, 4.12
 
-// normalised coordinate + 1.0
-wire signed [63:0] px412 = cxr + 64'sd4096;
-wire signed [63:0] py412 = cyr + 64'sd4096;
-
-// viewport pixel in 4.12 — orthographic until the rasterizer takes w
-wire signed [63:0] sx_next = ($signed({56'd0, vp_x1}) <<< 12) + (product >>> 1);
-wire signed [63:0] sy_next = ($signed({56'd0, vp_y1}) <<< 12) + (product >>> 1);
+// normalised coordinate + w — GBATEK's (xx+ww) and (yy+ww)
+wire signed [63:0] wx412 = cxr + cwr;
+wire signed [63:0] wy412 = cyr + cwr;
 
 //------------------------------------------------------------------
-// Matrix pipeline: rebuild comp, transform the pending vertex, map it
+// 1/w, 32 fraction bits, one restoring step per clock like the ARM9's
+// divider: a 65-bit remainder and a 33-bit quotient, so no wide divider
+// lands in the fit. w is 4.12, so the quotient is (1<<32)/w in 4.12 units.
 //------------------------------------------------------------------
-localparam [2:0] C_IDLE  = 3'd0,  // ready for the next job
-                 C_MAC   = 3'd1,  // one composite product per clock
-                 C_VTX   = 3'd2,  // one vertex-transform product per clock
-                 C_SX    = 3'd3,  // viewport x multiply
-                 C_SY    = 3'd4,  // viewport y multiply
-                 C_SCALE = 3'd5,  // MTX_SCALE: twelve products, row by row
-                 C_TRANS = 3'd6,  // MTX_TRANS: three rows of three products
-                 C_MMUL  = 3'd7;  // MTX_MULT_*: 64 products of M x C
+reg  [64:0] drem   = 65'd0;
+reg  [33:0] dquot  = 34'd0;
+reg   [5:0] dcount = 6'd0;
+reg signed [63:0] dinv = 64'sd0;  // 1/w, or 0 when w cannot be divided
+reg signed [63:0] nxr = 64'sd0;   // (xx+ww)*viewport_width
+reg signed [63:0] nyr = 64'sd0;
+
+wire [64:0] dden  = {1'b0, cwr[63:0]};
+wire [64:0] drem2 = {drem[63:0], 1'b0} |
+                    ((dcount == 6'd0) ? 65'd1 : 65'd0);
+wire        dqbit = (drem2 >= dden);
+wire [64:0] drem3 = dqbit ? (drem2 - dden) : drem2;
+wire [33:0] dquot3 = {dquot[32:0], dqbit};
+
+// the pixel offset, 4.12. The product is numerator * (1/w) with 32 fraction
+// bits of pure pixel units; 21 of them come back out to leave twelve, and
+// the missing bit is GBATEK's /2 (screen_x = (xx+ww)*width/(2*ww) + x1)
+wire signed [63:0] sx_off = product >>> 21;
+wire signed [63:0] sy_off = product >>> 21;
+
+// W in 12.3 as the W-buffer word, and the view volume: w must be positive
+// (the near edge of a perspective projection) and under 7FFFh in 12.3
+wire [15:0] w_depth = cwr[23:9];
+wire        vwin    = (cwr > 64'sd0) && (cwr < 64'sd16776704);
+
+//------------------------------------------------------------------
+// Matrix pipeline: rebuild comp, transform the pending vertex, divide by
+// w, map it and emit it
+//------------------------------------------------------------------
+localparam [3:0] C_IDLE  = 4'd0,  // ready for the next job
+                 C_MAC   = 4'd1,  // one composite product per clock
+                 C_VTX   = 4'd2,  // one vertex-transform product per clock
+                 C_DIV   = 4'd3,  // one restoring step of 1/w per clock
+                 C_SX    = 4'd4,  // (xx+ww) * viewport width
+                 C_SX2   = 4'd5,  // ... times 1/w
+                 C_SY    = 4'd6,  // (yy+ww) * viewport height
+                 C_SY2   = 4'd7,  // ... times 1/w
+                 C_OUT   = 4'd8,  // emit the vertex
+                 C_SCALE = 4'd9,  // MTX_SCALE: twelve products, row by row
+                 C_TRANS = 4'd10, // MTX_TRANS: three rows of three products
+                 C_MMUL  = 4'd11; // MTX_MULT_*: 64 products of M x C
 
 // the active matrix, for the stages that read it
 function automatic [31:0] mtx_get(input [4:0] i);
@@ -289,7 +331,7 @@ function automatic [31:0] m_par(input [1:0] row, input [1:0] col);
 	endcase
 endfunction
 
-reg  [2:0] cst       = C_IDLE;
+reg  [3:0] cst       = C_IDLE;
 reg  [5:0] cn        = 6'd0;      // 0..63 over the composite's products
 reg  [3:0] vn        = 4'd0;      // 0..11: cx, then cy, then cz terms
 reg  [3:0] sn        = 4'd0;      // 0..11 (scale) or 0..8 (translate)
@@ -360,8 +402,22 @@ always @(*) begin
 		endcase
 	end
 	C_SX: begin
-		mul_a = px412;
+		mul_a = wx412;
 		mul_b = vp_w9;
+	end
+	C_SX2: begin
+		// 1/w and the numerator, both positive: 1/w as an unsigned 64 so
+		// the top bit of the 32-bit quotient cannot turn it negative
+		mul_a = {32'd0, dinv[31:0]};
+		mul_b = nxr[31:0];
+	end
+	C_SY: begin
+		mul_a = wy412;
+		mul_b = vp_h9;
+	end
+	C_SY2: begin
+		mul_a = {32'd0, dinv[31:0]};
+		mul_b = nyr[31:0];
 	end
 	C_MMUL: begin
 		// cn[5:4] = row of the given matrix, cn[3:2] = column of the
@@ -379,9 +435,9 @@ always @(*) begin
 		mul_a = mtx_get({sn[1:0], sn[3:2]});
 		mul_b = param3(sn[1:0]);
 	end
-	default: begin   // C_SY; the idle operands are don't-cares
-		mul_a = py412;
-		mul_b = vp_h9;
+	default: begin   // idle: the operands are don't-cares
+		mul_a = 64'sd0;
+		mul_b = 32'sd0;
 	end
 	endcase
 end
@@ -390,14 +446,23 @@ always @(posedge clk) begin
 	if (reset) begin
 		cst       <= C_IDLE;
 		cn        <= 6'd0;
-		vn        <= 3'd0;
+		vn        <= 4'd0;
 		need_comp <= 1'b1;
 		acc       <= 64'sd0;
 		cxr       <= 64'sd0;
 		cyr       <= 64'sd0;
 		czr       <= 64'sd0;
+		cwr       <= 64'sd0;
 		sxr       <= 64'sd0;
+		syr       <= 64'sd0;
+		drem      <= 65'd0;
+		dquot     <= 34'd0;
+		dcount    <= 6'd0;
+		dinv      <= 64'sd0;
+		nxr       <= 64'sd0;
+		nyr       <= 64'sd0;
 		vtx_valid <= 1'b0;
+		vtx_clip  <= 1'b0;
 		vtx_x     <= 32'd0;
 		vtx_y     <= 32'd0;
 		vtx_z     <= 32'd0;
@@ -446,32 +511,77 @@ always @(posedge clk) begin
 
 		C_VTX: begin
 			if (vn[1:0] == 2'd3) begin
-				// last term of this column: cx, then cy, then cz
+				// last term of this column: x, then y, then z, then w
 				if (vn[3:2] == 2'd0)      cxr <= (acc + product) >>> 12;
 				else if (vn[3:2] == 2'd1) cyr <= (acc + product) >>> 12;
-				else                      czr <= (acc + product) >>> 12;
+				else if (vn[3:2] == 2'd2) czr <= (acc + product) >>> 12;
+				else                      cwr <= (acc + product) >>> 12;
 				acc <= 64'sd0;
 			end else begin
 				acc <= acc + product;
 			end
-			if (vn == 4'd11) begin
-				vn  <= 4'd0;
-				cst <= C_SX;
+			if (vn == 4'd15) begin
+				vn     <= 4'd0;
+				drem   <= 65'd0;
+				dquot  <= 34'd0;
+				dcount <= 6'd0;
+				cst    <= C_DIV;
 			end else begin
 				vn <= vn + 4'd1;
 			end
 		end
 
+		C_DIV: begin
+			if (cwr <= 64'sd0) begin
+				// at or behind the camera: no divide, and the emit clamps
+				dinv <= 64'sd0;
+				cst  <= C_SX;
+			end else begin
+				// one restoring step: shift the remainder in, subtract if it
+				// fits, and shift the quotient bit in. The last step's quotient
+				// is in dquot3, not in dquot, so the latch reads that one
+				drem  <= drem3;
+				dquot <= dquot3;
+				if (dcount == 6'd32) begin
+					// 1/w needs 33 bits for w = 1: saturate there rather than
+					// wrap, since the near edge rejects w that small anyway
+					dinv <= dquot3[32] ? 64'sd4294967295
+					                   : $signed({32'd0, dquot3[31:0]});
+					cst  <= C_SX;
+				end else begin
+					dcount <= dcount + 6'd1;
+				end
+			end
+		end
+
 		C_SX: begin
-			sxr <= sx_next;
+			nxr <= product;
+			cst <= C_SX2;
+		end
+
+		C_SX2: begin
+			sxr <= ($signed({56'd0, vp_x1}) <<< 12) + sx_off;
 			cst <= C_SY;
 		end
 
 		C_SY: begin
+			nyr <= product;
+			cst <= C_SY2;
+		end
+
+		C_SY2: begin
+			syr <= ($signed({56'd0, vp_y1}) <<< 12) + sy_off;
+			cst <= C_OUT;
+		end
+
+		C_OUT: begin
 			vtx_valid <= 1'b1;
-			vtx_x     <= sxr[31:0];
-			vtx_y     <= sy_next[31:0];
-			vtx_z     <= czr[31:0];
+			// a vertex outside the view volume is saturated, not wrapped: the
+			// rasterizer drops the triangle it belongs to
+			vtx_x     <= vwin ? sxr[31:0] : 32'sd0;
+			vtx_y     <= vwin ? syr[31:0] : 32'sd0;
+			vtx_z     <= vwin ? {16'd0, w_depth} : 32'sd32767;
+			vtx_clip  <= !vwin;
 			vtx_color <= cur_color[7:0];
 			vtx_poly  <= prim;
 			// the list flag rides with the first vertex of the list only,
@@ -779,7 +889,7 @@ wire _unused = &{1'b0, C_NOP, C_NORMAL, C_TEXCOORD,
                  C_END_VTXS, C_POLY_ATTR, C_TEXIMG,
                  C_PLTT_BASE, C_DIF_AMB, C_SPE_EMI, C_LIGHT_VEC, C_LIGHT_COL,
                  C_SHININESS, C_SWAPBUF, C_BOX_TEST, C_POS_TEST, C_VEC_TEST,
-                 C_MTX_STORE, C_MTX_REST, need};
+                 C_MTX_STORE, C_MTX_REST, need, czr};
 	// Read the sink so the analyser does not call it "assigned but never read"
 	// (warning 10036). The branch cannot be taken and synthesises to nothing:
 	// measured on a throwaway module, the warning goes from 1 to 0 with this
