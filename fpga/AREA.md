@@ -165,6 +165,14 @@ perspective divide's 33-step divider, the now 16-product vertex transform and
 the rasteriser's clip flag and depth DDA. The memory jump is the 96 KB depth
 buffer, 49,152 halfwords, and the registers are the divider and the queue.
 
+The release compiles the pipeline out, so the divider costs it nothing. The
+same tree fitted at seed 2, the confirmation the seed policy asks for, is
+4,191 LABs, 40,325 ALMs and -0.526 ns of `pll_hdmi`, and both seeds write
+the bitstream the ledger already holds -- 4,037,796 and 4,079,660 bytes, the
+figures of `nds-3d-s4-6f2520a` and `nds-3d-s2-6f2520a`. `NDS_NO_3D` holds
+`d3_present` at zero, so the source changes and the netlist does not. The
++10,168 ALMs above are what the first release that keeps the path will pay.
+
 ### The cut ladder, measured (2026-11-01)
 
 Two more switches price the coarse cuts the ranked list could not deliver:
