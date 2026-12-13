@@ -60,6 +60,7 @@ reg         px_ready = 0;
 
 integer errors = 0;
 integer guard;
+integer clear_cycles = 0;
 
 raster_engine dut (
 	.clk(clk),
@@ -257,7 +258,6 @@ task expect_pixels;
 endtask
 
 integer i, addr;
-integer clear_cycles = 0;
 
 initial begin
 	repeat (3) @(negedge clk);
