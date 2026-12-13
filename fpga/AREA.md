@@ -174,6 +174,26 @@ divide's 33-step divider, the 16-product vertex transform and the
 rasteriser's clip flag and depth DDA. The memory jump is the 96 KB depth
 buffer, 49,152 halfwords, and the registers are the divider and the queue.
 
+The two largest blocks that can be cut without changing a pixel were cut and
+measured: the matrix stack from 8 levels to 2 (4,096 flip-flops) and the
+rasteriser's vertex queue from 16 entries to 4 (1,728), both harmless until a
+game pushes the third matrix or the fifth queued vertex.
+
+| | full 3D | after the two cuts | change |
+|---|---|---|---|
+| ALMs needed (map) | 48,146 | 46,807 | **-1,339** |
+| combinational ALUTs | 72,393 | 70,783 | -1,610 |
+| registers | 43,496 | 40,414 | -3,082 |
+| LABs the fitter needs | 4,925 | 4,780 | **-145** |
+
+That is 145 LABs for 1,339 ALMs, 9.2 ALMs to a LAB, and it leaves the design
+589 LABs over. The rest of the candidate cuts -- the edge functions and the
+dividers at 24 and 40 bits, the depth accumulator at 40 bits, the composite
+at 40 bits -- would have to remove about 5,400 more ALMs at the same rate,
+which is more than half of the 10,215 the whole path costs. The cuts were
+reverted after the measurement: they do not make the path fit, and a tree
+that carries them needs its own release fits at two seeds before it ships.
+
 The release compiles the pipeline out, so the divider costs it nothing. The
 same tree fitted at seed 2, the confirmation the seed policy asks for, is
 4,191 LABs, 40,325 ALMs and -0.526 ns of `pll_hdmi`, and both seeds write the
