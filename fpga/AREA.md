@@ -137,37 +137,42 @@ Those two reduced rows predate the cart read cache and the per-game overclock
 lookup; the default row above is the current measurement of all of it.
 
 
-### The 3D path, measured with the perspective divide (2026-12-12)
+### The 3D path, measured with the perspective divide (2026-12-13)
 
 Two `quartus_map` runs on this tree, both with the other four switches as
 `NDS.qsf` sets them, so the only difference between them is the 3D pipeline:
 
 | build | ALMs | ALUTs | registers | DSP | memory bits |
 |---|---|---|---|---|---|
-| `NDS_NO_3D` (the release) | 37,931 | 55,070 | 34,818 | 66 | 2,644,299 |
-| 3D in, depth clear stubbed | 48,099 | 72,268 | 43,482 | 106 | 3,432,971 |
-| difference | **+10,168** | **+17,198** | **+8,664** | **+40** | **+788,672** |
+| `NDS_NO_3D` (the release) | 37,931 | 55,070 | 34,814 | 66 | 2,644,299 |
+| 3D in, frame clear | 48,146 | 72,393 | 43,496 | 106 | 3,432,971 |
+| difference | **+10,215** | **+17,323** | **+8,682** | **+40** | **+788,672** |
 
-The second row is a probe, not a build. It was taken with the depth buffer's
-49,152-iteration reset loop removed, because with `NDS_NO_3D` absent
-`quartus_map` stopped at
+The ALM column is the mapper's estimate of the ALMs needed, the figure a fit
+inherits; the fitted release needs 40,283 ALMs for the same row. The second
+row used to be a probe: with `NDS_NO_3D` absent, `quartus_map` stopped at the
+depth buffer's 49,152-iteration reset loop
+(`Error (10106): ... loop must terminate within 5000 iterations`) and the
+probe deleted the loop. On 2026-12-13 the frame clear replaced it -- the
+frame-start pulse starts a sweep that writes the far value into all 49,152
+entries, one a cycle -- so the row above is a plain map of the tree.
+
+**The full flow does not fit.** `build.bat` on a scratch `.qsf` with
+`NDS_NO_3D` removed maps in 9 min 7 s, then the fitter stops after 11 min 45 s
+of placement preparation:
 
 ```
-Error (10106): Verilog HDL Loop error at raster_engine.sv(351): loop must
-terminate within 5000 iterations
+Error (170012): Fitter requires 4925 LABs to implement the design,
+but the device contains only 4191 LABs
+Error (11802): Can't fit design in device.
 ```
 
-On 2026-12-13 the frame clear replaced that loop: the core's frame-start
-pulse starts a sweep that writes the far value into all 49,152 entries, one a
-cycle, so the reset only sets a counter. The same `quartus_map` on a scratch
-`.qsf` with `NDS_NO_3D` removed now finishes -- Analysis & Synthesis
-Successful in 9 min 55 s, 43,500 registers, 106 DSP blocks and 3,432,971
-memory bits, the probe's last two figures unchanged. The 3D path goes through
-synthesis; a full fit of it is the next measurement, and the ALM figures here
-stay the probe's until then. The +10,168 ALMs carry the perspective divide's
-33-step divider, the now 16-product vertex transform and the rasteriser's
-clip flag and depth DDA. The memory jump is the 96 KB depth buffer, 49,152
-halfwords, and the registers are the divider and the queue.
+The release uses 4,191 of 4,191 LABs, so keeping the path costs 734 LABs more
+than the device has: it needs a larger part, or 734 LABs taken out of the
+rest of the design first. Map to map, the +10,215 ALMs carry the perspective
+divide's 33-step divider, the 16-product vertex transform and the
+rasteriser's clip flag and depth DDA. The memory jump is the 96 KB depth
+buffer, 49,152 halfwords, and the registers are the divider and the queue.
 
 The release compiles the pipeline out, so the divider costs it nothing. The
 same tree fitted at seed 2, the confirmation the seed policy asks for, is
@@ -175,7 +180,7 @@ same tree fitted at seed 2, the confirmation the seed policy asks for, is
 bitstream the ledger already holds -- 4,037,796 and 4,079,660 bytes, the
 figures of `nds-3d-s4-6f2520a` and `nds-3d-s2-6f2520a`. `NDS_NO_3D` holds
 `d3_present` at zero, so the source changes and the netlist does not. The
-+10,168 ALMs above are what the first release that keeps the path will pay.
++10,215 ALMs above are what the first release that keeps the path will pay.
 
 The frame clear changed the same way and read the same. Tree `d745ade02436`
 fitted at both seeds (`nds-fc-s4` and `nds-fc-s2` in `fits.csv`) gives 4,191
