@@ -104,6 +104,7 @@ wire        px_ready;
 raster_engine raster_engine (
 	.clk(clk),
 	.reset(reset),
+	.frame(1'b0),           // the raster bench checks the frame clear
 	.vtx_valid(vtx_valid),
 	.vtx_x(vtx_x),
 	.vtx_y(vtx_y),

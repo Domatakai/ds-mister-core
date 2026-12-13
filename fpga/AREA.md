@@ -148,22 +148,26 @@ Two `quartus_map` runs on this tree, both with the other four switches as
 | 3D in, depth clear stubbed | 48,099 | 72,268 | 43,482 | 106 | 3,432,971 |
 | difference | **+10,168** | **+17,198** | **+8,664** | **+40** | **+788,672** |
 
-The second row is a probe, not a build. With `NDS_NO_3D` removed and nothing
-else changed, `quartus_map` stops at
+The second row is a probe, not a build. It was taken with the depth buffer's
+49,152-iteration reset loop removed, because with `NDS_NO_3D` absent
+`quartus_map` stopped at
 
 ```
 Error (10106): Verilog HDL Loop error at raster_engine.sv(351): loop must
 terminate within 5000 iterations
 ```
 
-and that loop is the depth buffer's 49,152-iteration reset. The 3D path has
-never been through synthesis: every release build compiles it out, and the
-loop is simulation-only. The probe deletes the loop -- leaving the buffer
-uninitialised -- so the rest of the path can be priced; the frame clear the
-README lists as missing is what will replace it. The +10,168 ALMs carry the
-perspective divide's 33-step divider, the now 16-product vertex transform and
-the rasteriser's clip flag and depth DDA. The memory jump is the 96 KB depth
-buffer, 49,152 halfwords, and the registers are the divider and the queue.
+On 2026-12-13 the frame clear replaced that loop: the core's frame-start
+pulse starts a sweep that writes the far value into all 49,152 entries, one a
+cycle, so the reset only sets a counter. The same `quartus_map` on a scratch
+`.qsf` with `NDS_NO_3D` removed now finishes -- Analysis & Synthesis
+Successful in 9 min 55 s, 43,500 registers, 106 DSP blocks and 3,432,971
+memory bits, the probe's last two figures unchanged. The 3D path goes through
+synthesis; a full fit of it is the next measurement, and the ALM figures here
+stay the probe's until then. The +10,168 ALMs carry the perspective divide's
+33-step divider, the now 16-product vertex transform and the rasteriser's
+clip flag and depth DDA. The memory jump is the 96 KB depth buffer, 49,152
+halfwords, and the registers are the divider and the queue.
 
 The release compiles the pipeline out, so the divider costs it nothing. The
 same tree fitted at seed 2, the confirmation the seed policy asks for, is

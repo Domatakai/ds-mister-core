@@ -53,9 +53,13 @@
 //   * Toon shading, edge marking, fog and alpha test — every covered pixel
 //     is written opaque, and the blend unit that would turn per-vertex
 //     alpha into a real alpha test is later work.
-//   * A frame clear: the depth buffer starts at the far value on reset and
-//     no command clears it, so a second frame keeps the first one's depths
-//     until the core has a buffer swap to hang the clear on.
+//   * Fog, edge marking and toon shading over more than a flat colour.
+//
+// Frame clear: `frame` is the core's frame-start pulse. One pulse starts a
+// sweep that writes the far value into all 49,152 depth entries, one entry a
+// cycle, so the loop is a counter and not a synthesis-time unroll. The sweep
+// runs out of reset too, so the buffer is never left uninitialised. Vertices
+// that arrive during the sweep wait in the queue and are drawn when it ends.
 //
 // Output colour convention: px_rgb555 = {1'b1, r5, g5, b5}. Bit 15 is the
 // coverage/alpha bit of the 3D colour word; `renderer_2d` treats a frame
@@ -65,6 +69,7 @@
 module raster_engine (
 	input            clk,
 	input            reset,
+	input            frame,        // one-cycle pulse at frame start: clear depths
 
 	input            vtx_valid,
 	input signed [31:0] vtx_x,     // 4.12 fixed, ±2048 px
@@ -82,10 +87,11 @@ module raster_engine (
 	input            px_ready
 );
 
-localparam [1:0] S_IDLE  = 2'd0,
-                 S_SETUP = 2'd1,
-                 S_FILL  = 2'd2,
-                 S_EMIT  = 2'd3;
+localparam [2:0] S_IDLE  = 3'd0,
+                 S_SETUP = 3'd1,
+                 S_FILL  = 3'd2,
+                 S_EMIT  = 3'd3,
+                 S_CLEAR = 3'd4;
 
 localparam [1:0] P_TRIANGLES = 2'd0,
                  P_QUADS     = 2'd1,
@@ -103,7 +109,7 @@ reg  [3:0] vf_wr = 4'd0;
 reg  [3:0] vf_rd = 4'd0;
 reg  [4:0] vf_cnt = 5'd0;
 
-reg  [1:0]  state = S_IDLE;
+reg  [2:0]  state = S_CLEAR;
 
 wire       vf_empty = (vf_cnt == 5'd0);
 wire       vf_full  = (vf_cnt == 5'd16);
@@ -162,7 +168,11 @@ reg signed [31:0] area = 0;
 localparam [15:0] W_FAR = 16'sh7FFF;
 
 reg signed [15:0] wbuf [0:49151];
-integer wi;
+
+// the clear sweep: one entry a cycle, and a request latched by the frame
+// pulse so a clear never lands inside a triangle
+reg  [15:0] clr_i   = 16'd0;
+reg         clr_req = 1'b0;
 
 // depth DDA, 16.16: this pixel, the current row's first column, and the
 // steps in x and y. Setup loads all four; the fill only adds.
@@ -332,7 +342,9 @@ endtask
 //------------------------------------------------------------------
 always @(posedge clk) begin
 	if (reset) begin
-		state        <= S_IDLE;
+		state        <= S_CLEAR;   // the sweep that follows fills the buffer
+		clr_i        <= 16'd0;
+		clr_req      <= 1'b0;
 		vertex_count <= 16'd0;
 		cur_rgb      <= 16'h7FFF;
 		px_valid     <= 1'b0;
@@ -348,7 +360,6 @@ always @(posedge clk) begin
 		qc_x <= 0; qc_y <= 0; qd_x <= 0; qd_y <= 0;
 		qa_z <= 0; qb_z <= 0; qc_z <= 0; qd_z <= 0;
 		qa_c <= 1'b0; qb_c <= 1'b0; qc_c <= 1'b0; qd_c <= 1'b0;
-		for (wi = 0; wi < 49152; wi = wi + 1) wbuf[wi] <= W_FAR;
 		q_after <= 2'd0;
 		q_strip <= 1'b0;
 		px <= 0; py <= 0; area <= 0;
@@ -357,6 +368,8 @@ always @(posedge clk) begin
 	end else begin
 		// px_valid is only cleared by the handshake in S_EMIT (and reset),
 		// so a request stays asserted until the arbiter accepts it.
+		if (frame) clr_req <= 1'b1;
+
 		if (vf_push) begin
 			vfifo[vf_wr] <= {vtx_clip, vtx_first, vtx_poly, vtx_color,
 			                vtx_z, vtx_y, vtx_x};
@@ -364,8 +377,20 @@ always @(posedge clk) begin
 		end
 
 		case (state)
+		S_CLEAR: begin
+			// one entry a cycle: 49,152 clocks is a counter here, so the
+			// depth buffer no longer needs a synthesis-time loop
+			wbuf[clr_i] <= W_FAR;
+			clr_i       <= clr_i + 16'd1;
+			if (clr_i == 16'd49151) state <= S_IDLE;
+		end
+
 		S_IDLE: begin
-			if (!vf_empty) begin
+			if (clr_req) begin
+				clr_i   <= 16'd0;
+				clr_req <= 1'b0;
+				state   <= S_CLEAR;
+			end else if (!vf_empty) begin
 				vf_rd  <= vf_rd + 4'd1;
 				cur_rgb <= {q_r5, q_g5, q_b5};
 

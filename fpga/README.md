@@ -19,13 +19,12 @@ is written down rather than left to be discovered:
 - **M3, the 3D path** — the GXFIFO stream, the serialised matrix multiplier,
   the perspective divide, triangle and quad assembly, a flat RGB555
   rasteriser with a 256x192 W-buffer depth test, the VRAM write-back and the
-  3D layer's compositing over engine A are in and measured. Missing: a frame
-  clear for the depth buffer, fog, edge marking, toon shading, the alpha
-  test, the polygon clip that splits a triangle at a view-volume edge (a
-  triangle with a corner outside is dropped whole today), and the span fill
-  — the rasteriser walks the bounding box a pixel per cycle, and a divided
-  vertex takes about 120 clocks, so a dense mesh still overruns the
-  hardware's per-vertex budget.
+  3D layer's compositing over engine A are in and measured. Missing: fog,
+  edge marking, toon shading, the alpha test, the polygon clip that splits a
+  triangle at a view-volume edge (a triangle with a corner outside is dropped
+  whole today), and the span fill — the rasteriser walks the bounding box a
+  pixel per cycle, and a divided vertex takes about 120 clocks, so a dense
+  mesh still overruns the hardware's per-vertex budget.
 - **M4, sound, saves and the cartridge** — the sixteen SPU channels, the AUXSPI
   probe with the emulated chip behind it (EEPROM and FRAM read *and* write),
   the MT-32-pi MIDI link and the system I/O a firmware boot needs are in.
@@ -110,9 +109,13 @@ not a whole 4.12 step, a start off the left edge, the second triangle of
 a quad, depths either side of zero, a slope across all 256 columns and a
 W plane in 12.3, and it checks that a quad with a clipped corner keeps its
 first triangle. `tb_3d_path` checks the same quad at w = 1.0, w = 2.0 and
-w = 0.5 and a triangle behind the camera that draws nothing. Nothing
-clears the buffer per frame yet, so a second frame keeps the first one's
-depths.
+w = 0.5 and a triangle behind the camera that draws nothing. The depth
+buffer is cleared by a counter, not a loop: the frame-start pulse starts a
+sweep that writes the far value into all 49,152 entries one a cycle, so the
+path goes through synthesis, and a triangle submitted while the sweep runs
+waits in the vertex queue and is drawn when it ends. `tb_raster_engine`
+checks that a quad the last frame hid draws again after the pulse, that the
+sweep is 49,152 clocks and that the first and last entries come back.
 Pixels land in the bank whose VRAMCNT
 MST selects the 3D engine as a 96 KB 256x192 16-bpp frame (a 128 KB
 bank, so A or I under this module's bank-size model), and engine A now
@@ -1135,7 +1138,7 @@ fpga/
                           vertex emission, command resync [SIM-VERIFIED]
   tb/tb_raster_engine.sv  triangle and quad fill, strip assembly,
                           colour, clipping, degenerate primitives,
-                          W-buffer depth test
+                          W-buffer depth test, frame clear
                                                           [SIM-VERIFIED]
   tb/tb_3d_path.sv        end-to-end: GX triangle and quad -> rasterizer
                           -> VRAM -> engine A composite -> visible pixel,

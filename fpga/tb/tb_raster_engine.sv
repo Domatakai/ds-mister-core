@@ -32,6 +32,10 @@
 //     without leaving anything behind for the one after it.
 //   * The depth word is W in 12.3 now, so a W-style plane of small whole
 //     numbers is stepped and read back the same way.
+//   * The frame clear: one pulse redraws the far value into all 49,152
+//     entries, one a cycle, so a quad that lost the depth test draws again
+//     in the next frame; a triangle submitted while the sweep runs waits in
+//     the queue and is drawn when it ends.
 //============================================================================
 `timescale 1ns/1ps
 
@@ -47,6 +51,7 @@ reg   [7:0] vtx_color = 8'hFF;
 reg   [1:0] vtx_poly = 2'd0;
 reg         vtx_first = 0;
 reg         vtx_clip = 0;
+reg         frame = 0;
 
 wire        px_valid;
 wire [15:0] px_addr;
@@ -67,6 +72,7 @@ raster_engine dut (
 	.vtx_color(vtx_color),
 	.vtx_poly(vtx_poly),
 	.vtx_first(vtx_first),
+	.frame(frame),
 	.px_valid(px_valid),
 	.px_addr(px_addr),
 	.px_rgb555(px_rgb555),
@@ -170,7 +176,34 @@ task vertd(input integer x, input integer y, input integer wd,
 	end
 endtask
 
-// wait until the engine has been idle for three consecutive cycles
+// one frame-start pulse, then wait for the clear sweep to finish. The
+// sweep is 49,152 clocks, one depth entry a cycle; clear_cycles counts them
+task frame_clear;
+	begin
+		@(negedge clk);
+		frame = 1'b1;
+		@(negedge clk);
+		frame = 1'b0;
+		guard = 0;
+		while (dut.state != 3'd4 && guard < 8) begin
+			@(negedge clk);
+			guard = guard + 1;
+		end
+		check(guard < 8, "the frame pulse starts the clear");
+		clear_cycles = 0;
+		guard = 0;
+		while (dut.state == 3'd4 && guard < 200000) begin
+			@(negedge clk);
+			clear_cycles = clear_cycles + 1;
+			guard = guard + 1;
+		end
+		check(guard < 200000, "the clear finishes");
+	end
+endtask
+
+// wait until the engine has been idle for three consecutive cycles. The
+// queue must be empty as well: a triangle waits there while the frame clear
+// or a fill runs, and the assembly state is still S_IDLE while it pops
 task settle;
 	integer quiet;
 	begin
@@ -178,7 +211,8 @@ task settle;
 		guard = 0;
 		while (quiet < 3 && guard < 200000) begin
 			@(negedge clk);
-			if (dut.state == 2'd0 && !px_valid) quiet = quiet + 1;
+			if (dut.state == 2'd0 && !px_valid && dut.vf_cnt == 5'd0 &&
+			    !dut.clr_req) quiet = quiet + 1;
 			else quiet = 0;
 			guard = guard + 1;
 		end
@@ -223,6 +257,7 @@ task expect_pixels;
 endtask
 
 integer i, addr;
+integer clear_cycles = 0;
 
 initial begin
 	repeat (3) @(negedge clk);
@@ -616,6 +651,51 @@ initial begin
 	$display("  after a clipped triangle: %0d pixels", cap_n);
 	check(cap_n == 10, "the next triangle draws normally");
 	check(distinct() == 10, "and it draws each pixel once");
+
+	// ---- 21: a frame pulse clears the depth buffer ---------------------
+	// a near quad leaves its depths behind, and the same quad at +1 is
+	// hidden; one frame pulse must put the far value back everywhere, so
+	// the hidden quad draws again in the next frame
+	clear_capture();
+	begin_list;
+	vertz(200, 100, -1, 8'hFF, 2'd1);
+	vertz(200, 104, -1, 8'hFF, 2'd1);
+	vertz(204, 104, -1, 8'hFF, 2'd1);
+	vertz(204, 100, -1, 8'hFF, 2'd1);
+	settle();
+	check(cap_n == 20, "the near quad draws its 20 pixels");
+
+	frame_clear();
+	$display("  frame clear: %0d clocks", clear_cycles);
+	check(clear_cycles == 49152, "the clear writes one entry a cycle");
+	check(dut.wbuf[0] == 16'sh7FFF, "the clear resets the first entry");
+	check(dut.wbuf[49151] == 16'sh7FFF, "the clear resets the last entry");
+	check(dut.wbuf[102*256+202] == 16'sh7FFF,
+	      "the clear resets a depth the quad wrote");
+
+	clear_capture();
+	begin_list;
+	vertz(200, 100, 1, 8'hFF, 2'd1);
+	vertz(200, 104, 1, 8'hFF, 2'd1);
+	vertz(204, 104, 1, 8'hFF, 2'd1);
+	vertz(204, 100, 1, 8'hFF, 2'd1);
+	settle();
+	$display("  after the clear: %0d pixels", cap_n);
+	check(cap_n == 20, "the same quad behind draws after the clear");
+
+	// a vertex that arrives while the sweep runs is queued, not lost
+	clear_capture();
+	@(negedge clk);
+	frame = 1'b1;
+	@(negedge clk);
+	frame = 1'b0;
+	begin_list;
+	vert(40, 40, 8'hFF, 2'd0);
+	vert(44, 40, 8'hFF, 2'd0);
+	vert(40, 44, 8'hFF, 2'd0);
+	settle();
+	$display("  queued across the clear: %0d pixels", cap_n);
+	check(cap_n == 10, "a triangle queued during the clear draws after it");
 
 	if (errors == 0) $display("tb_raster_engine: PASS");
 	else             $display("tb_raster_engine: %0d FAILURES", errors);

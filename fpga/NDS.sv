@@ -1412,6 +1412,7 @@ geometry_engine geometry_engine (
 raster_engine raster_engine (
 	.clk(clk_sys),
 	.reset(reset),
+	.frame(frame_start),    // one pulse a frame clears the depth buffer
 	.vtx_valid(gx_vtx_valid),
 	.vtx_x(gx_vtx_x),
 	.vtx_y(gx_vtx_y),
