@@ -42,7 +42,8 @@
 //     assembly keeps its place; the rasterizer drops a triangle with a
 //     marked corner, which is GBATEK's "fully outside is not stored".
 //     Clipping a polygon that straddles an edge into a fan is later work.
-//   * The matrix stack holds 8 of the hardware's 31 levels. The composite
+//   * The matrix stack holds 2 of the hardware's 31 levels, cut from 8 to
+//     save registers (AREA.md). The composite
 //     matrix and the vertex transform share one time-multiplexed 64x32
 //     multiplier (AREA.md item 1), so a vertex takes ten clocks and a
 //     composite rebuild sixty-four, instead of one multiply per clock.
@@ -172,7 +173,7 @@ wire       fifo_pop   = !fifo_empty && ((fsm == F_IDLE) || (fsm == F_PARAM));
 //------------------------------------------------------------------
 reg signed [31:0] m_mv   [0:15];   // modelview
 reg signed [31:0] m_proj [0:15];   // projection
-reg signed [31:0] m_stack[0:127];  // 8 levels x 16 words
+reg signed [31:0] m_stack[0:31];   // 2 levels x 16 words
 reg  [3:0] sp = 0;                 // matrix stack level
 reg  [1:0] mtx_mode = 2'b00;       // 0 = projection, others = modelview
 
@@ -218,7 +219,7 @@ wire signed [31:0] v10z = d10z <<< 6;
 // widths, same 4.12 truncation: the results are bit-identical, because only
 // the summation order changes and addition is exact modulo 2^64.
 //------------------------------------------------------------------
-reg signed [63:0] comp [0:15];
+reg signed [39:0] comp [0:15];   // 4.12, 40 bits: ±2^27 in 4.12 units
 
 // viewport width/height — 8-bit endpoints, so nine bits carry the difference
 wire signed [63:0] vp_w = $signed({56'd0, vp_x2}) - $signed({56'd0, vp_x1});
@@ -264,18 +265,18 @@ wire signed [63:0] wy412 = cyr + cwr;
 // divider: a 65-bit remainder and a 33-bit quotient, so no wide divider
 // lands in the fit. w is 4.12, so the quotient is (1<<32)/w in 4.12 units.
 //------------------------------------------------------------------
-reg  [64:0] drem   = 65'd0;
+reg  [39:0] drem   = 40'd0;   // 40 bits: w is under 2^24 here
 reg  [33:0] dquot  = 34'd0;
 reg   [5:0] dcount = 6'd0;
 reg signed [63:0] dinv = 64'sd0;  // 1/w, or 0 when w cannot be divided
 reg signed [63:0] nxr = 64'sd0;   // (xx+ww)*viewport_width
 reg signed [63:0] nyr = 64'sd0;
 
-wire [64:0] dden  = {1'b0, cwr[63:0]};
-wire [64:0] drem2 = {drem[63:0], 1'b0} |
-                    ((dcount == 6'd0) ? 65'd1 : 65'd0);
+wire [39:0] dden  = cwr[39:0];
+wire [39:0] drem2 = {drem[38:0], 1'b0} |
+                    ((dcount == 6'd0) ? 40'd1 : 40'd0);
 wire        dqbit = (drem2 >= dden);
-wire [64:0] drem3 = dqbit ? (drem2 - dden) : drem2;
+wire [39:0] drem3 = dqbit ? (drem2 - dden) : drem2;
 wire [33:0] dquot3 = {dquot[32:0], dqbit};
 
 // the pixel offset, 4.12. The product is numerator * (1/w) with 32 fraction
@@ -455,7 +456,7 @@ always @(posedge clk) begin
 		cwr       <= 64'sd0;
 		sxr       <= 64'sd0;
 		syr       <= 64'sd0;
-		drem      <= 65'd0;
+		drem      <= 40'd0;
 		dquot     <= 34'd0;
 		dcount    <= 6'd0;
 		dinv      <= 64'sd0;
@@ -522,7 +523,7 @@ always @(posedge clk) begin
 			end
 			if (vn == 4'd15) begin
 				vn     <= 4'd0;
-				drem   <= 65'd0;
+				drem   <= 40'd0;
 				dquot  <= 34'd0;
 				dcount <= 6'd0;
 				cst    <= C_DIV;
@@ -721,7 +722,7 @@ always @(posedge clk) begin
 			C_MTX_MODE: mtx_mode <= params[0][1:0];
 
 			C_MTX_PUSH: begin
-				if (sp < 4'd8) begin
+				if (sp < 4'd2) begin
 					for (mi = 0; mi < 16; mi = mi + 1)
 						m_stack[sp*16 + mi] <=
 							(mtx_mode == 2'b00) ? m_proj[mi] : m_mv[mi];

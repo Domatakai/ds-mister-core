@@ -212,7 +212,7 @@ task settle;
 		guard = 0;
 		while (quiet < 3 && guard < 200000) begin
 			@(negedge clk);
-			if (dut.state == 2'd0 && !px_valid && dut.vf_cnt == 5'd0 &&
+			if (dut.state == 2'd0 && !px_valid && dut.vf_cnt == 3'd0 &&
 			    !dut.clr_req) quiet = quiet + 1;
 			else quiet = 0;
 			guard = guard + 1;

@@ -42,7 +42,7 @@
 // Pixel delivery: each accepted pixel is presented to the VRAM bus and
 // held until `px_ready`, so the arbiter's SDRAM round-trip paces the fill.
 //
-// Vertex intake: vertices are queued 16 deep so the geometry engine can
+// Vertex intake: vertices are queued 4 deep so the geometry engine can
 // keep submitting while a triangle is being filled. That queue is a stop
 // gap, not a solution — this slice walks the bounding box one pixel per
 // cycle, which is correct but far slower than the hardware's 15-cycle
@@ -104,15 +104,15 @@ localparam [1:0] P_TRIANGLES = 2'd0,
 localparam VF_CLIP = 107, VF_FIRST = 106, VF_POLY = 105, VF_COL = 96,
            VF_Z = 64, VF_Y = 32, VF_X = 0;
 
-reg [107:0] vfifo [0:15];
-reg  [3:0] vf_wr = 4'd0;
-reg  [3:0] vf_rd = 4'd0;
-reg  [4:0] vf_cnt = 5'd0;
+reg [107:0] vfifo [0:3];
+reg  [1:0] vf_wr = 2'd0;
+reg  [1:0] vf_rd = 2'd0;
+reg  [2:0] vf_cnt = 3'd0;
 
 reg  [2:0]  state = S_CLEAR;
 
-wire       vf_empty = (vf_cnt == 5'd0);
-wire       vf_full  = (vf_cnt == 5'd16);
+wire       vf_empty = (vf_cnt == 3'd0);
+wire       vf_full  = (vf_cnt == 3'd4);
 wire       vf_push  = vtx_valid && !vf_full;
 wire       vf_pop   = (state == S_IDLE) && !vf_empty;
 wire [107:0] vf_head = vfifo[vf_rd];
@@ -176,10 +176,11 @@ reg         clr_req = 1'b0;
 
 // depth DDA, 16.16: this pixel, the current row's first column, and the
 // steps in x and y. Setup loads all four; the fill only adds.
-reg signed [63:0] wdda  = 0;
-reg signed [63:0] wrow  = 0;
-reg signed [63:0] wstep_x = 0;
-reg signed [63:0] wstep_y = 0;
+// 40 bits of 16.16 is ±2^23 depth units, far past the 12.3 word's range
+reg signed [39:0] wdda  = 0;
+reg signed [39:0] wrow  = 0;
+reg signed [39:0] wstep_x = 0;
+reg signed [39:0] wstep_y = 0;
 
 wire [15:0] paddr = ({8'd0, py[7:0]} << 8) | {8'd0, px[7:0]};
 
@@ -208,12 +209,12 @@ wire signed [15:0] clamp_x1 = (max_x < 0) ? 16'sd0 : (max_x > 16'sd255) ? 16'sd2
 wire signed [15:0] clamp_y0 = (min_y < 0) ? 16'sd0 : (min_y > 16'sd191) ? 16'sd191 : min_y;
 wire signed [15:0] clamp_y1 = (max_y < 0) ? 16'sd0 : (max_y > 16'sd191) ? 16'sd191 : max_y;
 
-wire signed [31:0] edge_ab_x = ($signed(bx) - $signed(ax)) * 2;
-wire signed [31:0] edge_ab_y = ($signed(by) - $signed(ay)) * 2;
-wire signed [31:0] edge_bc_x = ($signed(cx) - $signed(bx)) * 2;
-wire signed [31:0] edge_bc_y = ($signed(cy) - $signed(by)) * 2;
-wire signed [31:0] edge_ca_x = ($signed(ax) - $signed(cx)) * 2;
-wire signed [31:0] edge_ca_y = ($signed(ay) - $signed(cy)) * 2;
+wire signed [14:0] edge_ab_x = ($signed(bx) - $signed(ax)) * 2;
+wire signed [14:0] edge_ab_y = ($signed(by) - $signed(ay)) * 2;
+wire signed [14:0] edge_bc_x = ($signed(cx) - $signed(bx)) * 2;
+wire signed [14:0] edge_bc_y = ($signed(cy) - $signed(by)) * 2;
+wire signed [14:0] edge_ca_x = ($signed(ax) - $signed(cx)) * 2;
+wire signed [14:0] edge_ca_y = ($signed(ay) - $signed(cy)) * 2;
 
 wire signed [31:0] area_w = ($signed(bx) - $signed(ax)) * ($signed(cy) - $signed(ay)) -
                            ($signed(by) - $signed(ay)) * ($signed(cx) - $signed(ax));
@@ -233,12 +234,14 @@ wire bbox_ok = (clamp_x0 <= clamp_x1) && (clamp_y0 <= clamp_y1) &&
 // Edge test at the centre of the current pixel: doubled coordinates keep
 // the half-pixel offset in integer arithmetic (max 512 x 512 products).
 //------------------------------------------------------------------
-reg signed [31:0] px2, py2, ax2, ay2;
-reg signed [31:0] e0, e1, e2;
+// doubled coordinates fit 16 bits (±2048 px) and the edge products 28
+reg signed [15:0] px2, py2, ax2, ay2;
+reg signed [27:0] e0, e1, e2;
 reg               covered;
 
 // the same three functions at the first fill pixel, for setup
-reg signed [31:0] sx2, sy2, se0, se1, se2;
+reg signed [15:0] sx2, sy2;
+reg signed [27:0] se0, se1, se2;
 
 always @(*) begin
 	ax2 = $signed(ax) * 2;
@@ -300,8 +303,8 @@ wire               wpass  = (wdepth <= wbuf[paddr]);
 // one step per pixel; a row wrap returns to the row start plus one step
 // down, and the fill takes this branch in both S_FILL and S_EMIT
 wire               wwrap  = (px >= bbox_x1);
-wire signed [63:0] wrow_nx = wwrap ? (wrow + wstep_y) : wrow;
-wire signed [63:0] wdda_nx = wwrap ? (wrow + wstep_y) : (wdda + wstep_x);
+wire signed [39:0] wrow_nx = wwrap ? (wrow + wstep_y) : wrow;
+wire signed [39:0] wdda_nx = wwrap ? (wrow + wstep_y) : (wdda + wstep_x);
 
 //------------------------------------------------------------------
 // After a triangle: the quad's second one, or back to idle. The quad
@@ -350,9 +353,9 @@ always @(posedge clk) begin
 		px_valid     <= 1'b0;
 		px_addr      <= 16'd0;
 		px_rgb555    <= 16'd0;
-		vf_wr        <= 4'd0;
-		vf_rd        <= 4'd0;
-		vf_cnt       <= 5'd0;
+		vf_wr        <= 2'd0;
+		vf_rd        <= 2'd0;
+		vf_cnt       <= 3'd0;
 		ax <= 0; ay <= 0; bx <= 0; by <= 0; cx <= 0; cy <= 0;
 		az <= 0; bz <= 0; cz <= 0;
 		aclip <= 1'b0; bclip <= 1'b0; cclip <= 1'b0;
@@ -373,7 +376,7 @@ always @(posedge clk) begin
 		if (vf_push) begin
 			vfifo[vf_wr] <= {vtx_clip, vtx_first, vtx_poly, vtx_color,
 			                vtx_z, vtx_y, vtx_x};
-			vf_wr        <= vf_wr + 4'd1;
+			vf_wr        <= vf_wr + 2'd1;
 		end
 
 		case (state)
@@ -391,7 +394,7 @@ always @(posedge clk) begin
 				clr_req <= 1'b0;
 				state   <= S_CLEAR;
 			end else if (!vf_empty) begin
-				vf_rd  <= vf_rd + 4'd1;
+				vf_rd  <= vf_rd + 2'd1;
 				cur_rgb <= {q_r5, q_g5, q_b5};
 
 				case (q_poly)
@@ -542,7 +545,7 @@ always @(posedge clk) begin
 		default: state <= S_IDLE;
 		endcase
 
-		vf_cnt <= vf_cnt + (vf_push ? 5'd1 : 5'd0) - (vf_pop ? 5'd1 : 5'd0);
+		vf_cnt <= vf_cnt + (vf_push ? 3'd1 : 3'd0) - (vf_pop ? 3'd1 : 3'd0);
 	end
 end
 

@@ -174,25 +174,34 @@ divide's 33-step divider, the 16-product vertex transform and the
 rasteriser's clip flag and depth DDA. The memory jump is the 96 KB depth
 buffer, 49,152 halfwords, and the registers are the divider and the queue.
 
-The two largest blocks that can be cut without changing a pixel were cut and
-measured: the matrix stack from 8 levels to 2 (4,096 flip-flops) and the
-rasteriser's vertex queue from 16 entries to 4 (1,728), both harmless until a
-game pushes the third matrix or the fifth queued vertex.
+Six cuts are in the tree now, and each round was mapped and fitted:
 
-| | full 3D | after the two cuts | change |
+* The matrix stack, 8 levels to 2 (4,096 flip-flops), and the rasteriser's
+  vertex queue, 16 entries to 4 (1,728). Both are harmless until a game
+  pushes the third matrix or queues a fifth vertex.
+* The composite matrix, 64 bits to 40 (4.12, so ±2^27 units).
+* The 1/w divider's remainder, 65 bits to 40; w is under 2^24 here.
+* The depth accumulator, 64 bits to 40 (16.16, so ±2^23 depth units).
+* The edge functions: doubled coordinates 32 bits to 16, the edge spans to
+  15, and the three functions to 28. Twenty-four bits would overflow for a
+  vertex at the ±2048 px input limit -- two products of 8192 x 4607 reach
+  75 million, which needs 27 bits -- and the benches fail on the off-screen
+  triangle at that width.
+
+| | full 3D | after the six cuts | change |
 |---|---|---|---|
-| ALMs needed (map) | 48,146 | 46,807 | **-1,339** |
-| combinational ALUTs | 72,393 | 70,783 | -1,610 |
-| registers | 43,496 | 40,414 | -3,082 |
-| LABs the fitter needs | 4,925 | 4,780 | **-145** |
+| ALMs needed (map) | 48,146 | 45,482 | **-2,664** |
+| combinational ALUTs | 72,393 | 68,143 | -4,250 |
+| registers | 43,496 | 40,365 | -3,131 |
+| DSP blocks | 106 | 116 | +10 |
+| LABs the fitter needs | 4,925 | 4,634 | **-291** |
 
-That is 145 LABs for 1,339 ALMs, 9.2 ALMs to a LAB, and it leaves the design
-589 LABs over. The rest of the candidate cuts -- the edge functions and the
-dividers at 24 and 40 bits, the depth accumulator at 40 bits, the composite
-at 40 bits -- would have to remove about 5,400 more ALMs at the same rate,
-which is more than half of the 10,215 the whole path costs. The cuts were
-reverted after the measurement: they do not make the path fit, and a tree
-that carries them needs its own release fits at two seeds before it ships.
+The cuts close 291 of the 734 LABs, 40%, at 9.2 ALMs to a LAB, and leave the
+design 443 LABs over the device's 4,191. Ten more DSP blocks are used because
+the narrower multipliers map into DSPs instead of LUTs. The remaining
+candidates at the same rate need about 4,100 more ALMs: the rasteriser's
+combinational 1/S divide in setup, which is the largest single piece left,
+and then the multiplier sharing.
 
 The release compiles the pipeline out, so the divider costs it nothing. The
 same tree fitted at seed 2, the confirmation the seed policy asks for, is
