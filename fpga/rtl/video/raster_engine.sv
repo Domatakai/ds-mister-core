@@ -91,7 +91,9 @@ localparam [2:0] S_IDLE  = 3'd0,
                  S_SETUP = 3'd1,
                  S_FILL  = 3'd2,
                  S_EMIT  = 3'd3,
-                 S_CLEAR = 3'd4;
+                 S_CLEAR = 3'd4,
+                 S_DIV   = 3'd5,
+                 S_PLANE = 3'd6;
 
 localparam [1:0] P_TRIANGLES = 2'd0,
                  P_QUADS     = 2'd1,
@@ -269,12 +271,27 @@ end
 // coordinates, so their sum S is 4*area_w whatever pixel it is. The
 // numerator N = e1*az + e2*bz + e0*cz is linear in the pixel centre, so
 // setup divides once (1/S with 32 fraction bits) and keeps the depth at
-// the first fill pixel and its two steps in 16.16.
+// the first fill pixel and its two steps in 16.16. The divide is serial:
+// 33 restoring steps over S_DIV, which costs 33 clocks a triangle and one
+// adder here instead of the 64-bit divider the fitter had to place.
 //------------------------------------------------------------------
 wire signed [63:0] wS     = $signed(area_w) <<< 2;
 wire signed [63:0] wSabs  = (wS < 0) ? -wS : wS;
-wire signed [63:0] wrecip = (wSabs == 0) ? 64'sd0 : ((64'sd1 << 32) / wSabs);
-wire signed [63:0] winv   = (wS < 0) ? -wrecip : wrecip;
+
+reg  [39:0] wdiv_rem = 40'd0;   // S is under 2^29, so 40 bits hold it
+reg  [33:0] wdiv_quo = 34'd0;   // 2^32/S needs 33 bits when S is 1
+reg  [5:0]  wdiv_cnt = 6'd0;
+reg  [39:0] wdiv_den = 40'd0;
+reg         wdiv_neg = 1'b0;
+reg signed [39:0] winv_r = 40'd0;
+
+wire [39:0] wdiv_dbl = {wdiv_rem[38:0], 1'b0} |
+                       ((wdiv_cnt == 6'd0) ? 40'd1 : 40'd0);
+wire        wdiv_bit = (wdiv_dbl >= wdiv_den);
+wire [39:0] wdiv_nxt = wdiv_bit ? (wdiv_dbl - wdiv_den) : wdiv_dbl;
+wire [33:0] wquo_nxt = {wdiv_quo[32:0], wdiv_bit};
+
+wire signed [39:0] winv = winv_r;
 
 wire signed [63:0] wN = $signed(se1) * $signed(az) +
                         $signed(se2) * $signed(bz) +
@@ -368,6 +385,8 @@ always @(posedge clk) begin
 		px <= 0; py <= 0; area <= 0;
 		bbox_x0 <= 0; bbox_x1 <= 0; bbox_y1 <= 0;
 		wdda <= 0; wrow <= 0; wstep_x <= 0; wstep_y <= 0;
+		wdiv_rem <= 40'd0; wdiv_quo <= 34'd0; wdiv_cnt <= 6'd0;
+		wdiv_den <= 40'd0; wdiv_neg <= 1'b0; winv_r <= 40'd0;
 	end else begin
 		// px_valid is only cleared by the handshake in S_EMIT (and reset),
 		// so a request stays asserted until the arbiter accepts it.
@@ -488,6 +507,45 @@ always @(posedge clk) begin
 			bbox_x0 <= clamp_x0;
 			bbox_x1 <= clamp_x1;
 			bbox_y1 <= clamp_y1;
+			if (wS == 0) begin
+				// a zero area has no depth plane: the fill rejects every pixel
+				winv_r  <= 40'd0;
+				wrow    <= 0;
+				wdda    <= 0;
+				wstep_x <= 0;
+				wstep_y <= 0;
+				if (bbox_ok) begin
+					px    <= clamp_x0;
+					py    <= clamp_y0;
+					state <= S_FILL;
+				end else begin
+					quad_next;
+				end
+			end else begin
+				wdiv_den <= wSabs[39:0];
+				wdiv_neg <= (wS < 0);
+				wdiv_rem <= 40'd0;
+				wdiv_quo <= 34'd0;
+				wdiv_cnt <= 6'd0;
+				state    <= S_DIV;
+			end
+		end
+
+		S_DIV: begin
+			// one restoring step: shift the remainder in, subtract when it
+			// fits, and shift the quotient bit in
+			wdiv_rem <= wdiv_nxt;
+			wdiv_quo <= wquo_nxt;
+			if (wdiv_cnt == 6'd32) begin
+				winv_r <= wdiv_neg ? -$signed({6'd0, wquo_nxt})
+				                   :  $signed({6'd0, wquo_nxt});
+				state  <= S_PLANE;
+			end else begin
+				wdiv_cnt <= wdiv_cnt + 6'd1;
+			end
+		end
+
+		S_PLANE: begin
 			wrow    <= wstart;
 			wdda    <= wstart;
 			wstep_x <= wstepx;

@@ -230,9 +230,8 @@ multiplies see the fresh inverse. The cost is 33 clocks a triangle.
 
 205 LABs, at 10.9 ALMs a LAB, so the divide closes more of the gap than the
 four width cuts did (146) and leaves 238 LABs over. `tb_raster_engine` and
-`tb_3d_path` pass with it. The change was reverted after the measurement: it
-needs the usual two release fits before it can ship, and the release compiles
-it out either way.
+`tb_3d_path` pass with it, and it is in the tree now: `S_DIV` adds no output
+the benches can see, only the 33 setup clocks a triangle.
 
 The frame clear changed the same way and read the same. Tree `d745ade02436`
 fitted at both seeds (`nds-fc-s4` and `nds-fc-s2` in `fits.csv`) gives 4,191
