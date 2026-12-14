@@ -307,10 +307,23 @@ wire signed [63:0] wdNy =  4 * (wbc_x * $signed(az) +
                                wab_x * $signed(cz));
 
 // N/S is in 4.12, so 28 of the 32 fraction bits of the product come back
-// out and 4 stay: the result is world depth in 16.16
-wire signed [63:0] wstart = (wN   * winv + 64'sd134217728) >>> 28;
-wire signed [63:0] wstepx = (wdNx * winv + 64'sd134217728) >>> 28;
-wire signed [63:0] wstepy = (wdNy * winv + 64'sd134217728) >>> 28;
+// out and 4 stay: the result is world depth in 16.16. The depth and its two
+// steps are three products of the same 1/S, so they share one multiplier:
+// S_PLANE takes one a clock, three clocks a triangle, where three 64x40
+// multipliers used to stand side by side in the fit.
+reg  [1:0] wmul_n = 2'd0;
+reg signed [63:0] wmul_a = 64'sd0;
+
+always @(*) begin
+	case (wmul_n)
+	2'd1:    wmul_a = wdNx;
+	2'd2:    wmul_a = wdNy;
+	default: wmul_a = wN;
+	endcase
+end
+
+wire signed [63:0] wmul   = wmul_a * winv;
+wire signed [63:0] wscale = (wmul + 64'sd134217728) >>> 28;
 
 // the depth of this pixel is the accumulator shifted to 4.12: one 4.12
 // LSB is 16 accumulator LSBs, so the word is bits 19 down to 4
@@ -387,6 +400,7 @@ always @(posedge clk) begin
 		wdda <= 0; wrow <= 0; wstep_x <= 0; wstep_y <= 0;
 		wdiv_rem <= 40'd0; wdiv_quo <= 34'd0; wdiv_cnt <= 6'd0;
 		wdiv_den <= 40'd0; wdiv_neg <= 1'b0; winv_r <= 40'd0;
+		wmul_n   <= 2'd0;
 	end else begin
 		// px_valid is only cleared by the handshake in S_EMIT (and reset),
 		// so a request stays asserted until the arbiter accepts it.
@@ -527,6 +541,7 @@ always @(posedge clk) begin
 				wdiv_rem <= 40'd0;
 				wdiv_quo <= 34'd0;
 				wdiv_cnt <= 6'd0;
+				wmul_n   <= 2'd0;
 				state    <= S_DIV;
 			end
 		end
@@ -546,17 +561,29 @@ always @(posedge clk) begin
 		end
 
 		S_PLANE: begin
-			wrow    <= wstart;
-			wdda    <= wstart;
-			wstep_x <= wstepx;
-			wstep_y <= wstepy;
-			if (bbox_ok) begin
-				px    <= clamp_x0;
-				py    <= clamp_y0;
-				state <= S_FILL;
-			end else begin
-				quad_next;
+			case (wmul_n)
+			2'd0: begin
+				// the depth at the first fill pixel, for the row and the walker
+				wrow   <= wscale;
+				wdda   <= wscale;
+				wmul_n <= 2'd1;
 			end
+			2'd1: begin
+				wstep_x <= wscale;
+				wmul_n  <= 2'd2;
+			end
+			default: begin
+				wstep_y <= wscale;
+				wmul_n  <= 2'd0;
+				if (bbox_ok) begin
+					px    <= clamp_x0;
+					py    <= clamp_y0;
+					state <= S_FILL;
+				end else begin
+					quad_next;
+				end
+			end
+			endcase
 		end
 
 		S_FILL: begin

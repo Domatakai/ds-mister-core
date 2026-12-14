@@ -229,26 +229,27 @@ multiplies see the fresh inverse. The cost is 33 clocks a triangle.
 | LABs the fitter needs | 4,634 | 4,429 | **-205** |
 
 205 LABs, at 10.9 ALMs a LAB, so the divide closes more of the gap than the
-four width cuts did (146) and leaves 238 LABs over. `tb_raster_engine` and
-`tb_3d_path` pass with it, and it is in the tree now: `S_DIV` adds no output
-the benches can see, only the 33 setup clocks a triangle.
+four width cuts did (146) and leaves 238 LABs over at that point.
+`tb_raster_engine` and `tb_3d_path` pass with it, and it is in the tree now:
+`S_DIV` adds no output the benches can see, only the 33 setup clocks a
+triangle.
 
 What those clocks cost, case 22 of `tb_raster_engine`: 6,144 4x4 triangles
 (3,072 quads, one a 4x4 cell) tile the whole screen, 61,440 pixels in
-453,516 clocks from the first vertex to idle. That is 73 clocks a triangle,
-33 of them in `S_DIV`, so the divide is 44.7% of the time a game spends on
+465,804 clocks from the first vertex to idle. That is 75 clocks a triangle,
+33 of them in `S_DIV`, so the divide is 43.5% of the time a game spends on
 small polygons. The count includes the vertex feed and the drain at both
 ends, from the 4-deep queue's own back-pressure. Case 23 covers the same
 screen with twelve 64x64 squares instead -- 24 triangles, 49,920 pixels in
-152,075 clocks, 6,336 clocks a triangle and the divide 0.5% of it -- and
+152,123 clocks, 6,338 clocks a triangle and the divide 0.5% of it -- and
 case 24 sits between them with 192 16x16 squares: 384 triangles, 52,224
-pixels in 179,531 clocks, 467 clocks a triangle and the divide 7.0%. The
-cost is per triangle, not per pixel: 73 clocks for ten pixels, 467 for 128
-and 6,336 for 2,080, so the share falls 44.7%, 7.0%, 0.5% as the polygons
+pixels in 180,299 clocks, 469 clocks a triangle and the divide 7.0%. The
+cost is per triangle, not per pixel: 75 clocks for ten pixels, 469 for 128
+and 6,338 for 2,080, so the share falls 43.5%, 7.0%, 0.5% as the polygons
 grow. That run also counts the clocks in each rasteriser state, so case
 25 can price the fixed cost before a triangle's first pixel as one
-figure: 35 of the 73, which is one clock of setup, 33 of divide and one
-to latch the depth plane. The other 38 are 36 of fill and 2 of idle gaps.
+figure: 37 of the 75, which is one clock of setup, 33 of divide and three
+to scale the depth plane. The other 38 are 36 of fill and 2 of idle gaps.
 
 The frame clear changed the same way and read the same. Tree `d745ade02436`
 fitted at both seeds (`nds-fc-s4` and `nds-fc-s2` in `fits.csv`) gives 4,191
@@ -256,6 +257,36 @@ LABs, 40,283 and 40,325 ALMs, 4,037,796 and 4,079,660 bytes, -5.300 and -4.969
 ns of setup, and +0.038 and -0.526 ns of `pll_hdmi`: the divide rows to the
 byte, because the sweep sits in the rasteriser the release compiles out, and
 the seed policy's red seed-2 exception stands as before.
+
+### The depth plane's products, shared (2026-12-14)
+
+Setup multiplies three 64x40 products by the same 1/S: the depth at the first
+fill pixel, its step in x and its step in y. They stood side by side in
+`S_PLANE`; they now share one multiplier, one a clock over three clocks. The
+geometry engine already shares its one multiplier (item 1), so this is the
+multiplier sharing the sections above name as the next candidate. Both rows
+below are one `quartus_map` and the `quartus_fit` that follows it, on a
+scratch copy with `NDS_NO_3D` removed and the other macros as `NDS.qsf` sets
+them.
+
+| | serial 1/S | shared plane | change |
+|---|---|---|---|
+| ALMs needed (map) | 43,246 | 42,757 | **-489** |
+| combinational ALUTs | 63,376 | 62,430 | -946 |
+| registers | 40,515 | 40,522 | +7 |
+| DSP blocks | 124 | 126 | +2 |
+| LABs the fitter needs | 4,429 | 4,374 | **-55** |
+
+55 LABs at 8.9 ALMs a LAB, so the path is 183 LABs over the device's 4,191
+rather than 238, and `tb_raster_engine` and `tb_3d_path` pass with it. The
+DSP count rises by two, which is the wrong way: the cut trades LUTs for DSP
+blocks on a part that has 112 of them, and the fit still stops in placement
+preparation with `Error (170012)`.
+
+The two extra clocks show on all three bench runs: 75 clocks a triangle on
+the 4x4 screen against 73, 469 against 467 at 16x16 and 6,338 against 6,336
+at 64x64. The divide's share of a small triangle falls to 43.5% without the
+work shrinking, because the total it is measured against grew.
 
 ### The cut ladder, measured (2026-11-01)
 
