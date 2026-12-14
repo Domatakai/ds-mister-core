@@ -204,8 +204,8 @@ combinational 1/S divide in setup, which is the largest single piece left,
 and then the multiplier sharing.
 
 The cuts sit under `NDS_NO_3D` as well, so the release does not pay for them.
-The tree that carries all six, `e06c22c5e3f3`, fitted at both seeds
-(`nds-cut-s4` and `nds-cut-s2` in `fits.csv`): 4,191 LABs, 40,283 and 40,325
+The tree that carries all six, `bb54f7e05b49`, fitted at both seeds
+(`nds-div-s4` and `nds-div-s2b` in `fits.csv`): 4,191 LABs, 40,283 and 40,325
 ALMs,
 4,037,796 and 4,079,660 bytes, -5.300 and -4.969 ns of setup, +0.038 and
 -0.526 ns of `pll_hdmi` -- the divide rows to the byte, because the release
