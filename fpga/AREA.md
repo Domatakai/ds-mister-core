@@ -212,6 +212,28 @@ ALMs,
 compiles the path out. The +10,215 ALMs above are what the first release that
 keeps the path will pay.
 
+### The 1/S divide, measured (2026-12-13)
+
+Setup divides once a triangle, `(1 << 32) / S` with 32 fraction bits, and that
+divide was combinational: a 64-bit divider the fitter had to place. It now
+takes the 33-step restoring divider the geometry engine already uses, in a new
+`S_DIV` state, and `S_PLANE` latches the depth plane one clock later so the
+multiplies see the fresh inverse. The cost is 33 clocks a triangle.
+
+| | six cuts | serial 1/S | change |
+|---|---|---|---|
+| ALMs needed (map) | 45,482 | 43,246 | **-2,236** |
+| combinational ALUTs | 68,143 | 63,376 | -4,767 |
+| registers | 40,365 | 40,515 | +150 |
+| DSP blocks | 116 | 124 | +8 |
+| LABs the fitter needs | 4,634 | 4,429 | **-205** |
+
+205 LABs, at 10.9 ALMs a LAB, so the divide closes more of the gap than the
+four width cuts did (146) and leaves 238 LABs over. `tb_raster_engine` and
+`tb_3d_path` pass with it. The change was reverted after the measurement: it
+needs the usual two release fits before it can ship, and the release compiles
+it out either way.
+
 The frame clear changed the same way and read the same. Tree `d745ade02436`
 fitted at both seeds (`nds-fc-s4` and `nds-fc-s2` in `fits.csv`) gives 4,191
 LABs, 40,283 and 40,325 ALMs, 4,037,796 and 4,079,660 bytes, -5.300 and -4.969
