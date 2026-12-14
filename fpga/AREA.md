@@ -203,13 +203,14 @@ candidates at the same rate need about 4,100 more ALMs: the rasteriser's
 combinational 1/S divide in setup, which is the largest single piece left,
 and then the multiplier sharing.
 
-The release compiles the pipeline out, so the divider costs it nothing. The
-same tree fitted at seed 2, the confirmation the seed policy asks for, is
-4,191 LABs, 40,325 ALMs and -0.526 ns of `pll_hdmi`, and both seeds write the
-bitstream the ledger already holds -- 4,037,796 and 4,079,660 bytes, the
-figures of `nds-3d-s4-6f2520a` and `nds-3d-s2-6f2520a`. `NDS_NO_3D` holds
-`d3_present` at zero, so the source changes and the netlist does not. The
-+10,215 ALMs above are what the first release that keeps the path will pay.
+The cuts sit under `NDS_NO_3D` as well, so the release does not pay for them.
+The tree that carries all six, `e06c22c5e3f3`, fitted at both seeds
+(`nds-cut-s4` and `nds-cut-s2` in `fits.csv`): 4,191 LABs, 40,283 and 40,325
+ALMs,
+4,037,796 and 4,079,660 bytes, -5.300 and -4.969 ns of setup, +0.038 and
+-0.526 ns of `pll_hdmi` -- the divide rows to the byte, because the release
+compiles the path out. The +10,215 ALMs above are what the first release that
+keeps the path will pay.
 
 The frame clear changed the same way and read the same. Tree `d745ade02436`
 fitted at both seeds (`nds-fc-s4` and `nds-fc-s2` in `fits.csv`) gives 4,191
