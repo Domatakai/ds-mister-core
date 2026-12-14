@@ -311,14 +311,12 @@ reg signed [63:0] wN_r   = 64'sd0;
 reg signed [63:0] wdNx_r = 64'sd0;
 reg signed [63:0] wdNy_r = 64'sd0;
 
-wire signed [63:0] wN   = wN_r;
-wire signed [63:0] wdNx = wdNx_r;
-wire signed [63:0] wdNy = wdNy_r;
 
 reg  [1:0]  wmul_n = 2'd0;          // 0..2: the depth, then its two steps
 reg signed [63:0] wmul_a = 64'sd0;
 reg signed [39:0] wmul_b = 40'sd0;
 wire signed [63:0] wmul   = wmul_a * wmul_b;
+wire signed [63:0] wsum   = wacc + wmul;            // this group's sum so far
 wire signed [63:0] wscale = (wmul + 64'sd134217728) >>> 28;
 
 always @(*) begin
@@ -571,13 +569,13 @@ always @(posedge clk) begin
 
 		S_WSUM: begin
 			// one product a clock; the third of each group completes a sum
-			wacc <= wacc + wmul;
+			wacc <= wsum;
 			// the groups are three long, so they end at 2, 5 and 8
 			if (wsum_n == 4'd2 || wsum_n == 4'd5 || wsum_n == 4'd8) begin
 				case (wsum_n)
-				4'd2:    wN_r   <= wacc + wmul;
-				4'd5:    wdNx_r <= -((wacc + wmul) <<< 2);
-				default: wdNy_r <=  (wacc + wmul) <<< 2;
+				4'd2:    wN_r   <= wsum;
+				4'd5:    wdNx_r <= -(wsum <<< 2);
+				default: wdNy_r <=  (wsum <<< 2);
 				endcase
 				wacc <= 64'sd0;
 			end
