@@ -121,7 +121,10 @@ and prints the clocks a triangle costs: 73, with 33 of them in the serial
 setup divide, 44.7% of the time. The same screen in 16x16 and 64x64
 squares costs 467 and 6,336 clocks a triangle, where the divide is 7.0%
 and 0.5%, so setup is what a small polygon pays for and a large one
-barely sees.
+barely sees. A last run counts the clocks in every rasteriser state and
+prices the whole setup of a 4x4 triangle: 35 of its 73 clocks, one of
+setup, 33 of divide and one to latch the depth plane, against 36 of fill
+and 2 of idle gaps.
 Pixels land in the bank whose VRAMCNT
 MST selects the 3D engine as a 96 KB 256x192 16-bpp frame (a 128 KB
 bank, so A or I under this module's bank-size model), and engine A now
