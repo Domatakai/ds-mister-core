@@ -236,20 +236,21 @@ triangle.
 
 What those clocks cost, case 22 of `tb_raster_engine`: 6,144 4x4 triangles
 (3,072 quads, one a 4x4 cell) tile the whole screen, 61,440 pixels in
-465,804 clocks from the first vertex to idle. That is 75 clocks a triangle,
-33 of them in `S_DIV`, so the divide is 43.5% of the time a game spends on
+515,208 clocks from the first vertex to idle. That is 83 clocks a triangle,
+33 of them in `S_DIV`, so the divide is 39.3% of the time a game spends on
 small polygons. The count includes the vertex feed and the drain at both
 ends, from the 4-deep queue's own back-pressure. Case 23 covers the same
 screen with twelve 64x64 squares instead -- 24 triangles, 49,920 pixels in
-152,123 clocks, 6,338 clocks a triangle and the divide 0.5% of it -- and
+152,329 clocks, 6,347 clocks a triangle and the divide 0.5% of it -- and
 case 24 sits between them with 192 16x16 squares: 384 triangles, 52,224
-pixels in 180,299 clocks, 469 clocks a triangle and the divide 7.0%. The
-cost is per triangle, not per pixel: 75 clocks for ten pixels, 469 for 128
-and 6,338 for 2,080, so the share falls 43.5%, 7.0%, 0.5% as the polygons
+pixels in 183,433 clocks, 477 clocks a triangle and the divide 6.9%. The
+cost is per triangle, not per pixel: 83 clocks for ten pixels, 477 for 128
+and 6,347 for 2,080, so the share falls 39.3%, 6.9%, 0.5% as the polygons
 grow. That run also counts the clocks in each rasteriser state, so case
 25 can price the fixed cost before a triangle's first pixel as one
-figure: 37 of the 75, which is one clock of setup, 33 of divide and three
-to scale the depth plane. The other 38 are 36 of fill and 2 of idle gaps.
+figure: 46 of the 83, which is one clock of setup, 33 of divide, nine for
+the edge sums and three to scale the depth plane. The other 37 are 35 of
+fill and 2 of idle gaps.
 
 The frame clear changed the same way and read the same. Tree `d745ade02436`
 fitted at both seeds (`nds-fc-s4` and `nds-fc-s2` in `fits.csv`) gives 4,191
@@ -287,6 +288,33 @@ The two extra clocks show on all three bench runs: 75 clocks a triangle on
 the 4x4 screen against 73, 469 against 467 at 16x16 and 6,338 against 6,336
 at 64x64. The divide's share of a small triangle falls to 43.5% without the
 work shrinking, because the total it is measured against grew.
+
+### The edge sums, shared too (2026-12-14)
+
+The nine products behind the depth numerator and its two slopes shared
+nothing: three 28x32 sums for N and six 64x32 for dN/dx and dN/dy, beside
+the three 64x40 scalings the row above had already shared. One multiplier
+now covers all twelve. A new `S_WSUM` state walks the nine, one a clock,
+and keeps the three sums in registers; `S_PLANE` then walks the same unit
+three more times. Both rows are one `quartus_map` and the `quartus_fit`
+that follows it, on the same kind of scratch copy as the row above.
+
+| | plane shared | nine sums shared | change |
+|---|---|---|---|
+| ALMs needed (map) | 42,757 | 42,605 | **-152** |
+| combinational ALUTs | 62,430 | 62,281 | -149 |
+| registers | 40,522 | 40,738 | +220 |
+| DSP blocks | 126 | **103** | **-23** |
+| LABs the fitter needs | 4,374 | 4,351 | **-23** |
+
+23 LABs, so the path is 160 LABs over the device's 4,191 rather than 183.
+The saving that matters is elsewhere: 23 DSP blocks go back, and the path
+sits under the part's 112 for the first time. The price is 220 registers
+for the three sums and eight clocks a triangle. The bench reads 83 clocks
+a triangle on the 4x4 screen, 477 at 16x16 and 6,347 at 64x64, with setup
+now 46 of the 83: one clock of setup, nine for the edge sums, 33 of divide
+and three to scale the plane. `tb_raster_engine` and `tb_3d_path` pass,
+and the bench counts eight rasteriser states now, not seven.
 
 ### The cut ladder, measured (2026-11-01)
 

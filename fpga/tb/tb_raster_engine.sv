@@ -123,8 +123,9 @@ integer fill_clocks = 0;
 integer div_clocks  = 0;
 
 // clocks in each rasteriser state during a run, indexed as the RTL's 3-bit
-// state: 0 idle, 1 setup, 2 fill, 3 emit, 4 clear, 5 divide, 6 plane
-integer st_clocks [0:6];
+// state: 0 idle, 1 setup, 2 fill, 3 emit, 4 clear, 5 divide, 6 plane,
+// 7 the edge sums
+integer st_clocks [0:7];
 
 always @(posedge clk)
 	if (measuring) begin
@@ -283,7 +284,7 @@ task measure_fill(input integer s);
 		clear_capture();
 		fill_clocks = 0;
 		div_clocks  = 0;
-		for (z = 0; z < 7; z = z + 1) st_clocks[z] = 0;
+		for (z = 0; z < 8; z = z + 1) st_clocks[z] = 0;
 		measuring   = 1'b1;
 		begin_list;
 		for (y = 0; y < 192; y = y + s)
@@ -300,7 +301,7 @@ task measure_fill(input integer s);
 		      "one 33-clock divide a triangle");
 		check(zero_depths() == 49152, "the fill covers every pixel");
 		state_sum = 0;
-		for (z = 0; z < 7; z = z + 1) state_sum = state_sum + st_clocks[z];
+		for (z = 0; z < 8; z = z + 1) state_sum = state_sum + st_clocks[z];
 		check(state_sum == fill_clocks, "the state clocks add up to the run");
 	end
 endtask
@@ -357,7 +358,7 @@ endtask
 integer i, addr, state_sum;
 integer fill_tri;               // triangles the last measure_fill ran
 integer small_tri;              // the same for the 4x4 run, which case 25 reads
-integer st_small [0:6];         // the 4x4 run's state counts, for case 25
+integer st_small [0:7];         // the 4x4 run's state counts, for case 25
 integer small_clk, large_clk;   // clocks a triangle at 4x4 and at 64x64
 integer small_dec, mid_dec, large_dec;   // the divide's share, tenths of %
 
@@ -813,7 +814,7 @@ initial begin
 	// keep this run's state counts, so case 25 reads them instead of
 	// tiling the screen a second time
 	small_tri = fill_tri;
-	for (i = 0; i < 7; i = i + 1) st_small[i] = st_clocks[i];
+	for (i = 0; i < 8; i = i + 1) st_small[i] = st_clocks[i];
 
 	// ---- 23: the same screen in large triangles ------------------------
 	// Twelve 64x64 squares, so a triangle fills 2,080 pixels and its setup
@@ -846,11 +847,11 @@ initial begin
 	// pixel is one figure: setup, then the divide, then the depth plane.
 	// The fill and the idle gaps make up the rest.
 	$display("  setup per triangle: %0d of %0d clocks",
-	         (st_small[1] + st_small[5] + st_small[6]) / small_tri,
+	         (st_small[1] + st_small[5] + st_small[6] + st_small[7]) / small_tri,
 	         small_clk);
-	$display("    setup %0d, 1/S divide %0d, depth plane %0d",
-	         st_small[1] / small_tri, st_small[5] / small_tri,
-	         st_small[6] / small_tri);
+	$display("    setup %0d, sums %0d, 1/S divide %0d, plane %0d",
+	         st_small[1] / small_tri, st_small[7] / small_tri,
+	         st_small[5] / small_tri, st_small[6] / small_tri);
 	$display("    fill %0d, idle %0d, clear %0d",
 	         (st_small[2] + st_small[3]) / small_tri,
 	         st_small[0] / small_tri, st_small[4] / small_tri);

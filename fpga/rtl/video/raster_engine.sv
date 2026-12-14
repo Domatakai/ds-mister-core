@@ -93,7 +93,8 @@ localparam [2:0] S_IDLE  = 3'd0,
                  S_EMIT  = 3'd3,
                  S_CLEAR = 3'd4,
                  S_DIV   = 3'd5,
-                 S_PLANE = 3'd6;
+                 S_PLANE = 3'd6,
+                 S_WSUM  = 3'd7;
 
 localparam [1:0] P_TRIANGLES = 2'd0,
                  P_QUADS     = 2'd1,
@@ -293,31 +294,58 @@ wire [33:0] wquo_nxt = {wdiv_quo[32:0], wdiv_bit};
 
 wire signed [39:0] winv = winv_r;
 
-wire signed [63:0] wN = $signed(se1) * $signed(az) +
-                        $signed(se2) * $signed(bz) +
-                        $signed(se0) * $signed(cz);
+// N = e1*az + e2*bz + e0*cz, dN/dx = az*de1 + bz*de2 + cz*de0 with de/px
+// = -4 * the edge's y span, and dN/dy the same with +4 and the x span.
+// That is nine products of an edge function and a vertex depth, and N/S is
+// in 4.12: 28 of the 32 fraction bits of the product come back out and 4
+// stay, so the result is world depth in 16.16.
+//
+// One 64x40 multiplier covers all twelve products. S_WSUM walks the nine, one
+// a clock, and keeps the three sums; S_PLANE then walks it three more times
+// to scale each sum by the same 1/S. Every operand keeps its value in its
+// width -- the edge spans are within 18 bits, the depths in 32 and 1/S in 40
+// -- so each product is the one the parallel expression formed.
+reg  [3:0]  wsum_n = 4'd0;          // 0..8: edge term x vertex depth
+reg signed [63:0] wacc   = 64'sd0;  // the terms so far in this group
+reg signed [63:0] wN_r   = 64'sd0;
+reg signed [63:0] wdNx_r = 64'sd0;
+reg signed [63:0] wdNy_r = 64'sd0;
 
-// dN/dx = az*de1 + bz*de2 + cz*de0, and de/px = -4 * the edge's y span;
-// dN/dy is the same with +4 and the x span
-wire signed [63:0] wdNx = -4 * (wbc_y * $signed(az) +
-                               wca_y * $signed(bz) +
-                               wab_y * $signed(cz));
-wire signed [63:0] wdNy =  4 * (wbc_x * $signed(az) +
-                               wca_x * $signed(bz) +
-                               wab_x * $signed(cz));
+wire signed [63:0] wN   = wN_r;
+wire signed [63:0] wdNx = wdNx_r;
+wire signed [63:0] wdNy = wdNy_r;
 
-// N/S is in 4.12, so 28 of the 32 fraction bits of the product come back
-// out and 4 stay: the result is world depth in 16.16. The depth and its two
-// steps are three products of the same 1/S, so they share one multiplier:
-// S_PLANE takes one a clock, three clocks a triangle, where three 64x40
-// multipliers used to stand side by side in the fit.
-reg  [1:0] wmul_n = 2'd0;
-
-// the multiplicand walks the depth, then dN/dx, then dN/dy
-wire signed [63:0] wmul_a = (wmul_n == 2'd1) ? wdNx :
-                            (wmul_n == 2'd2) ? wdNy : wN;
-wire signed [63:0] wmul   = wmul_a * winv;
+reg  [1:0]  wmul_n = 2'd0;          // 0..2: the depth, then its two steps
+reg signed [63:0] wmul_a = 64'sd0;
+reg signed [39:0] wmul_b = 40'sd0;
+wire signed [63:0] wmul   = wmul_a * wmul_b;
 wire signed [63:0] wscale = (wmul + 64'sd134217728) >>> 28;
+
+always @(*) begin
+	wmul_a = 64'sd0;
+	wmul_b = 40'sd0;
+	if (state == S_WSUM) begin
+		case (wsum_n)
+		4'd0: begin wmul_a = se1; wmul_b = az; end     // N
+		4'd1: begin wmul_a = se2; wmul_b = bz; end
+		4'd2: begin wmul_a = se0; wmul_b = cz; end
+		4'd3: begin wmul_a = wbc_y; wmul_b = az; end   // dN/dx
+		4'd4: begin wmul_a = wca_y; wmul_b = bz; end
+		4'd5: begin wmul_a = wab_y; wmul_b = cz; end
+		4'd6: begin wmul_a = wbc_x; wmul_b = az; end   // dN/dy
+		4'd7: begin wmul_a = wca_x; wmul_b = bz; end
+		default: begin wmul_a = wab_x; wmul_b = cz; end
+		endcase
+	end else begin
+		// S_PLANE: the depth, then its two steps, each times 1/S
+		case (wmul_n)
+		2'd1:    wmul_a = wdNx_r;
+		2'd2:    wmul_a = wdNy_r;
+		default: wmul_a = wN_r;
+		endcase
+		wmul_b = winv;
+	end
+end
 
 // the depth of this pixel is the accumulator shifted to 4.12: one 4.12
 // LSB is 16 accumulator LSBs, so the word is bits 19 down to 4
@@ -395,6 +423,8 @@ always @(posedge clk) begin
 		wdiv_rem <= 40'd0; wdiv_quo <= 34'd0; wdiv_cnt <= 6'd0;
 		wdiv_den <= 40'd0; wdiv_neg <= 1'b0; winv_r <= 40'd0;
 		wmul_n   <= 2'd0;
+		wsum_n   <= 4'd0; wacc <= 64'sd0;
+		wN_r <= 64'sd0; wdNx_r <= 64'sd0; wdNy_r <= 64'sd0;
 	end else begin
 		// px_valid is only cleared by the handshake in S_EMIT (and reset),
 		// so a request stays asserted until the arbiter accepts it.
@@ -535,7 +565,27 @@ always @(posedge clk) begin
 				wdiv_rem <= 40'd0;
 				wdiv_quo <= 34'd0;
 				wdiv_cnt <= 6'd0;
-				state    <= S_DIV;
+				state    <= S_WSUM;
+			end
+		end
+
+		S_WSUM: begin
+			// one product a clock; the third of each group completes a sum
+			wacc <= wacc + wmul;
+			// the groups are three long, so they end at 2, 5 and 8
+			if (wsum_n == 4'd2 || wsum_n == 4'd5 || wsum_n == 4'd8) begin
+				case (wsum_n)
+				4'd2:    wN_r   <= wacc + wmul;
+				4'd5:    wdNx_r <= -((wacc + wmul) <<< 2);
+				default: wdNy_r <=  (wacc + wmul) <<< 2;
+				endcase
+				wacc <= 64'sd0;
+			end
+			if (wsum_n == 4'd8) begin
+				wsum_n <= 4'd0;
+				state  <= S_DIV;
+			end else begin
+				wsum_n <= wsum_n + 4'd1;
 			end
 		end
 
