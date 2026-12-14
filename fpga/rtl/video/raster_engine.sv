@@ -312,16 +312,10 @@ wire signed [63:0] wdNy =  4 * (wbc_x * $signed(az) +
 // S_PLANE takes one a clock, three clocks a triangle, where three 64x40
 // multipliers used to stand side by side in the fit.
 reg  [1:0] wmul_n = 2'd0;
-reg signed [63:0] wmul_a = 64'sd0;
 
-always @(*) begin
-	case (wmul_n)
-	2'd1:    wmul_a = wdNx;
-	2'd2:    wmul_a = wdNy;
-	default: wmul_a = wN;
-	endcase
-end
-
+// the multiplicand walks the depth, then dN/dx, then dN/dy
+wire signed [63:0] wmul_a = (wmul_n == 2'd1) ? wdNx :
+                            (wmul_n == 2'd2) ? wdNy : wN;
 wire signed [63:0] wmul   = wmul_a * winv;
 wire signed [63:0] wscale = (wmul + 64'sd134217728) >>> 28;
 
@@ -541,7 +535,6 @@ always @(posedge clk) begin
 				wdiv_rem <= 40'd0;
 				wdiv_quo <= 34'd0;
 				wdiv_cnt <= 6'd0;
-				wmul_n   <= 2'd0;
 				state    <= S_DIV;
 			end
 		end
