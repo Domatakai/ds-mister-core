@@ -42,8 +42,10 @@
 //     the 33-clock 1/S divide uses, then prints clocks per triangle.
 //   * The same screen in large polygons: twelve 64x64 squares, two
 //     triangles each. A triangle then covers 2,080 pixels instead of ten,
-//     so the run prices the divide against a long fill, and the bench
-//     prints its share beside the small-triangle one.
+//     so the run prices the divide against a long fill.
+//   * A middle size between them: 16x16 quads, 128 pixels a triangle. The
+//     three runs price the divide at 10, 128 and 2,080 pixels a triangle
+//     and the bench prints the three shares in a row.
 //============================================================================
 `timescale 1ns/1ps
 
@@ -264,6 +266,36 @@ task quad(input integer x, input integer y, input integer s);
 	end
 endtask
 
+// one screen-filling run at side s: clear the depth buffer and wait for the
+// sweep, count the clocks a square tiling of the whole screen costs from its
+// first vertex to idle, and check what it drew. A square emits s*s + s
+// pixels -- its own, plus the s its two triangles share on the diagonal,
+// which passes through pixel centres at these sizes.
+task measure_fill(input integer s);
+	integer x, y, quads, emit;
+	begin
+		frame_clear();
+		clear_capture();
+		fill_clocks = 0;
+		div_clocks  = 0;
+		measuring   = 1'b1;
+		begin_list;
+		for (y = 0; y < 192; y = y + s)
+			for (x = 0; x < 256; x = x + s)
+				quad(x, y, s);
+		settle();
+		measuring = 1'b0;
+		quads     = (256 / s) * (192 / s);
+		fill_tri  = quads * 2;
+		emit      = quads * (s * s + s);
+		check(cap_n == emit, "the tiling emits its quads' pixels");
+		check(oob == 0, "the tiling stays on the screen");
+		check(div_clocks == fill_tri * DIV_CLOCKS,
+		      "one 33-clock divide a triangle");
+		check(zero_depths() == 49152, "the fill covers every pixel");
+	end
+endtask
+
 // how many times an address was emitted
 function integer hits(input integer addr);
 	integer i;
@@ -299,18 +331,6 @@ function integer zero_depths;
 	end
 endfunction
 
-// one 4x4 quad a cell tiles the screen: 64 columns by 48 rows
-localparam NQUAD = (256 / 4) * (192 / 4);
-localparam NTRI  = NQUAD * 2;
-localparam NEMIT = NQUAD * 20;     // 20 emissions a quad, 16 pixels
-
-// twelve 64x64 squares tile the same screen, four across and three down;
-// a quad emits its 4,096 pixels plus the 64 its two triangles share along
-// the diagonal, which passes through pixel centres
-localparam NQUAD_L = (256 / 64) * (192 / 64);
-localparam NTRI_L  = NQUAD_L * 2;
-localparam NEMIT_L = NQUAD_L * (64 * 64 + 64);
-
 // one setup divide a triangle, 33 clocks in the rasteriser's S_DIV state
 localparam DIV_CLOCKS = 33;
 
@@ -326,9 +346,9 @@ task expect_pixels;
 endtask
 
 integer i, addr;
-integer gx, gy;
-integer small_clk;              // the 4x4 figures case 23 compares against
-integer small_dec, large_dec;   // the divide's share, tenths of a percent
+integer fill_tri;               // triangles the last measure_fill ran
+integer small_clk, large_clk;   // clocks a triangle at 4x4 and at 64x64
+integer small_dec, mid_dec, large_dec;   // the divide's share, tenths of %
 
 initial begin
 	repeat (3) @(negedge clk);
@@ -770,59 +790,39 @@ initial begin
 
 	// ---- 22: a screen of small triangles, and what each one costs -----
 	// This is the case a 1/S divide per triangle has to earn: small
-	// polygons, so setup is a large share of the work. The depth buffer
-	// starts clear, or a near depth left by an earlier case would hide
-	// pixels and the fill below would not be a full screen.
-	frame_clear();
-	clear_capture();
-	fill_clocks = 0;
-	div_clocks  = 0;
-	measuring   = 1'b1;
-	begin_list;
-	for (gy = 0; gy < 192; gy = gy + 4)
-		for (gx = 0; gx < 256; gx = gx + 4)
-			quad(gx, gy, 4);
-	settle();
-	measuring = 1'b0;
-
-	$display("  small-triangle screen: %0d triangles, %0d pixels, %0d clocks",
-	         NTRI, cap_n, fill_clocks);
-	small_clk = fill_clocks / NTRI;
+	// polygons, so setup is a large share of the work.
+	measure_fill(4);
+	small_clk = fill_clocks / fill_tri;
 	small_dec = div_clocks * 1000 / fill_clocks;
+	$display("  small-triangle screen: %0d triangles, %0d pixels, %0d clocks",
+	         fill_tri, cap_n, fill_clocks);
 	$display("  per triangle: %0d clocks, %0d of them in the 1/S divide (%0d%%)",
-	         small_clk, div_clocks / NTRI, small_dec / 10);
-	check(cap_n == NEMIT, "every cell emits its quad's 20 pixels");
-	check(oob == 0, "the screen tiling stays on the screen");
-	check(div_clocks == NTRI * DIV_CLOCKS, "one 33-clock divide a triangle");
-	check(zero_depths() == 49152, "the small triangles cover every pixel");
+	         small_clk, div_clocks / fill_tri, small_dec / 10);
 
 	// ---- 23: the same screen in large triangles ------------------------
 	// Twelve 64x64 squares, so a triangle fills 2,080 pixels and its setup
 	// is a small part of its work: the other end of the scale from case 22.
-	frame_clear();
-	clear_capture();
-	fill_clocks = 0;
-	div_clocks  = 0;
-	measuring   = 1'b1;
-	begin_list;
-	for (gy = 0; gy < 192; gy = gy + 64)
-		for (gx = 0; gx < 256; gx = gx + 64)
-			quad(gx, gy, 64);
-	settle();
-	measuring = 1'b0;
-
+	measure_fill(64);
+	large_clk = fill_clocks / fill_tri;
 	large_dec = div_clocks * 1000 / fill_clocks;
 	$display("  large-triangle screen: %0d triangles, %0d pixels, %0d clocks",
-	         NTRI_L, cap_n, fill_clocks);
-	$display("  per triangle: %0d clocks small, %0d large",
-	         small_clk, fill_clocks / NTRI_L);
-	$display("  the 1/S divide: %0d.%0d%% of the small case, %0d.%0d%% of the large",
-	         small_dec / 10, small_dec % 10, large_dec / 10, large_dec % 10);
-	check(cap_n == NEMIT_L, "the large quads emit their pixels and diagonals");
-	check(oob == 0, "the large tiling stays on the screen");
-	check(div_clocks == NTRI_L * DIV_CLOCKS,
-	      "one 33-clock divide a large triangle");
-	check(zero_depths() == 49152, "the large triangles cover every pixel");
+	         fill_tri, cap_n, fill_clocks);
+	$display("  per triangle: %0d clocks, %0d of them in the 1/S divide (%0d.%0d%%)",
+	         large_clk, div_clocks / fill_tri, large_dec / 10, large_dec % 10);
+
+	// ---- 24: the middle size, 16x16 quads -----------------------------
+	// A triangle fills 128 pixels, so setup is neither the bulk of the work
+	// nor lost in it. With the two above this prices the divide across the
+	// scale, smallest first.
+	measure_fill(16);
+	mid_dec = div_clocks * 1000 / fill_clocks;
+	$display("  mid-triangle screen: %0d triangles, %0d pixels, %0d clocks",
+	         fill_tri, cap_n, fill_clocks);
+	$display("  per triangle: %0d clocks at 4x4, %0d at 16x16, %0d at 64x64",
+	         small_clk, fill_clocks / fill_tri, large_clk);
+	$display("  the 1/S divide: %0d.%0d%%, %0d.%0d%%, %0d.%0d%%",
+	         small_dec / 10, small_dec % 10, mid_dec / 10, mid_dec % 10,
+	         large_dec / 10, large_dec % 10);
 
 	if (errors == 0) $display("tb_raster_engine: PASS");
 	else             $display("tb_raster_engine: %0d FAILURES", errors);

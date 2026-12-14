@@ -118,9 +118,10 @@ checks that a quad the last frame hid draws again after the pulse, that the
 sweep is 49,152 clocks and that the first and last entries come back. It
 also fills the screen with 6,144 4x4 triangles, one quad to a 4x4 cell,
 and prints the clocks a triangle costs: 73, with 33 of them in the serial
-setup divide, 44.7% of the time. The same screen in twelve 64x64 squares
-costs 6,336 clocks a triangle, where the divide is 0.5%, so setup is what
-a small polygon pays for and a large one barely sees.
+setup divide, 44.7% of the time. The same screen in 16x16 and 64x64
+squares costs 467 and 6,336 clocks a triangle, where the divide is 7.0%
+and 0.5%, so setup is what a small polygon pays for and a large one
+barely sees.
 Pixels land in the bank whose VRAMCNT
 MST selects the 3D engine as a 96 KB 256x192 16-bpp frame (a 128 KB
 bank, so A or I under this module's bank-size model), and engine A now

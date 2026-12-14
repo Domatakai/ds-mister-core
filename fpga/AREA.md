@@ -236,14 +236,16 @@ the benches can see, only the 33 setup clocks a triangle.
 What those clocks cost, case 22 of `tb_raster_engine`: 6,144 4x4 triangles
 (3,072 quads, one a 4x4 cell) tile the whole screen, 61,440 pixels in
 453,516 clocks from the first vertex to idle. That is 73 clocks a triangle,
-33 of them in `S_DIV`, so the divide is 44% of the time a game spends on
+33 of them in `S_DIV`, so the divide is 44.7% of the time a game spends on
 small polygons. The count includes the vertex feed and the drain at both
 ends, from the 4-deep queue's own back-pressure. Case 23 covers the same
-screen with twelve 64x64 squares instead: 24 triangles, 49,920 pixels in
-152,075 clocks, so 6,336 clocks a triangle and the divide is 0.5% of it.
-The cost is per triangle, not per pixel -- 73 clocks for ten pixels against
-6,336 for 2,080 -- so the divide only weighs on small polygons and a game
-with large ones pays it 0.5% of the time.
+screen with twelve 64x64 squares instead -- 24 triangles, 49,920 pixels in
+152,075 clocks, 6,336 clocks a triangle and the divide 0.5% of it -- and
+case 24 sits between them with 192 16x16 squares: 384 triangles, 52,224
+pixels in 179,531 clocks, 467 clocks a triangle and the divide 7.0%. The
+cost is per triangle, not per pixel: 73 clocks for ten pixels, 467 for 128
+and 6,336 for 2,080, so the share falls 44.7%, 7.0%, 0.5% as the polygons
+grow.
 
 The frame clear changed the same way and read the same. Tree `d745ade02436`
 fitted at both seeds (`nds-fc-s4` and `nds-fc-s2` in `fits.csv`) gives 4,191
