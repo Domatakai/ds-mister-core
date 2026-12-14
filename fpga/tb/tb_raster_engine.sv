@@ -36,6 +36,10 @@
 //     entries, one a cycle, so a quad that lost the depth test draws again
 //     in the next frame; a triangle submitted while the sweep runs waits in
 //     the queue and is drawn when it ends.
+//   * A screen of small polygons: 6,144 4x4-pixel triangles (3,072 quads)
+//     tile all 49,152 pixels. The bench counts clocks from the first vertex
+//     of the list to the pipeline going idle, and how many of those clocks
+//     the 33-clock 1/S divide uses, then prints clocks per triangle.
 //============================================================================
 `timescale 1ns/1ps
 
@@ -103,6 +107,20 @@ always @(posedge clk) begin
 		cap_n = cap_n + 1;
 	end
 end
+
+//------------------------------------------------------------------ clocks
+// Clocks from the first vertex of a list to the pipeline going idle, and
+// how many of them the serial 1/S divide (S_DIV) used. A game sees the
+// first number, so it includes the vertex feed and the drain at both ends.
+reg     measuring   = 0;
+integer fill_clocks = 0;
+integer div_clocks  = 0;
+
+always @(posedge clk)
+	if (measuring) begin
+		fill_clocks = fill_clocks + 1;
+		if (dut.state == 3'd5) div_clocks = div_clocks + 1;
+	end
 
 //------------------------------------------------------------------ helpers
 task fail(input [8*72:1] what);
@@ -222,6 +240,26 @@ task settle;
 	end
 endtask
 
+// one vertex of a screen-filling list, paced by the queue: a vertex that
+// arrives while the 4-deep queue is full is dropped, so wait for a slot.
+// This is the geometry engine's own back-pressure, not an idle gap.
+task pushv(input integer x, input integer y);
+	begin
+		while (dut.vf_cnt == 3'd4) @(negedge clk);
+		vert(x, y, 8'hFF, 2'd1);
+	end
+endtask
+
+// a 4x4 quad at (x,y) in two triangles, the way a game sends a quad
+task quad4(input integer x, input integer y);
+	begin
+		pushv(x,     y);
+		pushv(x + 4, y);
+		pushv(x + 4, y + 4);
+		pushv(x,     y + 4);
+	end
+endtask
+
 // how many times an address was emitted
 function integer hits(input integer addr);
 	integer i;
@@ -246,6 +284,11 @@ function integer distinct;
 	end
 endfunction
 
+// one 4x4 quad a cell tiles the screen: 64 columns by 48 rows
+localparam NQUAD = (256 / 4) * (192 / 4);
+localparam NTRI  = NQUAD * 2;
+localparam NEMIT = NQUAD * 20;     // 20 emissions a quad, 16 pixels
+
 //------------------------------------------------------------------ checks
 integer expected [0:31];
 integer n_expected = 0;
@@ -258,6 +301,7 @@ task expect_pixels;
 endtask
 
 integer i, addr;
+integer gx, gy, zeros;
 
 initial begin
 	repeat (3) @(negedge clk);
@@ -696,6 +740,36 @@ initial begin
 	settle();
 	$display("  queued across the clear: %0d pixels", cap_n);
 	check(cap_n == 10, "a triangle queued during the clear draws after it");
+
+	// ---- 22: a screen of small triangles, and what each one costs -----
+	// This is the case a 1/S divide per triangle has to earn: small
+	// polygons, so setup is a large share of the work. The depth buffer
+	// starts clear, or a near depth left by an earlier case would hide
+	// pixels and the fill below would not be a full screen.
+	frame_clear();
+	clear_capture();
+	fill_clocks = 0;
+	div_clocks  = 0;
+	measuring   = 1'b1;
+	begin_list;
+	for (gy = 0; gy < 192; gy = gy + 4)
+		for (gx = 0; gx < 256; gx = gx + 4)
+			quad4(gx, gy);
+	settle();
+	measuring = 1'b0;
+
+	$display("  small-triangle screen: %0d triangles, %0d pixels, %0d clocks",
+	         NTRI, cap_n, fill_clocks);
+	$display("  per triangle: %0d clocks, %0d of them in the 1/S divide (%0d%%)",
+	         fill_clocks / NTRI, div_clocks / NTRI,
+	         div_clocks * 100 / fill_clocks);
+	check(cap_n == NEMIT, "every cell emits its quad's 20 pixels");
+	check(oob == 0, "the screen tiling stays on the screen");
+	check(div_clocks == NTRI * 33, "one 33-clock divide a triangle");
+	zeros = 0;
+	for (i = 0; i < 49152; i = i + 1)
+		if (dut.wbuf[i] == 16'sd0) zeros = zeros + 1;
+	check(zeros == 49152, "the small triangles cover every pixel");
 
 	if (errors == 0) $display("tb_raster_engine: PASS");
 	else             $display("tb_raster_engine: %0d FAILURES", errors);

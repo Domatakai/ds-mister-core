@@ -233,6 +233,13 @@ four width cuts did (146) and leaves 238 LABs over. `tb_raster_engine` and
 `tb_3d_path` pass with it, and it is in the tree now: `S_DIV` adds no output
 the benches can see, only the 33 setup clocks a triangle.
 
+What those clocks cost, case 22 of `tb_raster_engine`: 6,144 4x4 triangles
+(3,072 quads, one a 4x4 cell) tile the whole screen, 61,440 pixels in
+453,516 clocks from the first vertex to idle. That is 73 clocks a triangle,
+33 of them in `S_DIV`, so the divide is 44% of the time a game spends on
+small polygons. The count includes the vertex feed and the drain at both
+ends, from the 4-deep queue's own back-pressure.
+
 The frame clear changed the same way and read the same. Tree `d745ade02436`
 fitted at both seeds (`nds-fc-s4` and `nds-fc-s2` in `fits.csv`) gives 4,191
 LABs, 40,283 and 40,325 ALMs, 4,037,796 and 4,079,660 bytes, -5.300 and -4.969

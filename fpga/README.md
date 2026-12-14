@@ -115,7 +115,10 @@ sweep that writes the far value into all 49,152 entries one a cycle, so the
 path goes through synthesis, and a triangle submitted while the sweep runs
 waits in the vertex queue and is drawn when it ends. `tb_raster_engine`
 checks that a quad the last frame hid draws again after the pulse, that the
-sweep is 49,152 clocks and that the first and last entries come back.
+sweep is 49,152 clocks and that the first and last entries come back. It
+also fills the screen with 6,144 4x4 triangles, one quad to a 4x4 cell,
+and prints the clocks a triangle costs: 73, with 33 of them in the serial
+setup divide.
 Pixels land in the bank whose VRAMCNT
 MST selects the 3D engine as a 96 KB 256x192 16-bpp frame (a 128 KB
 bank, so A or I under this module's bank-size model), and engine A now
