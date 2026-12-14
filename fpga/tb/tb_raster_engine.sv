@@ -299,6 +299,9 @@ task measure_fill(input integer s);
 		check(div_clocks == fill_tri * DIV_CLOCKS,
 		      "one 33-clock divide a triangle");
 		check(zero_depths() == 49152, "the fill covers every pixel");
+		state_sum = 0;
+		for (z = 0; z < 7; z = z + 1) state_sum = state_sum + st_clocks[z];
+		check(state_sum == fill_clocks, "the state clocks add up to the run");
 	end
 endtask
 
@@ -353,6 +356,8 @@ endtask
 
 integer i, addr, state_sum;
 integer fill_tri;               // triangles the last measure_fill ran
+integer small_tri;              // the same for the 4x4 run, which case 25 reads
+integer st_small [0:6];         // the 4x4 run's state counts, for case 25
 integer small_clk, large_clk;   // clocks a triangle at 4x4 and at 64x64
 integer small_dec, mid_dec, large_dec;   // the divide's share, tenths of %
 
@@ -805,6 +810,11 @@ initial begin
 	$display("  per triangle: %0d clocks, %0d of them in the 1/S divide (%0d%%)",
 	         small_clk, div_clocks / fill_tri, small_dec / 10);
 
+	// keep this run's state counts, so case 25 reads them instead of
+	// tiling the screen a second time
+	small_tri = fill_tri;
+	for (i = 0; i < 7; i = i + 1) st_small[i] = st_clocks[i];
+
 	// ---- 23: the same screen in large triangles ------------------------
 	// Twelve 64x64 squares, so a triangle fills 2,080 pixels and its setup
 	// is a small part of its work: the other end of the scale from case 22.
@@ -831,23 +841,19 @@ initial begin
 	         large_dec / 10, large_dec % 10);
 
 	// ---- 25: the whole setup a triangle pays ---------------------------
-	// Case 22 prices the divide alone. This run of the same 4x4 tiling
-	// counts the clocks in every rasteriser state, so the fixed cost before
-	// a triangle's first pixel is one figure: setup, then the divide, then
-	// the depth plane. The fill and the idle gaps make up the rest.
-	measure_fill(4);
+	// Case 22 prices the divide alone; that same run counted the clocks in
+	// every rasteriser state, so the fixed cost before a triangle's first
+	// pixel is one figure: setup, then the divide, then the depth plane.
+	// The fill and the idle gaps make up the rest.
 	$display("  setup per triangle: %0d of %0d clocks",
-	         (st_clocks[1] + st_clocks[5] + st_clocks[6]) / fill_tri,
-	         fill_clocks / fill_tri);
+	         (st_small[1] + st_small[5] + st_small[6]) / small_tri,
+	         small_clk);
 	$display("    setup %0d, 1/S divide %0d, depth plane %0d",
-	         st_clocks[1] / fill_tri, st_clocks[5] / fill_tri,
-	         st_clocks[6] / fill_tri);
+	         st_small[1] / small_tri, st_small[5] / small_tri,
+	         st_small[6] / small_tri);
 	$display("    fill %0d, idle %0d, clear %0d",
-	         (st_clocks[2] + st_clocks[3]) / fill_tri,
-	         st_clocks[0] / fill_tri, st_clocks[4] / fill_tri);
-	state_sum = 0;
-	for (i = 0; i < 7; i = i + 1) state_sum = state_sum + st_clocks[i];
-	check(state_sum == fill_clocks, "the state clocks add up to the run");
+	         (st_small[2] + st_small[3]) / small_tri,
+	         st_small[0] / small_tri, st_small[4] / small_tri);
 
 	if (errors == 0) $display("tb_raster_engine: PASS");
 	else             $display("tb_raster_engine: %0d FAILURES", errors);

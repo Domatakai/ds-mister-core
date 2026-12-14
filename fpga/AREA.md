@@ -245,10 +245,10 @@ case 24 sits between them with 192 16x16 squares: 384 triangles, 52,224
 pixels in 179,531 clocks, 467 clocks a triangle and the divide 7.0%. The
 cost is per triangle, not per pixel: 73 clocks for ten pixels, 467 for 128
 and 6,336 for 2,080, so the share falls 44.7%, 7.0%, 0.5% as the polygons
-grow. Case 25 counts the clocks in each rasteriser state for the 4x4
-run, so the fixed cost before a triangle's first pixel is one figure: 35
-of the 73, which is one clock of setup, 33 of divide and one to latch the
-depth plane. The other 38 are 36 of fill and 2 of idle gaps.
+grow. That run also counts the clocks in each rasteriser state, so case
+25 can price the fixed cost before a triangle's first pixel as one
+figure: 35 of the 73, which is one clock of setup, 33 of divide and one
+to latch the depth plane. The other 38 are 36 of fill and 2 of idle gaps.
 
 The frame clear changed the same way and read the same. Tree `d745ade02436`
 fitted at both seeds (`nds-fc-s4` and `nds-fc-s2` in `fits.csv`) gives 4,191
