@@ -34,6 +34,9 @@ PAGE = "### Simulation\n\n```bash\n%s\n```\n"
 # two tree digests, so a keep() call fits on its line
 MARK = "abc123456789"
 OTHER = "def567890123"
+# the rows a keep() call writes are dated today, since a sample older
+# than a week is dropped as stale wherever the test runs
+DAY = datetime.date.today().isoformat()
 
 
 def dump_cases():
@@ -465,21 +468,21 @@ def main():
     # the second sample lives beside the bench logs, and a partial run adds
     # to it rather than replacing the steps it did not run
     spot = os.path.join(tempfile.mkdtemp(prefix="drift"), "last.txt")
-    run_benches.keep({"vvp /tmp/tb_a": 45.1}, "2026-12-07", MARK, spot)
+    run_benches.keep({"vvp /tmp/tb_a": 45.1}, DAY, MARK, spot)
     check("the last run's seconds are kept with day and tree",
           run_benches.latest(spot)
-          == {"vvp /tmp/tb_a": (45.1, "2026-12-07", MARK)},
+          == {"vvp /tmp/tb_a": (45.1, DAY, MARK)},
           run_benches.latest(spot))
-    run_benches.keep({"vvp /tmp/tb_b": 2.0}, "2026-12-07", MARK, spot)
+    run_benches.keep({"vvp /tmp/tb_b": 2.0}, DAY, MARK, spot)
     check("a partial run adds to them",
           run_benches.latest(spot)
-          == {"vvp /tmp/tb_a": (45.1, "2026-12-07", MARK),
-              "vvp /tmp/tb_b": (2.0, "2026-12-07", MARK)},
+          == {"vvp /tmp/tb_a": (45.1, DAY, MARK),
+              "vvp /tmp/tb_b": (2.0, DAY, MARK)},
           run_benches.latest(spot))
-    run_benches.keep({"vvp /tmp/tb_a": 13.4}, "2026-12-07", OTHER, spot)
+    run_benches.keep({"vvp /tmp/tb_a": 13.4}, DAY, OTHER, spot)
     check("and a step measured again replaces its own",
           run_benches.latest(spot)["vvp /tmp/tb_a"]
-          == (13.4, "2026-12-07", OTHER), run_benches.latest(spot))
+          == (13.4, DAY, OTHER), run_benches.latest(spot))
     check("a file that is not there is not an error",
           run_benches.latest(spot + ".gone") == {}, "")
     # rows written before the stamp was a digest carry a commit instead,
@@ -487,19 +490,19 @@ def main():
     # than leaving the file in two formats at once
     mixed = os.path.join(tempfile.mkdtemp(prefix="drift"), "mixed.txt")
     with open(mixed, "w", encoding="utf-8") as handle:
-        handle.write("   45.1  2026-12-07  80858c5  vvp /tmp/tb_a\n")
-        handle.write("   12.0  2026-12-07  -  vvp /tmp/tb_b\n")
-    kept, gone = run_benches.keep({"vvp /tmp/tb_c": 3.0}, "2026-12-07",
+        handle.write("   45.1  %s  80858c5  vvp /tmp/tb_a\n" % DAY)
+        handle.write("   12.0  %s  -  vvp /tmp/tb_b\n" % DAY)
+    kept, gone = run_benches.keep({"vvp /tmp/tb_c": 3.0}, DAY,
                                   MARK, mixed)
     check("a row stamped with a commit is dropped, not carried",
           "vvp /tmp/tb_a" not in run_benches.latest(mixed),
           sorted(run_benches.latest(mixed)))
     check("a row with no tree on it survives the clean-up",
           run_benches.latest(mixed).get("vvp /tmp/tb_b")
-          == (12.0, "2026-12-07", "-"), run_benches.latest(mixed))
+          == (12.0, DAY, "-"), run_benches.latest(mixed))
     check("and the run that did it is written",
           run_benches.latest(mixed).get("vvp /tmp/tb_c")
-          == (3.0, "2026-12-07", MARK),
+          == (3.0, DAY, MARK),
           run_benches.latest(mixed))
     check("the drop is named with its reason",
           gone == [("vvp /tmp/tb_a", "stamped with a commit")], gone)
@@ -511,8 +514,8 @@ def main():
           run_benches.stamped("-"), "")
     again = os.path.join(tempfile.mkdtemp(prefix="drift"), "again.txt")
     with open(again, "w", encoding="utf-8") as handle:
-        handle.write("   45.1  2026-12-07  80858c5  vvp /tmp/tb_a\n")
-    _kept, gone = run_benches.keep({"vvp /tmp/tb_a": 3.0}, "2026-12-07",
+        handle.write("   45.1  %s  80858c5  vvp /tmp/tb_a\n" % DAY)
+    _kept, gone = run_benches.keep({"vvp /tmp/tb_a": 3.0}, DAY,
                                    MARK, again)
     check("a step measured again is not a drop", gone == [], gone)
     # a first migration can drop all seventy-four rows at once, so the
@@ -529,7 +532,7 @@ def main():
           run_benches.dropped(74, []) == [], run_benches.dropped(74, []))
     foreign = os.path.join(tempfile.mkdtemp(prefix="drift"), "foreign.txt")
     with open(foreign, "w", encoding="utf-8") as handle:
-        handle.write("   45.1  2026-12-07  80858c5  vvp /tmp/tb_a\n")
+        handle.write("   45.1  %s  80858c5  vvp /tmp/tb_a\n" % DAY)
         handle.write("   45.1  2026-12-07  80858c5aa000  vvp /tmp/tb_b\n")
     check("the reader keeps only the row it can compare",
           run_benches.latest(foreign)
@@ -548,11 +551,11 @@ def main():
     old = os.path.join(tempfile.mkdtemp(prefix="drift"), "stale.txt")
     with open(old, "w", encoding="utf-8") as handle:
         handle.write("   45.1  2026-01-01  %s  vvp /tmp/tb_a\n" % MARK)
-    kept, gone = run_benches.keep({"vvp /tmp/tb_b": 3.0}, "2026-12-07",
+    kept, gone = run_benches.keep({"vvp /tmp/tb_b": 3.0}, DAY,
                                   MARK, old)
     check("an old row is dropped rather than carried",
           run_benches.latest(old)
-          == {"vvp /tmp/tb_b": (3.0, "2026-12-07", MARK)},
+          == {"vvp /tmp/tb_b": (3.0, DAY, MARK)},
           run_benches.latest(old))
     check("and its age is the reason given",
           gone == [("vvp /tmp/tb_a", "older than a week")], gone)
