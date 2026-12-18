@@ -6381,9 +6381,9 @@ buy LABs: all three stay ON.
 The three performance settings off left the 3D-in tree at 4,288 LABs,
 97 over the device, so seeds 1, 2, 3, 5, 6 and 7 were fitted against the
 same mapped tree with P, D and R off (`NDS_NO_3D` absent). Seed 4 is the
-earlier run. All seven stop at placement with `Error (170012)`; none fits,
-none routes, and `quartus_sta` refuses to run on a failed fit, so there is
-no slack to record.
+earlier run. All seven stop in placement preparation with `Error (170012)`;
+none fits, none routes, and `quartus_sta` refuses to run on a failed fit, so
+there is no slack to record.
 
 | SEED | LABs needed | over 4,191 | ALMs needed |
 |---|---:|---:|---:|
@@ -6399,4 +6399,7 @@ The seed changes the demand by 11 LABs at most (4,278 to 4,289). The best
 seed, seed 2, is still 87 LABs over the device limit. Each was fitted with
 `quartus_fit --read_settings_files=on --write_settings_files=off` on a
 scratch copy of the shared 3D-in map; all reports are in the scratch trees
-`nds-3d-s1` to `nds-3d-s7` and `nds-3d-alloff` (seed 4).
+`nds-3d-s1` to `nds-3d-s7` and `nds-3d-alloff` (seed 4). These fits write
+`NDS.fit.rpt` but no `NDS.sta.summary`, and they are not in `fits.csv`, so
+`area_audit.py` lists their rows as `no report` even though each count above
+matches its fit report.
