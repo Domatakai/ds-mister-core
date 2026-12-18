@@ -6300,3 +6300,78 @@ report, so the message names the two trees rather than only refusing. A
 row recorded before the column existed is not guarded, because there is
 nothing to compare it with. One case in `test_area_audit.py` covers it,
 51 in all.
+
+### The three performance settings, priced on the release tree (2026-12-18)
+
+`NDS.qsf` sets three fitter speed knobs: `PHYSICAL_SYNTHESIS_COMBO_LOGIC`
+(P), `PHYSICAL_SYNTHESIS_REGISTER_DUPLICATION` (D) and
+`PHYSICAL_SYNTHESIS_REGISTER_RETIMING` (R). On the 3D-in tree all three off
+cut the LAB demand from 4,351 to 4,288 (-63), still 97 over the device, so
+that tree never placed and those fits have no slack to read. The release
+tree compiles the 3D path out, so the same six variants -- one or a pair
+off, seed 4, one shared map -- fit and route and can be timed. Only
+`NDS.qsf` differs between them and `NDS_NO_3D=1` stays. Each was fitted with
+`quartus_fit` and timed with `quartus_sta`; `quartus_fit` alone writes no
+rbf, so the `rbf` column of these rows is blank. The rows in `fits.csv` are
+`nds-p-off`, `nds-d-off`, `nds-r-off`, `nds-pd-off`, `nds-pr-off` and
+`nds-dr-off`.
+
+| settings off | LABs | delta | ALMs | regs | `emu` setup | `pll_hdmi` | worst hold |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| none (shipped, `fpga`) | 4,191 | -- | 40,283 | 38,144 | -5.300 | +0.038 | +0.200 |
+| P (`nds-p-off`) | 4,158 | -33 | 39,301 | 37,852 | -7.285 | -0.540 | +0.187 |
+| D (`nds-d-off`) | 4,191 | -- | 40,283 | 38,144 | -5.300 | +0.038 | +0.200 |
+| R (`nds-r-off`) | 4,115 | -76 | 37,391 | 35,930 | -5.511 | -0.009 | +0.183 |
+| P + D (`nds-pd-off`) | 4,158 | -33 | 39,301 | 37,852 | -7.285 | -0.540 | +0.187 |
+| P + R (`nds-pr-off`) | 4,093 | -98 | 36,890 | 35,869 | -6.574 | -0.308 | +0.249 |
+| D + R (`nds-dr-off`) | 4,115 | -76 | 37,391 | 35,930 | -5.511 | -0.009 | +0.183 |
+
+Setup slack per clock, in ns:
+
+| clock | none | P off | D off | R off | P+D off | P+R off | D+R off |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `emu` | -5.300 | -7.285 | -5.300 | -5.511 | -7.285 | -6.574 | -5.511 |
+| `pll_hdmi` | 0.038 | -0.540 | 0.038 | -0.009 | -0.540 | -0.308 | -0.009 |
+| `pll_audio` | 14.662 | 15.262 | 14.662 | 13.889 | 15.262 | 15.910 | 13.889 |
+| `h2f_user0_clk` | 3.476 | 3.070 | 3.476 | 4.282 | 3.070 | 2.895 | 4.282 |
+| `FPGA_CLK1_50` | 6.568 | 7.404 | 6.568 | 6.555 | 7.404 | 6.689 | 6.555 |
+| `FPGA_CLK2_50` | 10.337 | 12.059 | 10.337 | 10.827 | 12.059 | 9.094 | 10.827 |
+| `FPGA_CLK3_50` | 18.802 | 18.521 | 18.802 | 18.790 | 18.521 | 17.695 | 18.790 |
+
+Hold slack per clock, in ns:
+
+| clock | none | P off | D off | R off | P+D off | P+R off | D+R off |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `emu` | 0.244 | 0.247 | 0.244 | 0.251 | 0.247 | 0.249 | 0.251 |
+| `pll_hdmi` | 0.200 | 0.187 | 0.200 | 0.183 | 0.187 | 0.259 | 0.183 |
+| `pll_audio` | 0.273 | 0.277 | 0.273 | 0.266 | 0.277 | 0.265 | 0.266 |
+| `h2f_user0_clk` | 0.413 | 0.359 | 0.413 | 0.387 | 0.359 | 0.414 | 0.387 |
+| `FPGA_CLK1_50` | 0.271 | 0.276 | 0.271 | 0.352 | 0.276 | 0.269 | 0.352 |
+| `FPGA_CLK2_50` | 0.401 | 0.332 | 0.401 | 0.367 | 0.332 | 0.373 | 0.367 |
+| `FPGA_CLK3_50` | 0.466 | 0.509 | 0.466 | 0.459 | 0.509 | 0.457 | 0.459 |
+
+**D does nothing.** Every figure D off gives is the shipped row's -- 4,191
+LABs, 40,283 ALMs, 38,144 registers, -5.300 ns of `emu` setup, +0.038 ns of
+`pll_hdmi`, TNS -37,641.902 -- and P+D off equals P off and D+R off equals
+R off to every column. Duplication for performance has no effect on this
+design at either setting, so it stays ON for the same reason it could be
+dropped: it costs nothing.
+
+**P and R each cost the green.** P off loses 1.985 ns of `emu` setup and
+0.578 ns of `pll_hdmi` (+0.038 to -0.540, red) for 33 LABs. R off loses
+0.211 ns of `emu` setup and 0.047 ns of `pll_hdmi` (+0.038 to -0.009, the
+same figures `nds-psx` recorded) for 76 LABs. Together they give the
+largest saving, 98 LABs, and cost 1.274 ns of `emu` setup, 0.346 ns of
+`pll_hdmi` (-0.308, red) and the worst clock's setup falls to -6.574;
+hold stays positive in every clock of every variant, at +0.183 worst (R or
+D+R) and +0.249 (P+R). The pairs are not additive -- P and R each turn the
+video clock red alone and together too -- and the saving is not either:
+33 + 76 is 109, not 98.
+
+**What the 63-LAB saving costs.** The 3D-in tree's -63 came with no place
+and no slack. On the release tree the same knobs save up to 98 LABs and the
+price of the P+R change is the 1.274 ns of `emu` setup and the red
+`pll_hdmi` above; the hold margin survives all six. P alone is the most
+expensive per LAB saved; R alone keeps `pll_hdmi` within 0.047 ns and loses
+0.211 ns of `emu` for 76 LABs. None of the three settings is in the tree to
+buy LABs: all three stay ON.
