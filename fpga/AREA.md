@@ -6375,3 +6375,28 @@ price of the P+R change is the 1.274 ns of `emu` setup and the red
 expensive per LAB saved; R alone keeps `pll_hdmi` within 0.047 ns and loses
 0.211 ns of `emu` for 76 LABs. None of the three settings is in the tree to
 buy LABs: all three stay ON.
+
+### A seed sweep on the 3D-in all-off tree (2026-12-18)
+
+The three performance settings off left the 3D-in tree at 4,288 LABs,
+97 over the device, so seeds 1, 2, 3, 5, 6 and 7 were fitted against the
+same mapped tree with P, D and R off (`NDS_NO_3D` absent). Seed 4 is the
+earlier run. All seven stop at placement with `Error (170012)`; none fits,
+none routes, and `quartus_sta` refuses to run on a failed fit, so there is
+no slack to record.
+
+| SEED | LABs needed | over 4,191 | ALMs needed |
+|---|---:|---:|---:|
+| 1 | 4,282 | +91 | 42,325 |
+| 2 | 4,278 | +87 | 42,316 |
+| 3 | 4,286 | +95 | 42,402 |
+| 4 | 4,288 | +97 | 42,377 |
+| 5 | 4,284 | +93 | 42,366 |
+| 6 | 4,286 | +95 | 42,399 |
+| 7 | 4,289 | +98 | 42,392 |
+
+The seed changes the demand by 11 LABs at most (4,278 to 4,289). The best
+seed, seed 2, is still 87 LABs over the device limit. Each was fitted with
+`quartus_fit --read_settings_files=on --write_settings_files=off` on a
+scratch copy of the shared 3D-in map; all reports are in the scratch trees
+`nds-3d-s1` to `nds-3d-s7` and `nds-3d-alloff` (seed 4).
