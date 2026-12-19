@@ -6499,3 +6499,45 @@ violated and ends at -6.274 ns: 4,572 pairs end in `raster_engine`, 427 in
 `ascal` `o_vpix_inner[1].g[6]` to `o_poly_lum[1]` at -0.518 ns; the
 `osd_en` pair is -0.076 ns. The row in `fits.csv` is `nds-3d-close-s2`;
 its `rbf` column is blank because `quartus_fit` alone wrote no bitstream.
+
+### Closing the raster path on the combined cut (2026-12-19)
+
+A follow-up scratch tree `cand-pipe2` adds a raster setup pipeline to the
+same combined cut, ladder patch and geometry pipeline. The repository RTL
+is unchanged: the raster changes live only in `cand-pipe2` under `%TEMP%`.
+The first scratch step, `cand-pipe`, changed `rtl/video/raster_engine.sv`
+to a three-phase setup and edge DDA; its worst `raster_engine` slack was
+-3.365 ns (`cy[3]` to `erow2[24]`), and the overall `emu` slack was
+-7.655 ns with TNS -53,116.150. `cand-pipe2` adds one more setup phase:
+the six first-pixel edge offsets (`sy2-cy2`, `sx2-cx2` and the other four)
+are registered before the edge multiplies. The equivalence bench against
+the combined-cut base passes on 12 named cases and 40 random triangles,
+with all emitted pixels equal.
+
+Map, fit and TimeQuest all run to completion at seed 2. The fit uses 4,188
+of 4,191 LABs (3 spare), 41,065 ALMs, 40,523 registers and 72 DSP blocks.
+The fit writes no bitstream, so the `rbf` column is blank.
+
+| attempt | LABs | ALMs | regs | `emu` setup | TNS | `pll_hdmi` | worst hold |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `nds-3d-close-s2` | 4,187 | 40,818 | 40,293 | -7.437 | -55,817.210 | -0.518 | +0.244 |
+| `nds-3d-close-pipe-s2` | 4,188 | 41,065 | 40,523 | -6.844 | -53,650.385 | -0.472 | +0.250 |
+
+Setup slack per clock, in ns:
+
+| clock | combined cut | `nds-3d-close-s2` | `nds-3d-close-pipe-s2` |
+|---|---:|---:|---:|
+| `emu` | -8.255 | -7.437 | -6.844 |
+| `pll_hdmi` | -0.608 | -0.518 | -0.472 |
+| `pll_audio` | +31.243 | +32.227 | +30.352 |
+| `h2f_user0_clk` | +2.921 | +1.675 | +3.181 |
+| `FPGA_CLK1_50` | +5.374 | +5.134 | +5.340 |
+| `FPGA_CLK2_50` | +10.625 | +8.937 | +9.810 |
+| `FPGA_CLK3_50` | +18.315 | +17.831 | +17.032 |
+
+`raster_engine` setup is closed: its worst path is now `bx[7]` to
+`bbox_x1[6]` at +0.074 ns, and a 2,000-path report has no violation. The
+5,000 worst `emu` paths hold no `raster_engine` endpoint; the worst is
+`arm9_core` `insn[25]` to `pw_val[27]~DUPLICATE` at -6.844 ns, and the
+5,000-path report ends at -5.791 ns. Overall setup still fails on `emu`
+and `pll_hdmi`. The new row in `fits.csv` is `nds-3d-close-pipe-s2`.
