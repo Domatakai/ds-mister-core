@@ -6403,3 +6403,51 @@ scratch copy of the shared 3D-in map; all reports are in the scratch trees
 `NDS.fit.rpt` but no `NDS.sta.summary`, and they are not in `fits.csv`, so
 `area_audit.py` lists their rows as `no report` even though each count above
 matches its fit report.
+
+### Two design cuts on the 3D-in all-off tree (2026-12-18)
+
+Two cuts were fitted at seed 2 on scratch copies of the 3D-in all-off
+tree (`NDS_NO_3D` absent, P, D and R off). Neither cut is in the
+repository RTL: both changes live only in the scratch trees `cand-audio`
+and `cand-nodepth` under `%TEMP%`. The first cut silences the audio
+path: it replaces the sample clock, filter, DC blockers and mixers in
+`audio_out` with zero outputs, so the I2S, SPDIF and sigma-delta blocks
+stay and carry zero. The second cut adds the raster depth-test removal,
+so triangles draw in submission order. The uncut tree fails fit at seed
+2 (4,278 LABs), so there is no uncut slack to compare.
+
+| cut | LABs | ALMs | regs | `emu` setup | TNS | `pll_hdmi` | worst hold |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| audio only (`nds-3d-audio-s2`) | 4,190 | 41,387 | 40,665 | -23.270 | -183,010.548 | -0.531 | +0.188 |
+| audio + depth test (`nds-3d-audio-nodepth-s2`) | 4,183 | 40,774 | 40,067 | -8.255 | -62,278.272 | -0.608 | +0.218 |
+
+Setup slack per clock, in ns:
+
+| clock | audio only | audio + depth test |
+|---|---:|---:|
+| `emu` | -23.270 | -8.255 |
+| `pll_hdmi` | -0.531 | -0.608 |
+| `pll_audio` | +30.188 | +31.243 |
+| `h2f_user0_clk` | +2.808 | +2.921 |
+| `FPGA_CLK1_50` | +6.093 | +5.374 |
+| `FPGA_CLK2_50` | +8.886 | +10.625 |
+| `FPGA_CLK3_50` | +17.305 | +18.315 |
+
+Hold slack per clock, in ns:
+
+| clock | audio only | audio + depth test |
+|---|---:|---:|
+| `emu` | +0.246 | +0.239 |
+| `pll_hdmi` | +0.188 | +0.218 |
+| `pll_audio` | +0.432 | +0.334 |
+| `h2f_user0_clk` | +0.405 | +0.314 |
+| `FPGA_CLK1_50` | +0.281 | +0.283 |
+| `FPGA_CLK2_50` | +0.339 | +0.346 |
+| `FPGA_CLK3_50` | +0.523 | +0.527 |
+
+Both cuts fit: audio only leaves 1 LAB spare, the combined cut leaves 8.
+Both fail setup on `emu` and `pll_hdmi`, and hold is positive in every
+clock. Audio only uses 7 more LABs and 613 more ALMs than the combined
+cut, and its `emu` setup is 15.015 ns worse. The rows in `fits.csv` are
+`nds-3d-audio-s2` and `nds-3d-audio-nodepth-s2`; the `rbf` column is
+blank because `quartus_fit` alone wrote no bitstream.
