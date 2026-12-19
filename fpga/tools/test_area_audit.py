@@ -63,7 +63,7 @@ HDMI = ("pll_hdmi|pll_hdmi_inst|altera_pll_i|cyclonev_pll|"
 def fit(dirpath, labs="4,125", alms="37,668", regs="33,043", setup="-8.907",
         tns="-44808.642", hold="0.250", other_hold="0.160", hdmi="-0.064",
         rbf=3695232, seed="2", tds="OFF", effort="8.0", procs="ALL",
-        retiming="ON"):
+        retiming="ON", p="ON", d="ON"):
     """A build directory with the four files the audit reads."""
     out = os.path.join(dirpath, "output_files")
     os.makedirs(out)
@@ -87,8 +87,12 @@ def fit(dirpath, labs="4,125", alms="37,668", regs="33,043", setup="-8.907",
          "set_global_assignment -name NUM_PARALLEL_PROCESSORS %s\n"
          "set_global_assignment -name PHYSICAL_SYNTHESIS_"
          "REGISTER_RETIMING %s\n"
+         "set_global_assignment -name PHYSICAL_SYNTHESIS_"
+         "COMBO_LOGIC %s\n"
+         "set_global_assignment -name PHYSICAL_SYNTHESIS_"
+         "REGISTER_DUPLICATION %s\n"
          % (seed, tds, effort, procs,
-            retiming)).replace(chr(10), EOL).encode("utf-8"))
+            retiming, p, d)).replace(chr(10), EOL).encode("utf-8"))
     return dirpath
 
 
@@ -120,7 +124,7 @@ def audit(root, doc="AREA.md", builds="fits", ledger="reports/fits.csv"):
 
 
 def write_qsf(root, name, seed="2", tds="OFF", effort="8.0", procs="ALL",
-              retiming="ON"):
+              retiming="ON", p="ON", d="ON"):
     return write(root, name,
                  "set_global_assignment -name SEED %s\n"
                  "set_global_assignment -name "
@@ -129,7 +133,11 @@ def write_qsf(root, name, seed="2", tds="OFF", effort="8.0", procs="ALL",
                  "set_global_assignment -name NUM_PARALLEL_PROCESSORS %s\n"
                  "set_global_assignment -name PHYSICAL_SYNTHESIS_"
                  "REGISTER_RETIMING %s\n"
-                 % (seed, tds, effort, procs, retiming))
+                 "set_global_assignment -name PHYSICAL_SYNTHESIS_"
+                 "COMBO_LOGIC %s\n"
+                 "set_global_assignment -name PHYSICAL_SYNTHESIS_"
+                 "REGISTER_DUPLICATION %s\n"
+                 % (seed, tds, effort, procs, retiming, p, d))
 
 
 def shipped(root, folder="fits/shipped", doc="AREA.md"):
@@ -505,7 +513,11 @@ def main():
           "set_global_assignment -name PLACEMENT_EFFORT_MULTIPLIER 8.0\n"
           "set_global_assignment -name NUM_PARALLEL_PROCESSORS ALL\n"
           "set_global_assignment -name PHYSICAL_SYNTHESIS_"
-          "REGISTER_RETIMING ON\n")
+          "REGISTER_RETIMING ON\n"
+          "set_global_assignment -name PHYSICAL_SYNTHESIS_"
+          "COMBO_LOGIC ON\n"
+          "set_global_assignment -name PHYSICAL_SYNTHESIS_"
+          "REGISTER_DUPLICATION ON\n")
     run(root, "--record", one, "--ledger", "reports/fits.csv")
     run(root, "--record", two, "--ledger", "reports/fits.csv")
     rows = ledger_of(root)
@@ -597,6 +609,47 @@ def main():
                   "--ledger", "reports/fits.csv")
     check("--paths on a directory with no fit is an error",
           rc == 2 and "no finished fit" in out, out)
+
+    root = new()
+    build = fit(os.path.join(root, "fits", "nds-p-off"), p="OFF", d="ON")
+    write_qsf(root, "qsf/NDS.qsf", p="ON", d="ON")
+    write(root, "AREA.md", document(SHIPPED_ROW, header=SHIPPED_HEAD))
+    rc, out = run(root, "--record", build, "--ledger", "reports/fits.csv")
+    check("a fit records the P and D switches it was built with",
+          rc == 0 and "p off" in out and "d on" in out, out)
+    row = ledger_of(root)[0]
+    check("the P and D columns carry the .qsf values",
+          row["p"] == "off" and row["d"] == "on"
+          and row["status"] == "ok", row)
+    rc, out = shipped(root, folder="qsf")
+    check("a P-off fit is not the shipped setting",
+          rc == 1 and "p on" in out, out)
+
+    root = new()
+    write(root, "fits/failed/output_files/NDS.fit.rpt",
+          "Fitter Status : Failed\n"
+          "; Logic utilization (in ALMs)     ; 42,325 / 41,910 ( 101 % ) ;\n"
+          "; Total registers ; 39976 ;\n"
+          "Error (170012): Fitter requires 4282 LABs to implement the "
+          "design, but the device contains only 4191 LABs\n")
+    write_qsf(root, "fits/failed/NDS.qsf", seed="1", p="OFF", d="OFF")
+    rc, out = run(root, "--record", os.path.join(root, "fits", "failed"),
+                  "--ledger", "reports/fits.csv")
+    check("--record archives a failed fit",
+          rc == 0 and "4282 LABs" in out and "status failed" in out, out)
+    row = ledger_of(root)[0]
+    check("the failed row carries its counts and blank slacks",
+          row["status"] == "failed" and row["labs"] == "4282"
+          and row["alms"] == "42325" and row["regs"] == "39976"
+          and row["setup"] == "" and row["rbf"] == "", row)
+    write(root, "AREA.md",
+          document(("4,282", "42,325"),
+                   header=["LABs needed", "ALMs needed"]))
+    empty = os.path.join(root, "empty")
+    os.makedirs(empty)
+    rc, out = audit(root, builds="empty")
+    check("a failed fit's row matches the archived ledger",
+          rc == 0 and "matched: 1" in out and "no report: 0" in out, out)
 
     return cases.finish("test_area_audit")
 

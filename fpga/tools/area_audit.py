@@ -73,6 +73,18 @@ processor setting the row does not name from one made with any other. A
 pair fitted at four processors and the release fitted at `ALL` are then
 two trees, which is what they are: the shipped-row check accepts neither
 as evidence for the other.
+
+The same holds for the two other physical-synthesis switches, `p`
+(`PHYSICAL_SYNTHESIS_COMBO_LOGIC`) and `d`
+(`PHYSICAL_SYNTHESIS_REGISTER_DUPLICATION`). Rows written before those
+columns existed carry `on`, which is what `NDS.qsf` has always set; the six
+setting-trial rows carry their own build's answer.
+
+A fit that stopped before TimeQuest wrote its summary is recorded with
+`status` `failed`, the LAB, ALM and register counts the fitter reported,
+and blank slack and bitstream columns. That keeps a failed seed sweep in
+the ledger, where `--builds` can never see it, and lets the audit match its
+row without inventing slacks that do not exist.
 """
 
 import argparse
@@ -101,7 +113,8 @@ SLACKS = ("setup", "tns", "hold", "glhold", "hdmi")
 PATHS = ("path_from", "path_to", "path_skew", "path_data",
          "path_count", "path_depth")
 LEDGER_HEADER = (["label", "tree", "seed", "tds", "effort", "procs",
-                  "retiming"] + list(COUNTS) + list(SLACKS) + list(PATHS))
+                  "retiming", "p", "d", "status"] + list(COUNTS)
+                 + list(SLACKS) + list(PATHS))
 
 
 def number(text):
@@ -167,6 +180,39 @@ def build_metrics(directory):
         "glhold": min(holds) if holds else None,
         "hdmi": slack(sta, "Setup", "pll_hdmi"),
         "rbf": os.path.getsize(rbf) if os.path.isfile(rbf) else None,
+    }
+
+
+def failed_metrics(directory):
+    """Counts from a fit that stopped on the device's LAB limit.
+
+    A failed fit has `NDS.fit.rpt` and no timing summary. The fitter's
+    Error (170012) names the LABs it needs; the summary table beside it
+    carries the ALM and register counts. Nothing else is a finish, so a
+    directory without that error still returns None.
+    """
+    out = os.path.join(directory, "output_files")
+    fit = os.path.join(out, "NDS.fit.rpt")
+    if not os.path.isfile(fit):
+        return None
+    text = read(fit)
+    error = re.search(
+        r"Error \(170012\): Fitter requires\s+([\d,]+)\s+LABs", text)
+    if not error:
+        return None
+    alms = re.search(
+        r"Logic utilization \(in ALMs\)\s*;\s*([\d,]+)\s*/", text)
+    regs = re.search(r"; Total registers\s*;\s*([\d,]+)", text)
+    return {
+        "labs": number(error.group(1)),
+        "alms": number(alms.group(1)) if alms else None,
+        "regs": number(regs.group(1)) if regs else None,
+        "rbf": None,
+        "setup": None,
+        "tns": None,
+        "hold": None,
+        "glhold": None,
+        "hdmi": None,
     }
 
 
@@ -380,6 +426,12 @@ def qsf_retiming(qsf):
     return value if value in ("on", "off") else ""
 
 
+def qsf_switch(qsf, name):
+    """`on`, `off`, or empty for one physical-synthesis assignment."""
+    value = qsf_value(qsf, name).lower()
+    return value if value in ("on", "off") else ""
+
+
 METRIC_KEYS = COUNTS + SLACKS
 
 
@@ -402,8 +454,12 @@ def same_capture(entry, rows):
 def record(directory, ledger, label, allow_duplicate=False):
     """Append one finished fit to the ledger, replacing any earlier line."""
     metrics = build_metrics(directory)
+    status = "ok"
     if metrics is None:
-        sys.stderr.write("no finished fit in %s:"
+        metrics = failed_metrics(directory)
+        status = "failed"
+    if metrics is None:
+        sys.stderr.write("no finished fit in %s (and no failed fit either):"
               " needs output_files/NDS.fit.rpt\n"
                          "and output_files/NDS.sta.summary\n" % directory)
         return 2
@@ -415,7 +471,10 @@ def record(directory, ledger, label, allow_duplicate=False):
                  else "off"),
              "effort": qsf_value(qsf, "PLACEMENT_EFFORT_MULTIPLIER"),
              "procs": qsf_value(qsf, "NUM_PARALLEL_PROCESSORS"),
-             "retiming": qsf_retiming(qsf)}
+             "retiming": qsf_retiming(qsf),
+             "p": qsf_switch(qsf, "PHYSICAL_SYNTHESIS_COMBO_LOGIC"),
+             "d": qsf_switch(qsf, "PHYSICAL_SYNTHESIS_REGISTER_DUPLICATION"),
+             "status": status}
     entry["tree"] = tree_id(directory)
     for key in COUNTS:
         value = metrics.get(key)
@@ -443,11 +502,13 @@ def record(directory, ledger, label, allow_duplicate=False):
     rows.append(entry)
     write_ledger(ledger, rows)
     print("recorded %s: %s LABs, %s setup, %s pll_hdmi, %s bytes "
-          "(seed %s, tds %s, effort %s, procs %s, retiming %s, tree %s)"
+          "(seed %s, tds %s, effort %s, procs %s, retiming %s, p %s, "
+          "d %s, status %s, tree %s)"
           % (entry["label"], entry["labs"], entry["setup"], entry["hdmi"],
              entry["rbf"], entry["seed"] or "?", entry["tds"],
              entry["effort"] or "?", entry["procs"] or "?",
-             entry["retiming"] or "?", entry["tree"]))
+             entry["retiming"] or "?", entry["p"] or "?",
+             entry["d"] or "?", entry["status"], entry["tree"]))
     return 0
 
 
@@ -512,9 +573,13 @@ def bind_tree(root, ledger):
         # the settings come from the build that is still here, which is the
         # only place they can come from: a filled-in column is not evidence
         qsf = os.path.join(directory, "NDS.qsf")
+        dup = "PHYSICAL_SYNTHESIS_REGISTER_DUPLICATION"
         for key, setting in (("retiming", qsf_retiming(qsf)),
                              ("procs", qsf_value(
-                                 qsf, "NUM_PARALLEL_PROCESSORS"))):
+                                 qsf, "NUM_PARALLEL_PROCESSORS")),
+                             ("p", qsf_switch(
+                                 qsf, "PHYSICAL_SYNTHESIS_COMBO_LOGIC")),
+                             ("d", qsf_switch(qsf, dup))):
             if row[key] != setting:
                 row[key] = setting
                 bound.append((row["label"], tree))
@@ -542,7 +607,10 @@ def shipped_settings(folder):
             "tds": "on" if synthesis == "on" else "off",
             "effort": qsf_value(qsf, "PLACEMENT_EFFORT_MULTIPLIER"),
             "procs": qsf_value(qsf, "NUM_PARALLEL_PROCESSORS"),
-            "retiming": qsf_retiming(qsf)}
+            "retiming": qsf_retiming(qsf),
+            "p": qsf_switch(qsf, "PHYSICAL_SYNTHESIS_COMBO_LOGIC"),
+            "d": qsf_switch(qsf,
+                            "PHYSICAL_SYNTHESIS_REGISTER_DUPLICATION")}
 
 
 # The date the red confirmation was recorded as this release's exception,
@@ -616,15 +684,18 @@ def check_shipped(document, ledger, folder):
                 and row["tds"] == settings["tds"]
                 and row["effort"] == settings["effort"]
                 and row["procs"] == settings["procs"]
-                and row["retiming"] == settings["retiming"]]
+                and row["retiming"] == settings["retiming"]
+                and row["p"] == settings["p"]
+                and row["d"] == settings["d"]]
     if not matching:
         sys.stderr.write("no archived fit with seed %s, timing-driven"
               " synthesis "
-                         "%s, effort %s, processors %s, retiming %s: record "
-                         "one, or fix %s\n"
+                         "%s, effort %s, processors %s, retiming %s, p %s, "
+                         "d %s: record one, or fix %s\n"
                          % (settings["seed"], settings["tds"],
                             settings["effort"], settings["procs"] or "?",
-                            settings["retiming"] or "?", qsf))
+                            settings["retiming"] or "?",
+                            settings["p"] or "?", settings["d"] or "?", qsf))
         return 1
     # A row is evidence for one tree. The settings identify the build; the
     # fingerprint says what it was a build of, and a fit of another tree can

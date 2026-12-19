@@ -1700,11 +1700,16 @@ not contradicted. A build directory named after a ledger label replaces
 that row's figures, which can retire tables that quote them, so the
 summary prints a `shadows` count and names each one.
 
-`--record <build>` writes one ledger line per finished fit -- counts, slacks,
-bitstream size and the seed, timing-driven synthesis, placement effort and
-`PHYSICAL_SYNTHESIS_REGISTER_RETIMING` state that produced them -- and
-`build.bat` calls it after a successful flow. That
-is what keeps a figure checkable after the `output_files` folder is reused:
+`--record <build>` writes one ledger line per fit -- counts, slacks,
+bitstream size and the seed, timing-driven synthesis, placement effort,
+`PHYSICAL_SYNTHESIS_REGISTER_RETIMING`,
+`PHYSICAL_SYNTHESIS_COMBO_LOGIC` (`p`) and
+`PHYSICAL_SYNTHESIS_REGISTER_DUPLICATION` (`d`) state that produced them --
+and `build.bat` calls it after a successful flow. A fit that stops on the
+device's LAB limit still records its fitter counts with `status` `failed`
+and blank slack columns, so a failed seed sweep can stay in the ledger
+when its report directory is gone. That is what keeps a figure checkable
+after the `output_files` folder is reused:
 `python fpga/tools/area_audit.py --record %TEMP%\nds-my-build` is the same
 thing by hand. `test_area_audit.py` runs its cases in the preflight gate.
 

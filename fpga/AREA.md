@@ -6299,7 +6299,7 @@ row's `tree` and refuses with both ids when they differ, before it reads a
 report, so the message names the two trees rather than only refusing. A
 row recorded before the column existed is not guarded, because there is
 nothing to compare it with. One case in `test_area_audit.py` covers it,
-51 in all.
+60 in all.
 
 ### The three performance settings, priced on the release tree (2026-12-18)
 
@@ -6314,7 +6314,10 @@ off, seed 4, one shared map -- fit and route and can be timed. Only
 `quartus_fit` and timed with `quartus_sta`; `quartus_fit` alone writes no
 rbf, so the `rbf` column of these rows is blank. The rows in `fits.csv` are
 `nds-p-off`, `nds-d-off`, `nds-r-off`, `nds-pd-off`, `nds-pr-off` and
-`nds-dr-off`.
+`nds-dr-off`; the ledger's `p` and `d` columns record each row's
+`PHYSICAL_SYNTHESIS_COMBO_LOGIC` and
+`PHYSICAL_SYNTHESIS_REGISTER_DUPLICATION` setting, and these six carry the
+states from their builds.
 
 | settings off | LABs | delta | ALMs | regs | `emu` setup | `pll_hdmi` | worst hold |
 |---|---:|---:|---:|---:|---:|---:|---:|
@@ -6400,9 +6403,10 @@ seed, seed 2, is still 87 LABs over the device limit. Each was fitted with
 `quartus_fit --read_settings_files=on --write_settings_files=off` on a
 scratch copy of the shared 3D-in map; all reports are in the scratch trees
 `nds-3d-s1` to `nds-3d-s7` and `nds-3d-alloff` (seed 4). These fits write
-`NDS.fit.rpt` but no `NDS.sta.summary`, and they are not in `fits.csv`, so
-`area_audit.py` lists their rows as `no report` even though each count above
-matches its fit report.
+`NDS.fit.rpt` but no `NDS.sta.summary`. On 2026-12-19 they were archived in
+`fits.csv` as `nds-3d-s1` to `nds-3d-s7` (seed 4 from `nds-3d-alloff`)
+with `status` `failed`, the counts above and blank slack columns, so
+`area_audit.py` matches all seven rows from the ledger.
 
 ### Two design cuts on the 3D-in all-off tree (2026-12-18)
 
@@ -6451,3 +6455,47 @@ clock. Audio only uses 7 more LABs and 613 more ALMs than the combined
 cut, and its `emu` setup is 15.015 ns worse. The rows in `fits.csv` are
 `nds-3d-audio-s2` and `nds-3d-audio-nodepth-s2`; the `rbf` column is
 blank because `quartus_fit` alone wrote no bitstream.
+
+### A setup timing attempt on the combined cut (2026-12-19)
+
+A third attempt ran on a scratch copy `cand-close` of the combined cut
+(`NDS_NO_3D` absent, P, D and R off, seed 2), again outside the repository
+RTL. It applies `docs/ladder.patch` to `sys/ascal.vhd`, `sys/osd.v` and
+`sys/sys_top.v` (output-stage split and copy, registered OSD compare and
+OSD input registers) and adds a second multiplier pipeline stage in
+`rtl/video/geometry_engine.sv` for states `C_VTX`, `C_MMUL`, `C_SCALE` and
+`C_TRANS`; `C_MAC` and the viewport states keep the combinational product.
+`tb_geometry_engine` and `tb_3d_path` pass; vertex latency is 152 clocks
+against the 200-clock limit.
+
+Map, fit and TimeQuest all run to completion. The fit uses 4,187 of 4,191
+LABs (4 spare), 40,818 ALMs, 40,293 registers and 84 DSP blocks; the map
+estimate is 40,892 ALMs and 84 DSPs (40,889 and 78 on the cut alone).
+
+| attempt | LABs | ALMs | regs | `emu` setup | TNS | `pll_hdmi` | worst hold |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `nds-3d-close-s2` | 4,187 | 40,818 | 40,293 | -7.437 | -55,817.210 | -0.518 | +0.244 |
+
+Setup slack per clock, in ns:
+
+| clock | combined cut | `nds-3d-close-s2` |
+|---|---:|---:|
+| `emu` | -8.255 | -7.437 |
+| `pll_hdmi` | -0.608 | -0.518 |
+| `pll_audio` | +31.243 | +32.227 |
+| `h2f_user0_clk` | +2.921 | +1.675 |
+| `FPGA_CLK1_50` | +5.374 | +5.134 |
+| `FPGA_CLK2_50` | +10.625 | +8.937 |
+| `FPGA_CLK3_50` | +18.315 | +17.831 |
+
+Setup is not closed. `emu` improves by 0.818 ns and its TNS by
+6,461.062 ns; `pll_hdmi` improves by 0.090 ns and its TNS from -29.228
+to -3.633. Worst hold is +0.244 ns on `pll_hdmi` (was +0.218). The worst
+`emu` path is now `raster_engine` `ay[6]` to `by[15]` at -7.437 ns (11
+logic levels, 21.535 ns data delay). A 5,000-path report is entirely
+violated and ends at -6.274 ns: 4,572 pairs end in `raster_engine`, 427 in
+`arm9_core` and 1 in `geometry_engine` (worst -6.331 ns). On `pll_hdmi`,
+95 of the 500 reported paths fail across 12 destination nodes, worst
+`ascal` `o_vpix_inner[1].g[6]` to `o_poly_lum[1]` at -0.518 ns; the
+`osd_en` pair is -0.076 ns. The row in `fits.csv` is `nds-3d-close-s2`;
+its `rbf` column is blank because `quartus_fit` alone wrote no bitstream.
