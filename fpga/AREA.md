@@ -6761,3 +6761,63 @@ with 60 of 2,000 violated; its worst path is `e2[20]` to
 `cx[12]~DUPLICATE`. Overall setup still fails on `emu`, `pll_hdmi` and
 `raster_engine`. The row in `fits.csv` is
 `nds-3d-close-pipe-dp-mac-mul-s2`.
+
+### A registered-snoop attempt on the combined cut (2026-12-20)
+
+A further scratch attempt ran on `cand-pipe2-dp-mac-mul-snoop`, a copy of
+`cand-pipe2-dp-mac-mul` with the SWI write snoop in `arm9_core` registered.
+The repository RTL is unchanged: this change exists only in the scratch
+tree under `%TEMP%`. `swi_sn` and `swi_sn_addr` capture the BIOS write
+completion and its address, and `sn_wr` and `sn_addr` use them one cycle
+later. This cuts the TCM `c_ready`/`bus_ready` path into the cache tag
+maintenance port. The SWI snoop now lands one cycle later.
+
+The ARM9 benches pass: `tb_arm9` 161 checks with 0 failures (553 bus
+reads against the README's 563, because of the extra cycle), `tb_arm9_tcm`
+20 checks, `tb_arm9_coherence` 7, `tb_arm9_snoop_cost` 7 and
+`tb_arm9_cp15` 45.
+
+Map, fit and TimeQuest all run to completion at seed 2. The fit uses
+4,191 of 4,191 LABs (0 spare), 40,919 ALMs, 40,522 registers, 67 DSP
+blocks and 2,645,039 block memory bits. The fit writes no bitstream, so
+the `rbf` column is blank.
+
+| attempt | LABs | ALMs | regs | `emu` setup | TNS | `pll_hdmi` | worst hold |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `nds-3d-close-pipe-dp-mac-mul-s2` | 4,191 | 40,927 | 40,596 | -5.137 | -37,608.261 | -0.160 | +0.247 |
+| `nds-3d-close-pipe-dp-mac-mul-snoop-s2` | 4,191 | 40,919 | 40,522 | -5.166 | -30,423.786 | +0.041 | +0.250 |
+
+Setup slack per clock, in ns:
+
+| clock | multiply pipeline | registered snoop |
+|---|---:|---:|
+| `emu` | -5.137 | -5.166 |
+| `pll_hdmi` | -0.160 | +0.041 |
+| `pll_audio` | +30.826 | +32.012 |
+| `h2f_user0_clk` | +2.169 | +2.718 |
+| `FPGA_CLK1_50` | +5.892 | +6.618 |
+| `FPGA_CLK2_50` | +7.250 | +11.299 |
+| `FPGA_CLK3_50` | +18.511 | +18.712 |
+
+The requested path is closed: `cp9_itcm` and `i_cache_tag t3[23][10]` do
+not appear in the 5,000 worst `emu` paths, whose last slack is -3.293 ns.
+The worst `i_cache_tag` path is now -4.537 ns from `main_bus snoop_wr`.
+
+`emu` TNS improves from -37,608.261 ns to -30,423.786 ns, 7,184.475 ns
+better, but slack is -5.166 ns, 0.029 ns worse because a new worst path
+appears: `arm7_core` `regs[14][2]` to `z` at -5.166 ns. Next come
+`arm7_core` `insn[0]~DUPLICATE` to `n` at -5.060 ns and `main_bus`
+`snoop_wr` to `arm9_core` `bus_addr[4]`, `bus_addr[2]` and `bus_addr[6]`
+at -4.973 ns.
+
+`pll_hdmi` closes: setup is +0.041 ns with TNS 0.000 ns, 0 of the 500
+reported paths violated (was -0.160 ns). Its worst path is `ascal`
+`o_v_poly_t.g1[14]` to `o_v_poly_pix.g[3]`.
+
+`raster_engine` regresses from -0.553 ns with 60 of 2,000 paths violated
+to -1.060 ns with 79 of 2,000 violated, 0.507 ns worse. Its worst path is
+`ay[2]` to `bbox_y1[2]`. Worst hold is +0.250 ns on `emu` (was
++0.247 ns); `pll_hdmi` hold is +0.261 ns (was +0.258 ns).
+
+Overall setup now fails on `emu` and `raster_engine`; `pll_hdmi` passes.
+The row in `fits.csv` is `nds-3d-close-pipe-dp-mac-mul-snoop-s2`.
