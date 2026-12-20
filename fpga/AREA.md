@@ -6942,3 +6942,66 @@ path is `by[13]~DUPLICATE` to `bbox_y0[0]`. Worst hold is +0.245 ns on
 
 Overall setup now fails on `emu` and `pll_hdmi`; `raster_engine` passes.
 The row in `fits.csv` is `cand-pipe2-dp-mac-mul-snoop-dp7-rd`.
+
+### An MSR split on the combined cut (2026-12-20)
+
+A further scratch attempt ran on `cand-pipe2-dp-mac-mul-snoop-dp7-rd-msr`,
+a copy of `cand-pipe2-dp-mac-mul-snoop-dp7-rd` with ARM9 `MSR` split over
+two cycles. The repository RTL is unchanged: this change exists only in
+the scratch tree under `%TEMP%`. `S_EXEC` captures the `MSR` value, mask
+and SPSR bit in `psr_val`, `psr_mask` and `psr_spsr`, and `S_DP` runs
+`psr_write` next cycle when `psr_pend` is set. The `tb_arm9` bench passes
+with 161 checks and 0 failures (553 bus reads).
+
+Map, fit and TimeQuest all run to completion at seed 2. The fit uses
+4,190 of 4,191 LABs (1 spare), 39,876 ALMs, 40,729 registers, 69 DSP
+blocks and 2,645,039 block memory bits. The fit writes no bitstream, so
+the `rbf` column is blank.
+
+| attempt | LABs | ALMs | regs | `emu` setup | TNS | `pll_hdmi` | worst hold |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `cand-pipe2-dp-mac-mul-snoop-dp7-rd` | 4,191 | 39,788 | 40,804 | -3.885 | -19,589.339 | -0.319 | +0.245 |
+| `cand-pipe2-dp-mac-mul-snoop-dp7-rd-msr` | 4,190 | 39,876 | 40,729 | -3.878 | -20,181.725 | -0.180 | +0.247 |
+
+Setup slack per clock, in ns:
+
+| clock | sprite write split | MSR split |
+|---|---:|---:|
+| `emu` | -3.885 | -3.878 |
+| `pll_hdmi` | -0.319 | -0.180 |
+| `pll_audio` | +30.104 | +31.791 |
+| `h2f_user0_clk` | +2.298 | +2.263 |
+| `FPGA_CLK1_50` | +6.331 | +6.538 |
+| `FPGA_CLK2_50` | +8.130 | +8.450 |
+| `FPGA_CLK3_50` | +17.219 | +18.300 |
+
+The requested path is closed: `arm9_core insn[15]` to `regs[11][14]` and
+all ARM9 paths to `regs[11][14]` do not appear in the 5,000 worst `emu`
+paths, whose last slack is -2.455 ns. The old -3.885 ns path is at least
+1.430 ns better; the only `regs[11][14]` paths left are ARM7 ones. The
+worst ARM9 path to any `regs[11][14]` is gone; the worst ARM9 path to a
+register is now `cp9_itcm[5]` to `regs[1][29]` at -2.925 ns.
+
+`emu` setup is -3.878 ns, 0.007 ns better than the sprite write split,
+but TNS is -20,181.725 ns, 592.386 ns worse than -19,589.339 ns. New
+worst `emu` paths are `cp15_c7[7]` to `arm9_cache_tag d_cache_tag`
+`t1[14][3]` (and eight other `t1[14]` bits) at -3.878 ns, `insn[26]` to
+`ml_b[10]` at -3.858 ns, `cp15_c7[7]` to `d_cache_tag t1[10][2]` (and
+other `t1[10]` bits) at -3.825 ns, `cp15_c7[7]` to the `d_cache_data`
+RAM write port at -3.796 ns and `insn[26]` to `ml_b[7]` at -3.794 ns.
+
+`pll_hdmi` improves from -0.319 ns with TNS -1.805 ns and 23 of 500 paths
+violated to -0.180 ns with TNS -0.953 ns and 46 of 500 violated: 0.139 ns
+and 0.852 ns better on the worst path and TNS, but 23 more paths violate.
+Its worst path is `osd_hcnt[1]` to `osd_de[0]`, then `ascal`
+`o_vpix_inner[1].g[0]` to `o_poly_lum[0]` at -0.172 ns.
+
+`raster_engine` stays closed but its margin falls from +0.863 ns to
++0.006 ns with 0 of 2,000 paths violated (was 0 of 2,000), 0.857 ns
+worse. Its worst path is still `by[13]~DUPLICATE` to `bbox_y0[0]`. Worst
+hold is +0.247 ns on `emu` (was +0.245 ns on `emu`); `pll_hdmi` hold is
++0.261 ns.
+
+Overall setup now fails on `emu` and `pll_hdmi`; `raster_engine` passes
+with almost no margin. The row in `fits.csv` is
+`cand-pipe2-dp-mac-mul-snoop-dp7-rd-msr`.

@@ -1,5 +1,6 @@
 label,tree,seed,tds,effort,procs,retiming,p,d,status,labs,alms,regs,rbf,setup,tns,hold,glhold,hdmi,path_from,path_to,path_skew,path_data,path_count,path_depth
 cand-pipe2-dp-mac-mul-snoop-dp7-rd,80efe63a5ff3,2,off,8.0,ALL,off,off,off,ok,4191,39788,40804,,-3.885,-19589.339,0.245,0.245,-0.319,,,,,,
+cand-pipe2-dp-mac-mul-snoop-dp7-rd-msr,5ce92a25d20b,2,off,8.0,ALL,off,off,off,ok,4190,39876,40729,,-3.878,-20181.725,0.247,0.247,-0.180,,,,,,
 fpga,9a1d40beccca,4,off,8.0,ALL,on,on,on,ok,4191,40283,38144,4037796,-5.300,-37641.902,0.244,0.200,0.038,,,,,,
 nds-3d-audio-nodepth-s2,05d8d7be59d7,2,off,8.0,ALL,off,off,off,ok,4183,40774,40067,,-8.255,-62278.272,0.239,0.218,-0.608,,,,,,
 nds-3d-audio-s2,a649660a3b64,2,off,8.0,ALL,off,off,off,ok,4190,41387,40665,,-23.270,-183010.548,0.246,0.188,-0.531,,,,,,
