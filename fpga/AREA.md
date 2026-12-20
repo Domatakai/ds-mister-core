@@ -6879,3 +6879,66 @@ Worst hold is +0.177 ns on `h2f_user0_clk` (was +0.250 ns on `emu`);
 
 Overall setup now fails on `emu` and `pll_hdmi`; `raster_engine` passes.
 The row in `fits.csv` is `nds-3d-close-pipe-dp-mac-mul-snoop-dp7-s2`.
+
+### A sprite pixel-write split on the combined cut (2026-12-20)
+
+A further scratch attempt ran on `cand-pipe2-dp-mac-mul-snoop-dp7-rd`, a
+copy of `cand-pipe2-dp-mac-mul-snoop-dp7` with the 2D sprite pixel write
+split over two cycles. The repository RTL is unchanged: this change
+exists only in the scratch tree under `%TEMP%`. `S_SPIXC` captures the
+pixel address, priority and colour in `spx_xs`, `spx_np` and `spx_colr`
+and a new state `S_SPIXW` (5'd29) runs `write_px` and advances the pixel.
+The `tb_renderer_2d` bench passes; its line fetch is 1,055 clocks
+(BG 425, OBJ 346, merge 284) with 35 VRAM grants and 100 beats.
+
+Map, fit and TimeQuest all run to completion at seed 2. The fit uses
+4,191 of 4,191 LABs (0 spare), 39,788 ALMs, 40,804 registers, 69 DSP
+blocks and 2,645,039 block memory bits. The fit writes no bitstream, so
+the `rbf` column is blank.
+
+| attempt | LABs | ALMs | regs | `emu` setup | TNS | `pll_hdmi` | worst hold |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `nds-3d-close-pipe-dp-mac-mul-snoop-dp7-s2` | 4,191 | 39,990 | 40,655 | -4.211 | -26,087.230 | -0.777 | +0.177 |
+| `cand-pipe2-dp-mac-mul-snoop-dp7-rd` | 4,191 | 39,788 | 40,804 | -3.885 | -19,589.339 | -0.319 | +0.245 |
+
+Setup slack per clock, in ns:
+
+| clock | dp7 | sprite write split |
+|---|---:|---:|
+| `emu` | -4.211 | -3.885 |
+| `pll_hdmi` | -0.777 | -0.319 |
+| `pll_audio` | +30.392 | +30.104 |
+| `h2f_user0_clk` | +3.200 | +2.298 |
+| `FPGA_CLK1_50` | +5.614 | +6.331 |
+| `FPGA_CLK2_50` | +10.702 | +8.130 |
+| `FPGA_CLK3_50` | +17.178 | +17.219 |
+
+The requested path is closed: `renderer_2d s_bpp8` does not appear in the
+5,000 worst `emu` paths, whose last slack is -2.513 ns. The old endpoint
+`wbank~2609` is now -2.585 ns from `lk[0]`, at least 1.626 ns better than
+the old -4.211 ns path; `wbank~2609` is no longer the worst renderer
+endpoint. The worst renderer path is now `lk[0]` to `wbank~3664` at
+-3.504 ns; next come `lk[0]` to `wbank~2992` at -3.503 ns and the two
+`lk[1]~DUPLICATE` paths to the same endpoints at -3.444 and -3.443 ns.
+
+`emu` setup is -3.885 ns, 0.326 ns better than dp7, with TNS
+-19,589.339 ns, 6,497.891 ns better. New worst `emu` paths are
+`arm9_core` `insn[15]` to `regs[11][14]` at -3.885 ns, `insn[13]` to
+`regs[11][14]` at -3.881 ns, `arm7_core` `insn[0]~DUPLICATE` to
+`regs[14][18]` at -3.843 ns, `arm9_core` `insn[14]~DUPLICATE` to
+`regs[11][14]` at -3.816 ns and `arm9_core` `insn[15]` to `regs[10][17]`
+at -3.780 ns.
+
+`pll_hdmi` improves from -0.777 ns with TNS -5.643 ns and 111 of 500
+paths violated to -0.319 ns with TNS -1.805 ns and 23 of 500 violated,
+0.458 ns and 3.838 ns better. Its worst path is `osd` `h_cnt[13]` to
+`osd_en[1]`, then `ascal` `o_vpix_inner[1].r[1]` to `o_poly_lum[7]` at
+-0.241 ns.
+
+`raster_engine` stays closed: setup is +0.863 ns with 0 of 2,000 paths
+violated (was +0.628 ns with 0 violated), 0.235 ns better. Its worst
+path is `by[13]~DUPLICATE` to `bbox_y0[0]`. Worst hold is +0.245 ns on
+`emu` (was +0.177 ns on `h2f_user0_clk`); `pll_hdmi` hold is +0.251 ns.
+
+Overall setup now fails on `emu` and `pll_hdmi`; `raster_engine` passes.
+The row in `fits.csv` is `cand-pipe2-dp-mac-mul-snoop-dp7-rd`.
