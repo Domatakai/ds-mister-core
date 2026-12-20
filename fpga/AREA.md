@@ -6701,3 +6701,63 @@ violated to -1.063 ns with 276 of 2,000 paths violated; its worst path
 is `by[12]~DUPLICATE` to `bbox_y0[0]~DUPLICATE`. Overall setup still
 fails on `emu`, `pll_hdmi` and `raster_engine`. The row in `fits.csv`
 is `nds-3d-close-pipe-dp-mac-s2`.
+
+### A multiply-pipeline attempt on the combined cut (2026-12-20)
+
+A further scratch attempt ran on `cand-pipe2-dp-mac-mul`, a copy of
+`cand-pipe2-dp-mac` with the single-cycle MUL/MLA and media multiplies
+moved into the same registered multiplier pipeline. The repository RTL
+is unchanged: this change exists only in the scratch tree under
+`%TEMP%`. A 2-bit `ml_res` field selects the long, MUL/MLA, half low or
+word-by-half result. `S_EXEC` captures the operands into `ml_a`, `ml_b`,
+`ml_al` and `ml_ah`, `S_ML1` forms the product in `ml_p`, and `S_ML2`
+accumulates and writes through `WREG_P`. The ARM9 bench passes with 161
+checks and 0 failures.
+
+Map, fit and TimeQuest all run to completion at seed 2. The fit uses
+4,191 of 4,191 LABs (0 spare), 40,927 ALMs, 40,596 registers, 67 DSP
+blocks and 2,645,039 block memory bits. The fit writes no bitstream, so
+the `rbf` column is blank.
+
+| attempt | LABs | ALMs | regs | `emu` setup | TNS | `pll_hdmi` | worst hold |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `nds-3d-close-pipe-dp-mac-s2` | 4,188 | 40,806 | 40,519 | -6.298 | -44,181.037 | -0.178 | +0.248 |
+| `nds-3d-close-pipe-dp-mac-mul-s2` | 4,191 | 40,927 | 40,596 | -5.137 | -37,608.261 | -0.160 | +0.247 |
+
+Setup slack per clock, in ns:
+
+| clock | composite pipeline | multiply pipeline |
+|---|---:|---:|
+| `emu` | -6.298 | -5.137 |
+| `pll_hdmi` | -0.178 | -0.160 |
+| `pll_audio` | +30.404 | +30.826 |
+| `h2f_user0_clk` | +2.600 | +2.169 |
+| `FPGA_CLK1_50` | +6.735 | +5.892 |
+| `FPGA_CLK2_50` | +10.107 | +7.250 |
+| `FPGA_CLK3_50` | +18.854 | +18.511 |
+
+The requested path moves. The old `arm9_core` `insn[14]~DUPLICATE` to
+`pw_val[24]` path at -6.298 ns is gone: `pw_val[24]` does not appear in
+the 5,000 worst `emu` paths, whose last slack is -4.239 ns. The old path
+improves by at least 2.059 ns. The worst `insn` to `pw_val` path is now
+`insn[13]~DUPLICATE` to `pw_val[12]` at -4.933 ns, 1.365 ns better than
+the old worst `emu` path. `insn[14]` to `pw_val[12]` is -4.792 ns.
+
+`emu` setup is -5.137 ns, 1.161 ns better than
+`nds-3d-close-pipe-dp-mac-s2`, with TNS -37,608.261 ns, 6,572.776 ns
+better. `pll_hdmi` is -0.160 ns, 0.018 ns better, but its TNS is
+-0.414 ns, 0.060 ns worse than -0.354 ns; 5 of the 500 reported paths
+fail (was 3). Its worst path is `ascal` `o_acpt4[2]` to `o_hpixs.b[5]`.
+Worst hold is +0.247 ns on `emu` (was +0.248 ns); `pll_hdmi` hold is
++0.258 ns (was +0.263 ns).
+
+The worst `emu` path is now `arm9_core` `cp9_itcm[19]` to
+`i_cache_tag` `t3[23][10]` at -5.137 ns; next is
+`bus_addr[12]~DUPLICATE` to the same register at -5.104 ns. The 5,000
+worst `emu` paths include 25 `geometry_engine` paths; the worst is
+`sn[1]~DUPLICATE` to `sxr[26]` at -4.631 ns. `raster_engine` setup
+improves from -1.063 ns with 276 of 2,000 paths violated to -0.553 ns
+with 60 of 2,000 violated; its worst path is `e2[20]` to
+`cx[12]~DUPLICATE`. Overall setup still fails on `emu`, `pll_hdmi` and
+`raster_engine`. The row in `fits.csv` is
+`nds-3d-close-pipe-dp-mac-mul-s2`.
