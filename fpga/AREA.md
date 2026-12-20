@@ -6821,3 +6821,61 @@ to -1.060 ns with 79 of 2,000 violated, 0.507 ns worse. Its worst path is
 
 Overall setup now fails on `emu` and `raster_engine`; `pll_hdmi` passes.
 The row in `fits.csv` is `nds-3d-close-pipe-dp-mac-mul-snoop-s2`.
+
+### An ARM7 data-processing split on the combined cut (2026-12-20)
+
+A further scratch attempt ran on `cand-pipe2-dp-mac-mul-snoop-dp7`, a copy
+of `cand-pipe2-dp-mac-mul-snoop` with ARM7 data processing split over two
+cycles. The repository RTL is unchanged: this change exists only in the
+scratch tree under `%TEMP%`. `S_EXEC` captures the operands and shifter
+carry in `dp_a_r`, `dp_b_r` and `dp_c_r`, and a new state `S_DP` runs the
+ALU, the flags and the write. The `tb_arm7` bench passes with 43 checks and
+0 failures (177 bus reads against the baseline's 187).
+
+Map, fit and TimeQuest all run to completion at seed 2. The fit uses
+4,191 of 4,191 LABs (0 spare), 39,990 ALMs, 40,655 registers, 69 DSP
+blocks and 2,645,039 block memory bits. The fit writes no bitstream, so
+the `rbf` column is blank.
+
+| attempt | LABs | ALMs | regs | `emu` setup | TNS | `pll_hdmi` | worst hold |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `nds-3d-close-pipe-dp-mac-mul-snoop-s2` | 4,191 | 40,919 | 40,522 | -5.166 | -30,423.786 | +0.041 | +0.250 |
+| `nds-3d-close-pipe-dp-mac-mul-snoop-dp7-s2` | 4,191 | 39,990 | 40,655 | -4.211 | -26,087.230 | -0.777 | +0.177 |
+
+Setup slack per clock, in ns:
+
+| clock | registered snoop | ARM7 split |
+|---|---:|---:|
+| `emu` | -5.166 | -4.211 |
+| `pll_hdmi` | +0.041 | -0.777 |
+| `pll_audio` | +32.012 | +30.392 |
+| `h2f_user0_clk` | +2.718 | +3.200 |
+| `FPGA_CLK1_50` | +6.618 | +5.614 |
+| `FPGA_CLK2_50` | +11.299 | +10.702 |
+| `FPGA_CLK3_50` | +18.712 | +17.178 |
+
+The requested path is closed: `arm7_core regs[14][2]` to `z` does not
+appear in the 5,000 worst `emu` paths, whose last slack is -3.032 ns. The
+worst ARM7 path is now `regs[2][30]` to `regs[14][30]` at -3.721 ns, at
+least 1.445 ns better than the old -5.166 ns path.
+
+`emu` setup is -4.211 ns, 0.955 ns better than the snoop tree, with TNS
+-26,087.230 ns, 4,336.556 ns better. The worst `emu` path is now
+`engine_a renderer_2d` `s_bpp8` to `wbank~2609` at -4.211 ns; the next
+three are the same source to `wbank~2618`, `wbank~2625` and `wbank~2669`
+at -4.204, -4.204 and -4.199 ns.
+
+`raster_engine` closes: setup is +0.628 ns with 0 of 2,000 paths violated
+(was -1.060 ns with 79 violated), 1.688 ns better. Its worst path is
+`ax[15]` to `bbox_x1[10]`.
+
+`pll_hdmi` regresses from +0.041 ns with TNS 0.000 ns and 0 of 500 paths
+violated to -0.777 ns with TNS -5.643 ns and 111 of 500 violated, 0.818
+ns worse. Its worst path is `ascal` `o_vpix_inner[1].g[2]` to
+`o_poly_lum[2]`.
+
+Worst hold is +0.177 ns on `h2f_user0_clk` (was +0.250 ns on `emu`);
+`emu` hold is +0.248 ns and `pll_hdmi` hold is +0.261 ns.
+
+Overall setup now fails on `emu` and `pll_hdmi`; `raster_engine` passes.
+The row in `fits.csv` is `nds-3d-close-pipe-dp-mac-mul-snoop-dp7-s2`.
