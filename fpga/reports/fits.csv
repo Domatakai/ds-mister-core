@@ -3,6 +3,7 @@ cand-pipe2-dp-mac-mul-snoop-dp7-rd,80efe63a5ff3,2,off,8.0,ALL,off,off,off,ok,419
 cand-pipe2-dp-mac-mul-snoop-dp7-rd-msr,5ce92a25d20b,2,off,8.0,ALL,off,off,off,ok,4190,39876,40729,,-3.878,-20181.725,0.247,0.247,-0.180,,,,,,
 cand-pipe2-dp-mac-mul-snoop-dp7-rd-msr-c7dec,c29991d02073,2,off,8.0,ALL,off,off,off,ok,4191,39834,40689,,-3.814,-20591.277,0.249,0.249,-0.285,,,,,,
 cand-pipe2-dp-mac-mul-snoop-dp7-rd-msr-c7dec-blkidx,f4ba90688f6b,2,off,8.0,ALL,off,off,off,ok,4191,39879,40781,,-3.797,-15522.417,0.243,0.242,-0.280,,,,,,
+cand-pipe2-dp-mac-mul-snoop-dp7-rd-msr-c7dec-blkidx-tagmnt,106f69c5dd17,2,off,8.0,ALL,off,off,off,ok,4188,40766,40797,,-4.019,-16037.357,0.251,0.179,-0.515,,,,,,
 fpga,9a1d40beccca,4,off,8.0,ALL,on,on,on,ok,4191,40283,38144,4037796,-5.300,-37641.902,0.244,0.200,0.038,,,,,,
 nds-3d-audio-nodepth-s2,05d8d7be59d7,2,off,8.0,ALL,off,off,off,ok,4183,40774,40067,,-8.255,-62278.272,0.239,0.218,-0.608,,,,,,
 nds-3d-audio-s2,a649660a3b64,2,off,8.0,ALL,off,off,off,ok,4190,41387,40665,,-23.270,-183010.548,0.246,0.188,-0.531,,,,,,
