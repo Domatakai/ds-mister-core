@@ -16,7 +16,7 @@
 //   - backdrop (BG palette colour 0) as the base layer
 //   - the 3D layer (engine A only): once the BG and OBJ passes have
 //     written the back bank, a merge pass reads the line's 256 frame
-//     pixels out of the VRAM bank whose VRAMCNT MST is 2 as four
+//     pixels out of the VRAM bank whose VRAMCNT MST is 3 as four
 //     64-pixel bursts (one beat per clock, each beat composited the
 //     cycle it arrives) and commits every opaque one (bit 15 set) through
 //     the same priority resolver, using BG0CNT's priority for the layer
@@ -87,14 +87,14 @@ module renderer_2d (
 	// VRAM fetch port: a burst of v_len halfwords (v_req held until v_ready),
 	// streamed back one beat per cycle on v_bs_valid, in address order
 	output reg       v_req,
-	output reg [19:0] v_addr,
+	output reg [23:0] v_addr,
 	output reg  [7:0] v_len,
 	input            v_ready,
 	input            v_bs_valid,
 	input     [15:0] v_bs_data,
 
 	// 3D frame read port (engine A only; byte offset inside the bank whose
-	// VRAMCNT MST is 2, same address space the rasterizer writes). A request
+	// VRAMCNT MST is 3, same address space the rasterizer writes). A request
 	// is a burst of d3_len halfwords, streamed back one per cycle on
 	// d3_bs_valid with d3_ready marking the end of the burst.
 	output reg       d3_req,
@@ -105,8 +105,10 @@ module renderer_2d (
 	input     [15:0] d3_bs_data,
 	input            d3_present,   // 1 = this engine owns the 3D layer
 
-	// OBJ tile base inside the engine's VRAM window
-	input     [19:0] obj_base
+	// BG/OBJ window bases (GBATEK): A BG 0x000000, A OBJ 0x400000,
+	// B BG 0x200000, B OBJ 0x600000
+	input     [23:0] bg_base,
+	input     [23:0] obj_base
 );
 
 localparam [1:0] KIND_BD  = 2'd0,  // backdrop (lowest)
@@ -119,6 +121,16 @@ localparam [1:0] KIND_BD  = 2'd0,  // backdrop (lowest)
 //------------------------------------------------------------------
 reg [15:0] dispcnt = 0;
 reg [15:0] disp3dcnt = 0;   // 0x40 -> DISP3DCNT (bit 0 enables the layer)
+
+// DS palette and 3D frame words are BGR555: bits 0-4 red, 5-9 green,
+// 10-14 blue. The composer and colour profiles work in RGB555, so each
+// hardware word is converted at the read edge.
+function automatic [15:0] bgr2rgb;
+	input [15:0] c;
+	begin
+		bgr2rgb = {c[15], c[4:0], c[9:5], c[14:10]};
+	end
+endfunction
 reg [15:0] bgcnt [0:3];
 reg [9:0]  bghofs [0:3];
 reg [9:0]  bgvofs [0:3];
@@ -140,14 +152,14 @@ always @(posedge clk) begin
 		7'h0A: bgcnt[1]  <= reg_data;
 		7'h0C: bgcnt[2]  <= reg_data;
 		7'h0E: bgcnt[3]  <= reg_data;
-		7'h48: bghofs[0] <= reg_data[9:0];
-		7'h4A: bgvofs[0] <= reg_data[9:0];
-		7'h4C: bghofs[1] <= reg_data[9:0];
-		7'h4E: bgvofs[1] <= reg_data[9:0];
-		7'h50: bghofs[2] <= reg_data[9:0];
-		7'h52: bgvofs[2] <= reg_data[9:0];
-		7'h54: bghofs[3] <= reg_data[9:0];
-		7'h56: bgvofs[3] <= reg_data[9:0];
+		7'h10: bghofs[0] <= reg_data[9:0];
+		7'h12: bgvofs[0] <= reg_data[9:0];
+		7'h14: bghofs[1] <= reg_data[9:0];
+		7'h16: bgvofs[1] <= reg_data[9:0];
+		7'h18: bghofs[2] <= reg_data[9:0];
+		7'h1A: bgvofs[2] <= reg_data[9:0];
+		7'h1C: bghofs[3] <= reg_data[9:0];
+		7'h1E: bgvofs[3] <= reg_data[9:0];
 		7'h60: disp3dcnt <= reg_data;
 		default: ;
 		endcase
@@ -486,23 +498,22 @@ wire [5:0]  mrow    = mrow_f[5:0] & (bg_tall ? 6'd63 : 6'd31);
 // grants instead of one read per tile column.
 // screen base block is BGxCNT[12:8] (2 KB each); the size bits above it are
 // not part of the address, or a 64-wide map would fetch from the wrong block
-wire [19:0] map_burst = {4'd0, l_bgcnt[12:8], 11'd0}
+wire [23:0] map_burst = bg_base
+                      + {4'd0, l_bgcnt[12:8], 11'd0}
                       + ((bg_wide && bg_tall) ? {7'd0, mrow_f[6], map_half, 11'd0}
                        : bg_wide             ? {8'd0, map_half, 11'd0}
                        : bg_tall             ? {8'd0, mrow_f[6], 11'd0}
-                                             : 20'd0)
+                                             : 24'd0)
                       + {9'd0, mrow[4:0], 6'd0};
 
 // one tile row: 4bpp is 4 bytes (2 halfwords), 8bpp 8 bytes (4 halfwords)
 wire  [7:0] bg_nhw = bg_bpp8 ? 8'd4 : 8'd2;
 
-function [19:0] trow_addr;   // character address of a tile row
+function [23:0] trow_addr;   // character address of a tile row
 	input [15:0] me;           // its map entry
 	input [2:0]  vr;           // row inside the tile (vflip applied)
 	begin
-		// every term is declared at the 20-bit address width so nothing is
-		// silently truncated away on the way into the sum
-		trow_addr = {l_bgcnt[3:2], 14'd0}                          // char base
+		trow_addr = bg_base + {l_bgcnt[3:2], 14'd0}              // char base
 		          + (bg_bpp8 ? {4'd0, me[9:0], 6'd0}     // *64
 		                     : {5'd0, me[9:0], 5'd0})    // *32
 		          + (bg_bpp8 ? {14'd0, vr, 3'd0}         // *8
@@ -511,17 +522,17 @@ function [19:0] trow_addr;   // character address of a tile row
 endfunction
 
 wire [2:0]  vrow    = map_e[11] ? (3'd7 - y_in) : y_in;      // vflip
-wire [19:0] tile_addr = trow_addr(map_e, vrow);
+wire [23:0] tile_addr = trow_addr(map_e, vrow);
 // the next column is prefetched during this column's composite, so its
 // address is built from its map entry directly out of the row buffer
 wire [15:0] map_e_n = map_row[mcol_n];
 wire [2:0]  vrow_n  = map_e_n[11] ? (3'd7 - y_in) : y_in;
-wire [19:0] tile_addr_n = trow_addr(map_e_n, vrow_n);
+wire [23:0] tile_addr_n = trow_addr(map_e_n, vrow_n);
 // the fetch is raised on the cycle that advances the column, so the row it
 // asks for is the one two columns along
 wire [15:0] map_e_n2 = map_row[mcol_n2];
 wire [2:0]  vrow_n2  = map_e_n2[11] ? (3'd7 - y_in) : y_in;
-wire [19:0] tile_addr_n2 = trow_addr(map_e_n2, vrow_n2);
+wire [23:0] tile_addr_n2 = trow_addr(map_e_n2, vrow_n2);
 
 wire [2:0]  bg_pph  = bg_bpp8 ? 3'd2 : 3'd4;   // pixels per halfword
 wire [3:0]  bg_tlp  = (bg_pph == 3'd4 ? {hw_i, 2'd0} : {1'b0, hw_i, 1'b0})
@@ -589,8 +600,8 @@ wire [2:0]  s_trow  = s_row[5:3];
 wire [2:0]  s_vrow  = s_row[2:0];
 wire [7:0]  s_bpr   = s_bpp8 ? {1'b0, s_w[6:3], 3'd0}    // (w/8)*8
                              : {2'd0, s_w[6:3], 2'd0};   // (w/8)*4
-wire [19:0] shw_row  = s_trow * s_bpr;                    // row start, ≤ 7*2040
-wire [19:0] shw_addr = obj_base + {5'd0, s_tile, 5'd0}     // *32
+wire [23:0] shw_row  = s_trow * s_bpr;                    // row start, ≤ 7*2040
+wire [23:0] shw_addr = obj_base + {5'd0, s_tile, 5'd0}     // *32
                      + shw_row
                      + (s_bpp8 ? {14'd0, s_vrow, 3'd0}
                                : {15'd0, s_vrow, 2'd0})
@@ -755,7 +766,7 @@ always @(posedge clk) begin
 	S_BD_WAIT: begin
 		if (port_wc != 2'd1) port_wc <= port_wc - 2'd1;
 		else begin
-			pal_hold <= pal_data;                // backdrop colour
+			pal_hold <= bgr2rgb(pal_data);       // backdrop colour
 			col      <= 6'd0;
 			fstate   <= S_FILL;
 		end
@@ -855,7 +866,7 @@ always @(posedge clk) begin
 		// was visible two clocks back, so the 16-entry bank costs 17
 		// clocks here instead of 32 when each entry paid its own
 		// handshake. The first cycle fills the pipe, the last two drain.
-		if (pbi >= 5'd2) pcache[pbi - 5'd2] <= pal_data;
+		if (pbi >= 5'd2) pcache[pbi - 5'd2] <= bgr2rgb(pal_data);
 		if (pbi == 5'd17) begin
 			pbi       <= 5'd0;
 			port_wc   <= 2'd0;
@@ -977,11 +988,11 @@ always @(posedge clk) begin
 		if (port_wc != 2'd1) port_wc <= port_wc - 2'd1;
 		else begin
 			if (pal_obj) begin
-				spal_hold  <= pal_data;
+				spal_hold  <= bgr2rgb(pal_data);
 				spal_ready <= 1'b1;
 				fstate     <= pal_ret;
 			end else begin
-				pal_hold   <= pal_data;
+				pal_hold   <= bgr2rgb(pal_data);
 				pal_ready  <= 1'b1;
 				fstate     <= pal_ret;
 			end
@@ -1157,7 +1168,7 @@ always @(posedge clk) begin
 
 	S_SPB_WAIT: begin
 		// the same rolling fill as the BG bank, into the shared cache
-		if (spbi >= 5'd2) pcache[spbi - 5'd2] <= pal_data;
+		if (spbi >= 5'd2) pcache[spbi - 5'd2] <= bgr2rgb(pal_data);
 		if (spbi == 5'd17) begin
 			spbi      <= 5'd0;
 			port_wc   <= 2'd0;
@@ -1194,7 +1205,8 @@ always @(posedge clk) begin
 			// bit 15 clear = no polygon covered this pixel
 			if (d3_bs_data[15])
 				write_px({3'd0, d3_col}, KIND_3D, d3_prio,
-				         {1'b0, d3_bs_data[14:0]});   // strip the coverage bit
+				         {1'b0, d3_bs_data[4:0], d3_bs_data[9:5],
+				          d3_bs_data[14:10]});   // BGR555 -> RGB555
 			d3_col <= d3_col + 8'd1;
 		end
 		if (d3_ready) begin

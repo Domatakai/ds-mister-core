@@ -74,7 +74,7 @@ module cart_slot (
 	input      [1:0]  hdr_slot,    // header read port: 16 bytes/slot
 	input      [3:0]  hdr_char,
 	output     [7:0]  hdr_data,
-	output     [31:0] slot_caps,  // header byte 0x80 (capacity) per slot
+	output     [31:0] slot_caps,  // header byte 0x14 (capacity) per slot
 	output     [31:0] slot9_entry, // header 0x24: ARM9 entry point, boot slot
 	output     [31:0] slot7_entry, // header 0x34: ARM7 entry point, boot slot
 	output     [15:0] slot_save,  // save type recorded per slot, 4 bits each
@@ -116,7 +116,7 @@ wire rom_dl = ioctl_download && is_rom;
 // code, e.g. "AMCE" for Mario Kart DS (USA) -- so the boot menu can name a
 // game without the HPS ever telling the core a file name. The game code is
 // what separates regional variants: they share a title, not a code. Byte
-// 0x80 of the same header is kept per slot too: it is the capacity the game
+// 0x14 of the same header is kept per slot too: it is the capacity the game
 // declares, which is how the menu shows that a 128 MB game cannot fit a
 // 64 MB slot before it is booted. A save type is kept per slot as well, but
 // no header field carries one: see the record itself for where it comes from.
@@ -126,7 +126,7 @@ localparam [22:0] SLOT_LINES = 23'h7FFFFF;
 reg  [3:0]  valid = 4'd0;
 reg  [1:0]  wr_slot = 2'd0;
 reg  [7:0]  hdr [0:63];         // 4 slots x 16 header bytes (title + code)
-reg  [7:0]  caps [0:3];         // 4 slots x header byte 0x80 (capacity)
+reg  [7:0]  caps [0:3];         // 4 slots x header byte 0x14 (capacity)
 // header 0x24 / 0x34: where the game's ARM9 and ARM7 code starts. The HLE
 // boot jumps there instead of running a BIOS, so the CPU needs no image.
 reg  [31:0] entry9 [0:3];
@@ -369,7 +369,7 @@ always @(posedge clk) begin
 		line_no     <= {free_slot, 23'd0};
 		pack_idx    <= 2'd0;
 		tail_flush  <= 1'b0;
-		caps[free_slot] <= 8'hFF;   // unknown until 0x80 arrives
+		caps[free_slot] <= 8'hFF;   // unknown until 0x14 arrives
 		entry9[free_slot] <= 32'h0000_0000;
 		entry7[free_slot] <= 32'h0000_0000;
 		saves[{free_slot, 2'b00} +: 4] <= {1'b0, save_type};   // the probe re-runs
@@ -388,10 +388,10 @@ always @(posedge clk) begin
 			hdr[{wr_slot, 4'd0} + {2'd0, ioctl_addr[3:0]} + 6'd1] <= ioctl_dout[15:8];
 		end
 
-		// header byte 0x80: the size the game declares, clamped to the DS's
+		// header byte 0x14: the size the game declares, clamped to the DS's
 		// 512 MB ceiling exactly as rom_bytes is, so the boot menu can show
 		// which games fit the slot's 64 MB and which will be cut off
-		if (ioctl_wr && is_rom && ioctl_addr == 27'h80)
+		if (ioctl_wr && is_rom && ioctl_addr == 27'h14)
 			caps[wr_slot] <= (ioctl_dout[7:0] > 8'd12) ? 8'd12 : ioctl_dout[7:0];
 
 		// header 0x24 (ARM9 entry) and 0x34 (ARM7 entry): two halfwords each,
@@ -510,16 +510,16 @@ always @(posedge clk) begin
 end
 
 //------------------------------------------------------------------
-// Device capacity: header byte 0x80 -> rom_bytes = 128 KB << cap,
-// clamped to the DS's 4 Gbit (512 MB) ceiling. 32-bit because 256 MB
-// and 512 MB (cap 11/12) do not fit in 28 bits.
+// Device capacity: header byte 0x14 -> rom_bytes = 128 KB << cap,
+// clamped to the DS's 4 Gbit (512 MB) ceiling (GBATEK). 32-bit because
+// 256 MB and 512 MB (cap 11/12) do not fit in 28 bits.
 //------------------------------------------------------------------
 wire [7:0] cap_raw = ioctl_dout[7:0];
 wire [7:0] cap = (cap_raw > 8'd12) ? 8'd12 : cap_raw;
 
 always @(posedge clk) begin
 	if (reset) rom_bytes <= 32'd0;
-	else if (ioctl_wr && is_rom && ioctl_addr == 27'h80) begin
+	else if (ioctl_wr && is_rom && ioctl_addr == 27'h14) begin
 		rom_bytes <= 32'd131072 << cap;
 	end
 end

@@ -76,7 +76,7 @@ module raster_engine (
 	input signed [31:0] vtx_y,
 	input signed [31:0] vtx_z,     // W in 12.3, smaller is nearer
 	input            vtx_clip,     // outside the view volume
-	input      [7:0] vtx_color,
+	input     [14:0] vtx_color,
 	input      [1:0] vtx_poly,
 	input            vtx_first,    // first vertex since BEGIN_VTXS
 
@@ -102,12 +102,12 @@ localparam [1:0] P_TRIANGLES = 2'd0,
                  P_QSTRIP    = 2'd3;
 
 //------------------------------------------------------------------
-// Vertex queue — {clip(1), first(1), poly(2), colour(8), z(32), y(32), x(32)}
+// Vertex queue — {clip(1), first(1), poly(2), colour(15), z(32), y(32), x(32)}
 //------------------------------------------------------------------
-localparam VF_CLIP = 107, VF_FIRST = 106, VF_POLY = 105, VF_COL = 96,
+localparam VF_CLIP = 114, VF_FIRST = 113, VF_POLY = 112, VF_COL = 96,
            VF_Z = 64, VF_Y = 32, VF_X = 0;
 
-reg [107:0] vfifo [0:3];
+reg [114:0] vfifo [0:3];
 reg  [1:0] vf_wr = 2'd0;
 reg  [1:0] vf_rd = 2'd0;
 reg  [2:0] vf_cnt = 3'd0;
@@ -118,7 +118,7 @@ wire       vf_empty = (vf_cnt == 3'd0);
 wire       vf_full  = (vf_cnt == 3'd4);
 wire       vf_push  = vtx_valid && !vf_full;
 wire       vf_pop   = (state == S_IDLE) && !vf_empty;
-wire [107:0] vf_head = vfifo[vf_rd];
+wire [114:0] vf_head = vfifo[vf_rd];
 
 // triangle vertices, integer screen coordinates
 reg signed [15:0] ax = 0, ay = 0;
@@ -148,7 +148,7 @@ reg         q_strip = 1'b0;
 
 // a mode change restarts assembly, so a stale window never forms a triangle
 wire [1:0]  q_poly  = vf_head[VF_POLY:VF_POLY-1];
-wire [7:0]  q_col   = vf_head[VF_COL+7:VF_COL];
+wire [14:0] q_col   = vf_head[VF_COL+14:VF_COL];
 wire        q_first = vf_head[VF_FIRST];
 wire        q_clip  = vf_head[VF_CLIP];
 // the first vertex of a list restarts assembly, so a partial strip can
@@ -194,10 +194,7 @@ wire signed [31:0] qy32 = $signed(vf_head[VF_Y+31:VF_Y]) >>> 12;
 wire signed [15:0] qvx  = qx32[15:0];
 wire signed [15:0] qvy  = qy32[15:0];
 
-// split the queued 8-bit colour into a full-range RGB555 value
-wire [4:0] q_r5 = {q_col[7:5], q_col[7:6]};
-wire [4:0] q_g5 = {q_col[4:2], q_col[4:3]};
-wire [4:0] q_b5 = {q_col[1:0], q_col[1:0], q_col[1]};
+// queued colour is hardware BGR555 (bits 0-4 red, 5-9 green, 10-14 blue)
 
 //------------------------------------------------------------------
 // Setup helpers — bounding box + signed area from the live vertices
@@ -450,7 +447,7 @@ always @(posedge clk) begin
 				state   <= S_CLEAR;
 			end else if (!vf_empty) begin
 				vf_rd  <= vf_rd + 2'd1;
-				cur_rgb <= {q_r5, q_g5, q_b5};
+				cur_rgb <= {1'b0, q_col};
 
 				case (q_poly)
 				P_TRIANGLES: begin

@@ -53,7 +53,7 @@ SDRAM controller, the complete video path, the input path (DS keys, stylus,
 mic) and the DDR3 cartridge path for 256 Mbit+ games are real and simulate
 correctly. The rebuilt system bus
 is complete and simulated: `main_bus` decodes the DS memory map,
-serves both CPUs and the DMA engine from private WRAM/IO/BIOS regions
+serves both CPUs and the DMA engines from private WRAM/IO/BIOS regions
 with round-robin arbitration, sequences 32-bit accesses over SDRAM
 halfwords through `mem_arbiter`, bridges the cart window, and patches
 RAM reads through the Action-Replay parser in `cheat_engine` (GBATEK
@@ -127,7 +127,7 @@ clocks, one of setup, nine for the edge sums, 33 of divide and three to
 scale the depth plane, against 35 of fill and 2 of idle gaps.
 Pixels land in the bank whose VRAMCNT
 MST selects the 3D engine as a 96 KB 256x192 16-bpp frame (a 128 KB
-bank, so A or I under this module's bank-size model), and engine A now
+bank, so one of A-D under this module's bank-size model), and engine A now
 composites that frame over its own line: after the BG and OBJ passes,
 `renderer_2d` streams the line's 256 frame halfwords back through a
 dedicated 3D read master on `vram_arbiter` and merges every covered
@@ -765,7 +765,7 @@ DE10-Nano's **DDR3**, so every cart size fits without banking:
 
 The download stream is buffered in a 64-line FIFO; `ioctl_wait` pauses
 the HPS if DDR3 contention (with the scaler) backs up — no bytes can be
-dropped. Header byte 0x80 (device capacity) is captured into
+dropped. Header byte 0x14 (device capacity) is captured into
 `rom_bytes`. SDRAM holds main RAM, WRAM overflow, VRAM bank storage
 and cart save data; `mem_arbiter` shares it between the bus RAM window
 (CPU traffic), the cart save path (fixed priority, saves are
@@ -1140,6 +1140,11 @@ fpga/
                           entry stride), per-line cost, per-phase
                           timing and VRAM grant counting  [SIM-VERIFIED]
   tb/tb_dma_engine.sv     4 channels, triggers, repeat, IRQ [SIM-VERIFIED]
+  tb/tb_dma_display.sv    split DMA banks + display IRQs on real main_bus,
+                          sys_io and two DMA engines        [SIM-VERIFIED]
+  tb/tb_nds_top.sv        NDS.sv top wiring: scanline timer, per-CPU
+                          display IRQs and split DMA engines
+                                                          [SIM-VERIFIED]
   tb/tb_vram_arbiter.sv   bank map, MST decode, priority, 3D write-back
                           and 3D layer burst read-back    [SIM-VERIFIED]
   tb/tb_geometry_engine.sv GXFIFO decode, matrix stack, viewport, the
@@ -2376,7 +2381,7 @@ vvp /tmp/tb_ddrb
 # 4. cart — DDR3 line FIFO (BUSY hold-until-accept), partial-line tail
 #     flush, 256 Mbit + 512 MB capacity, window reads, and the four game
 #     slots: separate 64 MB regions, the 16 header bytes (title + game
-#     code) latched per slot and read back, header byte 0x80 kept per slot,
+#     code) latched per slot and read back, header byte 0x14 kept per slot,
 #     the ARM9/ARM7 entry points at 0x24/0x34 latched per slot
 #     and clamped to 512 MB, window following boot_slot, slot list and
 #     sizes surviving a core reset, and the AUXSPI probe classifying each
@@ -2513,6 +2518,24 @@ iverilog -g2012 -o /tmp/tb_dma tb/tb_dma_engine.sv rtl/bus/dma_engine.sv
 vvp /tmp/tb_dma
 # 8 units: 112 cycles gated, 67 ungated (1.67x)
 # tb_dma_engine: PASS
+
+# 11b. split DMA banks and display IRQs — real main_bus, sys_io and two
+#      DMA engines, with WRAMCNT mode 1 halves and per-CPU display IRQs
+iverilog -g2012 -o /tmp/tb_dma_display tb/tb_dma_display.sv \
+         rtl/bus/main_bus.sv rtl/bus/dma_engine.sv \
+         rtl/mem/mem_arbiter.sv rtl/cart/cheat_engine.sv \
+         rtl/audio/midi_port.sv rtl/bus/ipc.sv rtl/bus/nds_timers.sv \
+         rtl/bus/math_unit.sv rtl/bus/sys_io.sv rtl/bus/nds_rtc.sv \
+         rtl/bus/spi.sv rtl/bus/fw_default.sv
+vvp /tmp/tb_dma_display
+# tb_dma_display: PASS
+
+# 11c. NDS top-level scanline timer, display IRQ and DMA wiring through
+#      NDS.sv: real emu top, main_bus, both DMA engines and the line timer
+iverilog -g2012 -i -I . -I rtl -I sys -s tb_nds_top \
+         -o /tmp/tb_nds_top tb/tb_nds_top.sv NDS.sv rtl/*/*.sv
+vvp /tmp/tb_nds_top
+# tb_nds_top: PASS
 
 # 12. VRAM bank arbiter — VRAMCNT map, MST decode, offsets, priority,
 #      3D write-back and 3D layer read-back
@@ -2794,6 +2817,19 @@ fail it.
 5.006 cannot parse two constructs in them (unpacked-array initializer,
 altera primitives) that Quartus accepts — they are framework files
 compiled by Quartus, not by this lint.
+
+The Verilator lint above needs Verilator 5+. Icarus 11 elaborates the same top
+with `NDS.sv`, all RTL, and the real `ltc2308.sv` and `mt32pi.sv` framework
+blocks:
+
+    iverilog -g2012 -i -I . -I rtl -I rtl/include -I sys -s emu \
+             -o /tmp/nds_top NDS.sv rtl/pll.v sys/ltc2308.sv \
+             sys/mt32pi.sv rtl/*/*.sv
+
+`-i` makes Icarus ignore missing modules. It treats `hps_io` and the PLL's
+`pll_0002` block as black boxes, so their port bindings are not checked.
+The command exits 0 with only framework warnings from `mt32pi.sv` and
+`rtl/video/screen_composer.sv`.
 
 ### ascal's output stage (VHDL)
 

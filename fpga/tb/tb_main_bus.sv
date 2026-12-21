@@ -32,7 +32,7 @@ reg         motion_pak = 1'b0;   // OSD row: Slot-2 motion pak
 reg  [15:0] stick_l = 16'h0000;  // left stick, centred
 reg  [15:0] stick_r = 16'h0000;  // right stick, centred
 wire        rumble_lvl;
-reg        hinge = 1'b0;
+reg         hinge = 1'b0;
 reg  [2:0] lang = 3'd0;
 
 // ---- MIDI / AUX SPI port
@@ -125,7 +125,7 @@ wire [31:0] snoop_addr;
 // to 0x06 never returns vram_valid and the bench hangs, which is why the
 // region the 2D and 3D engines write went unchecked until now.
 wire        vram_req, vram_wr;
-wire [19:0] vram_addr;
+wire [23:0] vram_addr;
 wire [15:0] vram_wdata;
 reg  [15:0] vram_mem [0:1023];
 reg         vram_valid_m = 0;
@@ -160,7 +160,8 @@ main_bus dut (
 	.clk(clk), .reset(reset),
 	// timers are not under test here; the ARM7's enable held high makes them
 	// advance on every clock, which is the pre-retiming behaviour
-	.ce7(1'b1), .ram_exp(ram_exp),
+	.ce7(1'b1), .line_tick(1'b0), .hblank_level(1'b0),
+	.ram_exp(ram_exp),
 	.rumble_pak(rumble_pak), .rumble_lvl(rumble_lvl),
 	.motion_pak(motion_pak), .stick_l(stick_l), .stick_r(stick_r),
 	.ds_keys(ds_keys), .lang(lang), .hinge_closed(hinge),
@@ -184,10 +185,16 @@ main_bus dut (
 	.vram_req(vram_req), .vram_wr(vram_wr), .vram_addr(vram_addr),
 	.vram_wdata(vram_wdata),
 	.vram_valid(vram_valid_m), .vram_rdata(vram_rdata_m),
-	.dma_reg_rdata(16'd0),
-	.d_addr(32'd0), .d_wdata(32'd0), .d_be(4'd0),
-	.d_rd(1'b0), .d_wr(1'b0),
-	.dma_irq(4'd0),
+	.dma9_reg_we(), .dma9_reg_addr(), .dma9_reg_data(),
+	.dma9_reg_rd_addr(), .dma9_reg_rdata(16'd0),
+	.d9_addr(32'd0), .d9_wdata(32'd0), .d9_be(4'd0),
+	.d9_rd(1'b0), .d9_wr(1'b0), .d9_ready(), .d9_rdata(),
+	.dma9_irq(4'd0),
+	.dma7_reg_we(), .dma7_reg_addr(), .dma7_reg_data(),
+	.dma7_reg_rd_addr(), .dma7_reg_rdata(16'd0),
+	.d7_addr(32'd0), .d7_wdata(32'd0), .d7_be(4'd0),
+	.d7_rd(1'b0), .d7_wr(1'b0), .d7_ready(), .d7_rdata(),
+	.dma7_irq(4'd0),
 	.pal_ra_a(10'd0), .pal_ra_b(10'd0),
 	.oam_ra_a(10'd0), .oam_ra_b(10'd0),
 	.cheat_chk_en(cheat_chk_en), .cheat_chk_addr(cheat_chk_addr),
@@ -200,7 +207,8 @@ main_bus dut (
 	.spu_acc(spu_acc), .spu_we(spu_we), .spu_addr(spu_addr),
 	.spu_wdata(spu_wdata), .spu_rdata(spu_rdata),
 	.snoop_wr(snoop_wr), .snoop_addr(snoop_addr),
-	.dispcnt_a(), .dispcnt_b(), .irq_master_enable(),
+	.dispcnt_a(), .dispcnt_b(), .vblank_t(), .hblank_t(),
+	.irq_master_enable(),
 	.irq_enable(), .irq_flags()
 );
 
@@ -796,6 +804,11 @@ initial begin
 	m7_read (32'h0380_0004, r1);
 	check("ARM7 WRAM rw", r1 === 32'h0BAD_F00D);
 
+	m7_read (32'h0300_0004, r2);
+	check("WRAMCNT 0 mirrors ARM7 private WRAM", r2 === 32'h0BAD_F00D);
+	m9_write(32'h0400_0247, 32'h0000_0001, 4'hF);
+	m9_read (32'h0400_0247, r1);
+	check("WRAMCNT mode 1 readback", r1 === 32'h0000_0001);
 	m9_write(32'h0300_0020, 32'hCAFE_BABE, 4'hF);
 	m7_write(32'h0300_0040, 32'h1357_9BDF, 4'hF);
 	fork
@@ -1063,8 +1076,8 @@ end
 initial begin
 	#10_000_000;
 	$display("tb_main_bus: FAIL — timeout");
-	$display("dbg state=%0d m9_act=%b m7_act=%b d_act=%b blk9=%b need_b=%b is_rd=%b ram_req=%b ram_done=%b m9_wr=%b",
-	         dut.state, dut.m9_active, dut.m7_active, dut.d_active,
+	$display("dbg state=%0d m9_act=%b m7_act=%b blk9=%b need_b=%b is_rd=%b ram_req=%b ram_done=%b m9_wr=%b",
+	         dut.state, dut.m9_active, dut.m7_active,
 	         dut.m9_block, dut.need_b, dut.is_read, bus_ram_req,
 	         bus_ram_done, m9_wr);
 	$finish;

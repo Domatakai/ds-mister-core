@@ -43,7 +43,7 @@ reg         enable = 1;
 reg         open_req = 0, close_req = 0;
 reg         up = 0, down = 0, a = 0;
 reg  [3:0]  slot_valid = 4'b0001;
-// header byte 0x80 per slot: 8 = 32 MB, 9 = 64 MB, 10 = 128 MB, 12 = 512 MB
+// header byte 0x14 per slot: 8 = 32 MB, 9 = 64 MB, 10 = 128 MB, 12 = 512 MB
 reg  [31:0] slot_caps = {8'd12, 8'd10, 8'd9, 8'd8};
 // save type recorded per slot: 0 Auto, 3 FLASH 512K, 5 FRAM, 6 NAND
 reg  [15:0] slot_save = {4'd6, 4'd3, 4'd5, 4'd1};

@@ -70,7 +70,7 @@ module geometry_engine (
 	output reg signed [31:0] vtx_y,
 	output reg signed [31:0] vtx_z,   // W in 12.3, for the W-buffer
 	output reg        vtx_clip,       // outside the view volume: drop it
-	output reg  [7:0] vtx_color,
+	output reg  [14:0] vtx_color,
 	output reg  [1:0] vtx_poly,  // polygon mode
 	output reg        vtx_first  // the first vertex since BEGIN_VTXS
 );
@@ -177,7 +177,7 @@ reg signed [31:0] m_stack[0:31];   // 2 levels x 16 words
 reg  [3:0] sp = 0;                 // matrix stack level
 reg  [1:0] mtx_mode = 2'b00;       // 0 = projection, others = modelview
 
-reg [15:0] cur_color = 16'h7FFF;
+reg [14:0] cur_color = 15'h7FFF;
 reg  [1:0] prim = 2'b00;
 reg  [7:0] vp_x1 = 8'd0, vp_y1 = 8'd0, vp_x2 = 8'd255, vp_y2 = 8'd191;
 
@@ -467,7 +467,7 @@ always @(posedge clk) begin
 		vtx_x     <= 32'd0;
 		vtx_y     <= 32'd0;
 		vtx_z     <= 32'd0;
-		vtx_color <= 8'd0;
+		vtx_color <= 15'd0;
 		vtx_poly  <= 2'b00;
 		vtx_first <= 1'b0;
 		list_due  <= 1'b0;
@@ -583,7 +583,7 @@ always @(posedge clk) begin
 			vtx_y     <= vwin ? syr[31:0] : 32'sd0;
 			vtx_z     <= vwin ? {16'd0, w_depth} : 32'sd32767;
 			vtx_clip  <= !vwin;
-			vtx_color <= cur_color[7:0];
+			vtx_color <= cur_color;
 			vtx_poly  <= prim;
 			// the list flag rides with the first vertex of the list only,
 			// so the raster can drop any window left over from the last one
@@ -676,7 +676,7 @@ always @(posedge clk) begin
 		fifo_cnt  <= 5'd0;
 		sp        <= 4'd0;
 		mtx_mode  <= 2'b00;
-		cur_color <= 16'h7FFF;
+		cur_color <= 15'h7FFF;
 		prim      <= 2'b00;
 		vp_x1     <= 8'd0;
 		vp_y1     <= 8'd0;
@@ -784,7 +784,7 @@ always @(posedge clk) begin
 				fsm <= F_WAIT;
 			end
 
-			C_COLOR: cur_color <= params[0][15:0];
+			C_COLOR: cur_color <= params[0][14:0];
 
 			C_VIEWPORT: begin
 				vp_x1 <= params[0][7:0];

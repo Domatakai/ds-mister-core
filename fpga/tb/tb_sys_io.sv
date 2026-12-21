@@ -161,16 +161,16 @@ module tb_sys_io;
 		// 1. timers
 		//=============================================================
 		// reload FFFEh with /1 and the IRQ enabled: one tick reaches FFFFh,
-		// the next wraps to the reload value and raises IF.0
+		// the next wraps to the reload value and raises IF.3
 		wr(1'b1, 16'h0100, 16'hFFFE);
 		wr(1'b1, 16'h0102, 16'h00C0);
 		ticks(1);
 		check("timer 0 counts one tick", dut.u_tmr9.cnt[0] === 16'hFFFF);
 		ticks(1);
 		check("timer 0 reloads on overflow", dut.u_tmr9.cnt[0] === 16'hFFFE);
-		check("timer 0 raises IF.0", if9[0] === 1'b1);
-		wr(1'b1, 16'h0214, 16'h0001);
-		check("IF.0 acknowledges on a write of 1", if9[0] === 1'b0);
+		check("timer 0 raises IF.3", if9[3] === 1'b1);
+		wr(1'b1, 16'h0214, 16'h0008);
+		check("IF.3 acknowledges on a write of 1", if9[3] === 1'b0);
 
 		// prescaler /64: the counter steps once every 64 ticks
 		wr(1'b1, 16'h0100, 16'h0000);
@@ -368,31 +368,31 @@ module tb_sys_io;
 		//=============================================================
 		// 5. two interrupt banks
 		//=============================================================
-		wr(1'b1, 16'h0210, 16'h0001);       // ARM9 IE = timer 0
+		wr(1'b1, 16'h0210, 16'h0008);       // ARM9 IE = timer 0 (IF.3)
 		wr(1'b1, 16'h0208, 16'h0001);       // ARM9 IME
 		check("ARM9 IRQ follows IME and IE", irq9 === 1'b0);
 		wr(1'b1, 16'h0100, 16'hFFFE);
 		wr(1'b1, 16'h0102, 16'h00C0);
 		ticks(2);
 		check("a timer overflow raises the ARM9 IRQ line", irq9 === 1'b1);
-		wr(1'b1, 16'h0214, 16'h0001);
+		wr(1'b1, 16'h0214, 16'h0008);
 		check("acknowledging the flag drops the IRQ", irq9 === 1'b0);
 
 		// the ARM7 bank is written by ARM7 accesses only
 		wr(1'b1, 16'h0210, 16'h0000);       // ARM9 IE cleared
 		wr(1'b1, 16'h0208, 16'h0000);       // ARM9 IME cleared
-		wr(1'b0, 16'h0210, 16'h0004);       // ARM7 IE = timer 2
+		wr(1'b0, 16'h0210, 16'h0020);       // ARM7 IE = timer 2 (IF.5)
 		wr(1'b0, 16'h0208, 16'h0001);       // ARM7 IME
 		rd(1'b1, 16'h0208, d);
 		check("an ARM7 IME write leaves the ARM9 IME alone", d[0] === 1'b0);
 		check("ARM7's own IME is set", ime7 === 1'b1);
-		irq_src7 = 32'h0000_0004;           // timer 2 pulse
+		irq_src7 = 32'h0000_0020;           // timer 2 pulse (IF.5)
 		@(posedge clk); @(posedge clk);
 		irq_src7 = 32'h0000_0000;
 		check("an ARM7 source raises the ARM7 IRQ line", irq7 === 1'b1);
 		check("and not the ARM9's", irq9 === 1'b0);
-		wr(1'b0, 16'h0214, 16'h0004);
-		check("ARM7 IF.2 acknowledges", irq7 === 1'b0);
+		wr(1'b0, 16'h0214, 16'h0020);
+		check("ARM7 IF.5 acknowledges", irq7 === 1'b0);
 
 		//=============================================================
 		// 6. POSTFLG and HALT
@@ -407,9 +407,9 @@ module tb_sys_io;
 		check("writing 0 releases the halt", arm7_halt === 1'b0);
 
 		// a pending enabled IRQ keeps the ARM7 awake
-		wr(1'b0, 16'h0210, 16'h0004);
+		wr(1'b0, 16'h0210, 16'h0020);
 		wr(1'b0, 16'h0208, 16'h0001);
-		irq_src7 = 32'h0000_0004;
+		irq_src7 = 32'h0000_0020;
 		@(posedge clk); @(posedge clk);
 		irq_src7 = 32'h0000_0000;
 		wr(1'b0, 16'h0301, 16'h0080);

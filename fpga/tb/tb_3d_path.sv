@@ -30,7 +30,7 @@
 //   * two TRIANGLE_STRIP lists of the same mode stay separate too, so the
 //     list rule covers 3-vertex strips as well as quads
 //   * the frame address a pixel is written to is the one the compositor
-//     reads back (both go through the MST=2 bank, 256-wide, 16 bpp)
+//     reads back (both go through the MST=3 bank, 256-wide, 16 bpp)
 //   * the perspective divide is in the path: with the projection's w row
 //     set to -z the same quad at w = 1.0 draws the same 3072 pixels, at
 //     w = 2.0 it is behind and draws nothing, at w = 0.5 with half the
@@ -71,7 +71,7 @@ reg  [31:0] gx_data = 0;
 wire [31:0] gx_rdata;
 wire        vtx_valid;
 wire signed [31:0] vtx_x, vtx_y, vtx_z;
-wire  [7:0] vtx_color;
+wire [14:0] vtx_color;
 wire  [1:0] vtx_poly;
 wire        vtx_first;
 wire        vtx_clip;
@@ -140,7 +140,7 @@ wire [15:0] g3r_bs_data;
 
 // engine A renderer ports (declared before the arbiter that consumes them)
 wire        ea_v_req;
-wire [19:0] ea_v_addr;
+wire [23:0] ea_v_addr;
 wire  [7:0] ea_v_len;
 wire        ea_d3_req;
 wire [16:0] ea_d3_addr;
@@ -173,7 +173,7 @@ vram_arbiter vram_arbiter (
 	.reg_data(vcnt_data),
 	.cpu_req(1'b0),
 	.cpu_wr(1'b0),
-	.cpu_addr(20'h00000),
+	.cpu_addr(24'h000000),
 	.cpu_wdata(16'h0000),
 	.cpu_ready(cpu_ready),
 	.cpu_rdata(cpu_rdata),
@@ -184,7 +184,7 @@ vram_arbiter vram_arbiter (
 	.a_bs_valid(a_bs_valid),
 	.a_bs_data(a_bs_data),
 	.b_req(1'b0),
-	.b_addr(20'h00000),
+	.b_addr(24'h000000),
 	.b_len(8'd0),
 	.b_ready(b_ready),
 	.b_bs_valid(),
@@ -355,7 +355,8 @@ renderer_2d renderer_2d (
 	.d3_bs_valid(g3r_bs_valid),
 	.d3_bs_data(g3r_bs_data),
 	.d3_present(1'b1),
-	.obj_base(20'h1_0000)
+	.bg_base(24'h000000),
+	.obj_base(24'h400000)
 );
 
 //------------------------------------------------------------------
@@ -509,9 +510,11 @@ end
 //------------------------------------------------------------------
 // stimulus
 //------------------------------------------------------------------
+// Hardware palette/frame values are BGR555; the renderer converts them
+// to RGB555 before compositing.
 localparam [15:0] WHITE    = 16'h7FFF;
-localparam [15:0] GREEN    = 16'h03E0;   // colour 0x1C in 3-3-2
-localparam [15:0] BACKDROP = 16'h001F;   // palette 0
+localparam [15:0] GREEN    = 16'h03E0;   // BGR555 green
+localparam [15:0] BACKDROP = 16'h7C00;   // palette0 BGR 001F -> RGB 7C00
 
 initial begin
 	sdram_model.clear();
@@ -519,14 +522,14 @@ initial begin
 		pal[i] = 16'h0000;
 		oam[i] = 16'h4000;   // every sprite affine: skipped (M3)
 	end
-	pal[0] = BACKDROP;
+	pal[0] = 16'h001F;       // hardware BGR555 red
 
 	repeat (4) @(negedge clk);
 	reset = 1'b0;
 	repeat (2) @(negedge clk);
 
-	// bank A (128 KB) becomes the 3D frame: enable + MST=2, offset 0
-	wr_cnt(4'd0, 8'h82);
+	// bank A (128 KB) becomes the 3D frame: enable + MST=3, offset 0
+	wr_cnt(4'd0, 8'h83);
 	// engine A shows only the 3D layer (DISP3DCNT bit 0, priority = BG0CNT[1:0])
 	wr_reg(7'h00, 16'h0000);   // DISPCNT: nothing but the 3D layer
 	wr_reg(7'h60, 16'h0001);   // DISP3DCNT: enable 3D
@@ -539,7 +542,7 @@ initial begin
 	op(8'h60); wr(32'hBF_FF_00_00); // VIEWPORT
 	op(8'h10); wr(32'h0000_0003);   // MTX_MODE = modelview
 	op(8'h15);                      // MTX_IDENTITY
-	op(8'h20); wr(32'h0000_00FF);   // COLOR = white
+	op(8'h20); wr(32'h0000_7FFF);   // COLOR = white (BGR555)
 	op(8'h40); wr(32'h0000_0000);   // BEGIN_VTXS = triangles
 	op(8'h25); wr(32'hF000_F000);   // VTX_XY (-1.0, -1.0) -> (0, 0)
 	op(8'h25); wr(32'hF800_F000);   // VTX_XY (-1.0, -0.5) -> (0, 47.75)
@@ -571,7 +574,7 @@ initial begin
 	// the count starts before the first command, so a pixel the fill
 	// emits while the vertices are still being submitted is included
 	wr_base = sdram_model.n_write;
-	op(8'h20); wr(32'h0000_001C);   // COLOR = green
+	op(8'h20); wr(32'h0000_03E0);   // COLOR = green (BGR555)
 	op(8'h40); wr(32'h0000_0001);   // BEGIN_VTXS = quads
 	op(8'h25); wr(32'h0000_0000);   // v0 TL (127.5, 95.5)
 	op(8'h25); wr(32'h0800_0000);   // v1 BL (127.5, 143.25)
@@ -669,7 +672,7 @@ initial begin
 	// flag can split them. An empty list sits between them, which a flag
 	// that toggles would cancel.
 	wr_base = sdram_model.n_write;
-	op(8'h20); wr(32'h0000_001C);   // COLOR = green
+	op(8'h20); wr(32'h0000_03E0);   // COLOR = green (BGR555)
 	op(8'h40); wr(32'h0000_0003);   // BEGIN_VTXS = quad strip
 	op(8'h25); wr(32'hFA00_F200);   // v0 TL (15, 59)
 	op(8'h25); wr(32'hFC00_F200);   // v1 BL (15, 71)
@@ -697,7 +700,7 @@ initial begin
 	// (v1,v2,new) and draw one triangle spanning both lists. Each list
 	// here is one 32x24 triangle, 384 pixels.
 	wr_base = sdram_model.n_write;
-	op(8'h20); wr(32'h0000_001C);   // COLOR = green
+	op(8'h20); wr(32'h0000_03E0);   // COLOR = green (BGR555)
 	op(8'h40); wr(32'h0000_0002);   // BEGIN_VTXS = triangle strip
 	op(8'h25); wr(32'h0A00_FA00);   // v0 (79, 155)
 	op(8'h25); wr(32'h0A00_FE00);   // v1 (111, 155)

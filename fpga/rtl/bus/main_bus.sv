@@ -10,8 +10,8 @@
 // Map (physical, as seen by either CPU):
 //   0x00000000..0x00003FFF  ARM7 BIOS (HLE: NOPs, dispatch in M1)
 //   0x02000000..0x02FFFFFF  Main RAM 4 MB              -> SDRAM via arbiter
-//   0x03000000..0x03007FFF  Shared WRAM 32 KB          -> BRAM
-//   0x03800000..0x0380FFFF  ARM7 WRAM 64 KB            -> BRAM
+//   0x03000000..0x03FFFFFF  Shared WRAM (mapped by WRAMCNT, mirrored)
+//   0x03800000..0x03FFFFFF  ARM7 private WRAM 64 KB    -> BRAM (ARM7 only)
 //   0x04000000..0x040003FF  I/O registers              -> IO block below
 //   0x05000000..0x050007FF  Palette 2 KB               -> BRAM
 //   0x06000000..0x06FFFFF7  VRAM                       -> vram_arbiter (M2)
@@ -26,10 +26,11 @@
 //   0x132 KEYCNT      RW     0x136 EXTKEYIN R (NDS7: X/Y, pen, hinge)
 //   0x204 EXMEMCNT    RW     0x208 IME RW  0x210 IE RW  0x214 IF W1C
 //   0x008..0x00E      BG0-3CNT_A -> engine A      (0x1008.. B)
-//   0x048..0x056      BGxHOFS/VOFS_A -> engine A   (0x1048.. B)
+//   0x010..0x01E      BGxHOFS/VOFS_A -> engine A   (0x1010.. B)
 //   0x0B0..0x0DF      DMA0-3 -> dma_engine (M2)
 //   0x150..0x15A      AUX SPI / MIDI -> midi_port (MT-32-pi)
-//   0x240..0x248      VRAMCNT A..I -> vram_arbiter
+//   0x240..0x246,248,249 VRAMCNT A..G,H,I -> vram_arbiter
+//   0x247             WRAMCNT (ARM9) -> shared WRAM split
 //   0x100..0x10F      timers 0-3 (one set per CPU)      -> sys_io
 //   0x180..0x188      IPCSYNC / IPCFIFOCNT / SEND     -> sys_io
 //   0x280..0x2BF      ARM9 DIV / SQRT                 -> sys_io
@@ -58,6 +59,8 @@ module main_bus (
 	input            reset,
 	input            ce7,          // ARM7 clock enable (cpu_ce): the timers
 	                               // count it, not clk_sys
+	input            line_tick,    // one pulse per DS scanline
+	input            hblank_level, // HBlank period inside the scanline
 	input      [1:0] ram_exp,      // Slot-2 RAM expansion: 0 / 8 / 16 MB
 	input            rumble_pak,   // Slot-2 rumble pak, from the OSD
 	output reg       rumble_lvl,   // its actuator state, for the pad motors
@@ -128,25 +131,40 @@ module main_bus (
 	// ---- VRAM window (0x06000000..) -> vram_arbiter (M2) ----
 	output reg       vram_req,
 	output reg       vram_wr,
-	output    [19:0] vram_addr,
+	output    [23:0] vram_addr,
 	output    [15:0] vram_wdata,
 	input            vram_valid,
 	input     [15:0] vram_rdata,
 
-	// ---- DMA register file + bus master (M2) ----
-	output reg       dma_reg_we,
-	output     [7:0] dma_reg_addr,
-	output    [15:0] dma_reg_data,
-	output     [7:0] dma_reg_rd_addr,
-	input     [15:0] dma_reg_rdata,
-	input     [31:0] d_addr,
-	input     [31:0] d_wdata,
-	input      [3:0] d_be,
-	input            d_rd,
-	input            d_wr,
-	output reg       d_ready,
-	output reg [31:0] d_rdata,
-	input      [3:0] dma_irq,   // completion pulses -> IRQ8+n
+	// ---- NDS9 DMA register file + bus master ----
+	output           dma9_reg_we,
+	output     [7:0] dma9_reg_addr,
+	output    [15:0] dma9_reg_data,
+	output     [7:0] dma9_reg_rd_addr,
+	input     [15:0] dma9_reg_rdata,
+	input     [31:0] d9_addr,
+	input     [31:0] d9_wdata,
+	input      [3:0] d9_be,
+	input            d9_rd,
+	input            d9_wr,
+	output reg       d9_ready,
+	output reg [31:0] d9_rdata,
+	input      [3:0] dma9_irq,
+
+	// ---- NDS7 DMA register file + bus master ----
+	output           dma7_reg_we,
+	output     [7:0] dma7_reg_addr,
+	output    [15:0] dma7_reg_data,
+	output     [7:0] dma7_reg_rd_addr,
+	input     [15:0] dma7_reg_rdata,
+	input     [31:0] d7_addr,
+	input     [31:0] d7_wdata,
+	input      [3:0] d7_be,
+	input            d7_rd,
+	input            d7_wr,
+	output reg       d7_ready,
+	output reg [31:0] d7_rdata,
+	input      [3:0] dma7_irq,
 
 	// ---- engine register writes (M2) ----
 	output reg       ea_we,
@@ -197,6 +215,8 @@ module main_bus (
 	// ---- engine / system observations (M2 consumers) ----
 	output reg [15:0] dispcnt_a,
 	output reg [15:0] dispcnt_b,
+	output           vblank_t,     // DS VBlank line-start pulse
+	output           hblank_t,     // DS HBlank line-start pulse
 
 	// ---- interrupt and halt observations ----
 	// the flat trio below is the ARM9 bank, kept for the M1 consumers; the
@@ -266,8 +286,16 @@ reg [15:0] pal2_wd = 16'd0, oam2_wd = 16'd0;
 reg [15:0] keycnt   = 0;
 reg [15:0] exmemcnt = 0;
 reg [15:0] powcnt1  = 0;
+reg  [1:0] wramcnt  = 2'd0;
+reg [15:0] dispstat9 = 16'd0;
+reg [15:0] dispstat7 = 16'd0;
+reg  [8:0] vcount   = 9'd0;
+reg        hblank_d = 1'b0;
+reg        vcmatch9_d = 1'b0;
+reg        vcmatch7_d = 1'b0;
 reg        vramcnt_we_r = 0;
-reg        dma_reg_we_r = 0;
+reg        dma9_reg_we_r = 0;
+reg        dma7_reg_we_r = 0;
 
 //------------------------------------------------------------------
 // Arbitration view of the granted master
@@ -288,10 +316,12 @@ reg [2:0]  state = S_IDLE;
 reg [1:0]  rr = 0;         // fairness: rotates among the three masters
 reg        m9_active = 0;
 reg        m7_active = 0;
-reg        d_active = 0;
+reg        d9_active = 0;
+reg        d7_active = 0;
 reg        m9_block = 0;  // served until the master drops its strobe
 reg        m7_block = 0;
-reg        d_block = 0;
+reg        d9_block = 0;
+reg        d7_block = 0;
 reg        is_read = 0;
 reg        need_b = 0;
 reg [15:0] lo_half = 0;
@@ -299,13 +329,45 @@ reg [15:0] hi_half = 0;
 
 wire m9_req = m9_rd | m9_wr;
 wire m7_req = m7_rd | m7_wr;
-wire d_req  = d_rd  | d_wr;
+wire d9_req = d9_rd | d9_wr;
+wire d7_req = d7_rd | d7_wr;
 
-wire        m_rd  = m9_active ? m9_rd  : m7_active ? m7_rd  : d_rd;
-wire        m_wr  = m9_active ? m9_wr  : m7_active ? m7_wr  : d_wr;
-wire [31:0] a     = m9_active ? m9_addr : m7_active ? m7_addr : d_addr;
-wire [31:0] wdata = m9_active ? m9_wdata: m7_active ? m7_wdata: d_wdata;
-wire  [3:0] be    = m9_active ? m9_be   : m7_active ? m7_be   : d_be;
+// round-robin pick across the four masters (0 m9, 1 m7, 2 d9, 3 d7)
+wire q0 = m9_req && !m9_block;
+wire q1 = m7_req && !m7_block;
+wire q2 = d9_req && !d9_block;
+wire q3 = d7_req && !d7_block;
+reg  [1:0] pick_id;
+reg        pick_any;
+always @(*) begin
+	pick_id  = 2'd0;
+	pick_any = 1'b1;
+	case (rr)
+	2'd0: if (q0) pick_id=2'd0; else if (q1) pick_id=2'd1;
+	      else if (q2) pick_id=2'd2; else if (q3) pick_id=2'd3;
+	      else pick_any=1'b0;
+	2'd1: if (q1) pick_id=2'd1; else if (q2) pick_id=2'd2;
+	      else if (q3) pick_id=2'd3; else if (q0) pick_id=2'd0;
+	      else pick_any=1'b0;
+	2'd2: if (q2) pick_id=2'd2; else if (q3) pick_id=2'd3;
+	      else if (q0) pick_id=2'd0; else if (q1) pick_id=2'd1;
+	      else pick_any=1'b0;
+	default: if (q3) pick_id=2'd3; else if (q0) pick_id=2'd0;
+	         else if (q1) pick_id=2'd1; else if (q2) pick_id=2'd2;
+	         else pick_any=1'b0;
+	endcase
+end
+
+wire        m_rd  = m9_active ? m9_rd  : m7_active ? m7_rd  :
+                    d9_active ? d9_rd  : d7_rd;
+wire        m_wr  = m9_active ? m9_wr  : m7_active ? m7_wr  :
+                    d9_active ? d9_wr  : d7_wr;
+wire [31:0] a     = m9_active ? m9_addr : m7_active ? m7_addr :
+                    d9_active ? d9_addr : d7_addr;
+wire [31:0] wdata = m9_active ? m9_wdata: m7_active ? m7_wdata:
+                    d9_active ? d9_wdata: d7_wdata;
+wire  [3:0] be    = m9_active ? m9_be   : m7_active ? m7_be   :
+                    d9_active ? d9_be   : d7_be;
 
 //------------------------------------------------------------------
 // Address / word helpers
@@ -325,7 +387,22 @@ wire [15:0] w_lane_hi = wdata[31:16];
 // 16-bit accesses carry their lanes in [31:16] when the halfword at
 // `a` is odd (be == 1100); that beat must use the high lane
 wire        beat_hi = (be[1:0] == 2'b00) && (be[3:2] != 2'b00);
-wire [12:0] shared_idx = a[14:2];
+// WRAM: ARM9 sees the shared 32 KB area mirrored through 0x03000000..
+// 0x03FFFFFF; the ARM7 sees shared WRAM at 0x03000000..0x037FFFFF and its
+// private 64 KB at 0x03800000..0x03FFFFFF. WRAMCNT picks the split; with
+// ARM7 mode 0 the shared window mirrors the private 64 KB (GBATEK).
+// DMA masters use their CPU's WRAM view: NDS9 DMA behaves as ARM9,
+// NDS7 DMA behaves as ARM7.
+wire cpu9_sel = m9_active || d9_active;
+wire cpu7_sel = m7_active || d7_active;
+wire is_shared = (a[31:24] == 8'h03) && (cpu9_sel || (cpu7_sel && !a[23]));
+wire is_a7wram = (a[31:24] == 8'h03) && cpu7_sel && a[23];
+wire shared_ok = cpu9_sel ? (wramcnt != 2'd3) : (wramcnt != 2'd0);
+wire [12:0] shared_idx = cpu9_sel ?
+    ((wramcnt == 2'd1) ? {1'b1, a[13:2]} :
+     (wramcnt == 2'd2) ? {1'b0, a[13:2]} : a[14:2]) :
+    ((wramcnt == 2'd1) ? {1'b0, a[13:2]} :
+     (wramcnt == 2'd2) ? {1'b1, a[13:2]} : a[14:2]);
 wire [13:0] a7_idx     = a[15:2];
 wire [9:0]  pal_idx    = a[10:1];
 // main RAM: byte 0x02xxxxxx -> SDRAM halfword 0x2xxxxx + byte/2, so a
@@ -349,21 +426,24 @@ wire [23:0] exp_hw_lo  = (ram_exp == 2'd3) ? exp32_hw : a[23:1];
 wire [24:0] exp_word_lo = EXP_SDRAM_BASE + {1'b0, exp_hw_lo};
 wire [24:0] exp_word_hi = exp_word_lo + 25'd1;
 
-// VRAM window port (byte address within the 1MB window; offset register
+// VRAM window port (24-bit byte address 0..0xFFFFFF; offset register
 // allows the second beat of a 32-bit access at +2)
-reg [19:0] vram_off;
+reg [23:0] vram_off;
 reg        vram_hi_beat = 0;
 
 assign vramcnt_we   = vramcnt_we_r;
-assign vramcnt_addr = a[3:0];
+assign vramcnt_addr = (io_addr == 16'h0248) ? 4'd7 :
+                      (io_addr == 16'h0249) ? 4'd8 : a[3:0];
 assign vramcnt_data = wdata[7:0];
 
-assign dma_reg_we   = dma_reg_we_r;
-assign dma_reg_addr = io_addr[7:0];
-// lane-aware: STRH to an odd-halfword register (SAD/DAD high at
-// 0xB2/0xB6) carries its data in bits [31:16]
-assign dma_reg_data = beat_hi ? w_lane_hi : w_lane_lo;
-assign dma_reg_rd_addr = io_addr[7:0];
+assign dma9_reg_we   = dma9_reg_we_r;
+assign dma9_reg_addr = io_addr[7:0];
+assign dma9_reg_data = beat_hi ? w_lane_hi : w_lane_lo;
+assign dma9_reg_rd_addr = io_addr[7:0];
+assign dma7_reg_we   = dma7_reg_we_r;
+assign dma7_reg_addr = io_addr[7:0];
+assign dma7_reg_data = beat_hi ? w_lane_hi : w_lane_lo;
+assign dma7_reg_rd_addr = io_addr[7:0];
 
 // engine register write forwarding (0x000..0x07F A, 0x1000..0x107F B)
 assign ea_addr = io_addr[6:0];
@@ -390,19 +470,17 @@ assign gx_data = wdata;
 wire is_bios   = (a[31:14] == 18'd0) ||                       // 0x00000000
                  (a[31:16] == 16'hFFFF && a[15:14] == 2'b00); // 0xFFFF0000
 wire is_ram    = (a[31:24] == 8'h02);
-wire is_shared = (a[31:24] == 8'h03 && a[23] == 1'b0);
-wire is_a7wram = (a[31:24] == 8'h03 && a[23] == 1'b1);
 wire is_io     = (a[31:24] == 8'h04);
 // 0x04100000 is the IPC receive FIFO, on its own 64 KB page: it shares the
 // low address with DISPCNT, so the page bit selects between them
 wire is_ipc_pg = (a[31:16] == 16'h0410);
 wire is_io_reg = is_io && !is_ipc_pg;
-wire is_gx     = !m7_active &&                   // ARM9 only: from the ARM7
+wire is_gx     = !cpu7_sel &&                    // ARM9 only: from the ARM7
                  ((io_addr[15:9] == 7'd2) ||     // the same addresses are
                   (io_addr[15:9] == 7'd3));      // the sound registers
 // 0x04000400..0x0400051F from the ARM7: SOUND0-15 at 0x400+x*0x10, then
 // SOUNDCNT (0x500) and SOUNDBIAS (0x504). Bits 8:9 == 2 covers 0x400-0x5FF.
-wire is_spu    = is_io_reg && m7_active && (io_addr[15:9] == 7'd2);
+wire is_spu    = is_io_reg && cpu7_sel && (io_addr[15:9] == 7'd2);
 wire is_pal    = (a[31:24] == 8'h05);
 wire is_vram   = (a[31:24] == 8'h06);
 wire is_oam    = (a[31:24] == 8'h07);
@@ -537,9 +615,47 @@ wire ref_tick = ref_div;
 
 always @(posedge clk) ref_div <= ~ref_div;
 
-// DMA completions are IF.8..11; keypad (IF.12) and cartridge (IF.13) follow
-// with their own blocks.
-wire [31:0] irq_src9 = {20'd0, dma_irq, 8'd0} & 32'h0000_0F00;
+//------------------------------------------------------------------
+// Display status (GBATEK): DISPSTAT at 0x04000004 (one register per CPU),
+// VCOUNT at 0x04000006 (shared 9-bit counter, 0..262). Lines 0..191 are
+// visible, VBlank is 192..261 (not line 262), HBlank occurs in every line.
+// IRQ flags are IF.0 VBlank, IF.1 HBlank, IF.2 VCount match.
+//------------------------------------------------------------------
+wire vblank_flag = (vcount >= 9'd192) && (vcount <= 9'd261);
+wire vc_match9   = (vcount == dispstat9[15:7]);
+wire vc_match7   = (vcount == dispstat7[15:7]);
+wire disp_vblank_pulse = line_tick && (vcount == 9'd191);
+wire disp_hblank_pulse = hblank_level && !hblank_d;
+wire disp_vc_pulse9    = vc_match9 && !vcmatch9_d;
+wire disp_vc_pulse7    = vc_match7 && !vcmatch7_d;
+wire [2:0] disp_irq9 = {disp_vc_pulse9 && dispstat9[5],
+                        disp_hblank_pulse && dispstat9[4],
+                        disp_vblank_pulse && dispstat9[3]};
+wire [2:0] disp_irq7 = {disp_vc_pulse7 && dispstat7[5],
+                        disp_hblank_pulse && dispstat7[4],
+                        disp_vblank_pulse && dispstat7[3]};
+assign vblank_t = disp_vblank_pulse;
+assign hblank_t = disp_hblank_pulse;
+
+always @(posedge clk) begin
+	if (reset) begin
+		vcount     <= 9'd0;
+		hblank_d   <= 1'b0;
+		vcmatch9_d <= 1'b0;
+		vcmatch7_d <= 1'b0;
+	end else begin
+		hblank_d   <= hblank_level;
+		vcmatch9_d <= vc_match9;
+		vcmatch7_d <= vc_match7;
+		if (line_tick)
+			vcount <= (vcount == 9'd262) ? 9'd0 : vcount + 9'd1;
+	end
+end
+
+// DMA completions are IF.8..11 per CPU; display sources are IF.0..2;
+// keypad (IF.12) and cartridge (IF.13) follow with their own blocks.
+wire [31:0] irq_src9 = ({20'd0, dma9_irq, 8'd0} & 32'h0000_0F00) |
+                       {29'd0, disp_irq9};
 
 // Hinge interrupt 22 (GBATEK *DS Keypad*). The lid is an edge source, not
 // a level: a shell left shut must raise one interrupt, not one every cycle,
@@ -552,12 +668,13 @@ always @(posedge clk) begin
 end
 wire hinge_edge = hinge_closed ^ hinge_d;
 
-wire [31:0] irq_src7 = ({20'd0, dma_irq, 8'd0} & 32'h0000_0F00) |
+wire [31:0] irq_src7 = ({20'd0, dma7_irq, 8'd0} & 32'h0000_0F00) |
+                       {29'd0, disp_irq7} |
                        (hinge_edge ? 32'h0040_0000 : 32'd0);
 
 sys_io u_sys_io (
 	.clk(clk), .reset(reset), .tick(ce7), .tick33(ref_tick),
-	.cpu9(m9_active), .addr(io_addr), .acc(sio_acc), .we(sio_we),
+	.cpu9(cpu9_sel), .addr(io_addr), .acc(sio_acc), .we(sio_we),
 	.wdata(beat_hi ? w_lane_hi : w_lane_lo),
 	.wdata32(wdata),
 	.rdata(sio_rdata),
@@ -603,16 +720,26 @@ always @(*) begin
 		16'h0132: rd_word = {16'h0000, keycnt};
 		// the extended keypad is ARM7-only: from the ARM9 this address is
 		// not a register, so it keeps the reset value
-		16'h0136: rd_word = m7_active ? {16'h0000, extkeyin} : 32'h0000_0000;
+		16'h0136: rd_word = cpu7_sel ? {16'h0000, extkeyin} : 32'h0000_0000;
 		16'h0204: rd_word = {16'h0000, exmemcnt};
 		16'h0304: rd_word = {16'h0000, powcnt1};
 		16'h0000: rd_word = {16'h0000, dispcnt_a};
+		16'h0004: rd_word = {16'h0000,
+		                     cpu9_sel ? dispstat9[15:3] : dispstat7[15:3],
+		                     cpu9_sel ? vc_match9 : vc_match7,
+		                     hblank_level, vblank_flag};
+		16'h0006: rd_word = {16'h0000, 7'd0, vcount};
+		16'h0241: rd_word = cpu7_sel ? {16'h0000, 14'd0, wramcnt}
+		                             : 32'h0000_0000;
+		16'h0247: rd_word = cpu9_sel ? {16'h0000, 14'd0, wramcnt}
+		                             : 32'h0000_0000;
 		16'h1000: rd_word = {16'h0000, dispcnt_b};
 		default:  rd_word = {16'h0000, sio_rdata};
 		endcase
 		// DMA channel registers (0xB0..0xDF)
 		if (io_addr >= 16'h00B0 && io_addr <= 16'h00DF)
-			rd_word = {16'h0000, dma_reg_rdata};
+						rd_word = {16'h0000, cpu9_sel ? dma9_reg_rdata :
+			                              cpu7_sel ? dma7_reg_rdata : 16'h0000};
 		// AUX SPI / MIDI: CNT at 0x150 (busy in bit 0), received byte at 0x15A
 		if (is_midi)
 			rd_word = {16'h0000, midi_rdata};
@@ -666,7 +793,8 @@ always @(posedge clk) begin
 	end
 end
 
-wire [31:0] priv_data = is_shared ? wram_q :
+wire [31:0] priv_data = is_shared ? (shared_ok ? wram_q :
+                        (cpu7_sel && wramcnt == 2'd0) ? wram7_q : 32'h0000_0000) :
                         is_a7wram ? wram7_q :
                         is_pal    ? pal_q  :
                         is_oam    ? oam_q  : rd_word;
@@ -687,9 +815,11 @@ wire [31:0] resp_word = is_vram    ? {hi_half, lo_half} :
 always @(posedge clk) begin
 	m9_ready <= 0;
 	m7_ready <= 0;
-	d_ready  <= 0;
+	d9_ready <= 0;
+	d7_ready <= 0;
 	vramcnt_we_r <= 0;
-	dma_reg_we_r <= 0;
+	dma9_reg_we_r <= 0;
+	dma7_reg_we_r <= 0;
 	midi_wr <= 0;
 	midi_rd <= 0;
 	pal_we  <= 0;
@@ -721,32 +851,20 @@ always @(posedge clk) begin
 	end
 	if (!m9_req) m9_block <= 0;
 	if (!m7_req) m7_block <= 0;
-	if (!d_req)  d_block  <= 0;
+	if (!d9_req) d9_block <= 0;
+	if (!d7_req) d7_block <= 0;
 
 	case (state)
 
 	S_IDLE: begin
 		cheat_chk_en <= 0;
-		// round-robin over the three masters starting at rr
-		if (((m9_req && !m9_block) + (m7_req && !m7_block) + (d_req && !d_block)) > 1) begin
-			case (rr)
-			2'd0: if (m9_req && !m9_block) begin m9_active<=1; m7_active<=0; d_active<=0; rr<=2'd1; state<=S_PRIV; end
-			      else if (m7_req && !m7_block) begin m7_active<=1; m9_active<=0; d_active<=0; rr<=2'd2; state<=S_PRIV; end
-			      else begin d_active<=1; m9_active<=0; m7_active<=0; rr<=2'd0; state<=S_PRIV; end
-			2'd1: if (m7_req && !m7_block) begin m7_active<=1; m9_active<=0; d_active<=0; rr<=2'd2; state<=S_PRIV; end
-			      else if (d_req && !d_block) begin d_active<=1; m9_active<=0; m7_active<=0; rr<=2'd0; state<=S_PRIV; end
-			      else begin m9_active<=1; m7_active<=0; d_active<=0; rr<=2'd1; state<=S_PRIV; end
-			2'd2: if (d_req && !d_block) begin d_active<=1; m9_active<=0; m7_active<=0; rr<=2'd0; state<=S_PRIV; end
-			      else if (m9_req && !m9_block) begin m9_active<=1; m7_active<=0; d_active<=0; rr<=2'd1; state<=S_PRIV; end
-			      else begin m7_active<=1; m9_active<=0; d_active<=0; rr<=2'd2; state<=S_PRIV; end
-			default: ;
-			endcase
-		end else if (m9_req && !m9_block) begin
-			m9_active <= 1; m7_active <= 0; d_active <= 0; state <= S_PRIV;
-		end else if (m7_req && !m7_block) begin
-			m7_active <= 1; m9_active <= 0; d_active <= 0; state <= S_PRIV;
-		end else if (d_req && !d_block) begin
-			d_active <= 1; m9_active <= 0; m7_active <= 0; state <= S_PRIV;
+		if (pick_any) begin
+			m9_active <= (pick_id == 2'd0);
+			m7_active <= (pick_id == 2'd1);
+			d9_active <= (pick_id == 2'd2);
+			d7_active <= (pick_id == 2'd3);
+			rr <= pick_id + 2'd1;
+			state <= S_PRIV;
 		end
 	end
 
@@ -764,7 +882,7 @@ always @(posedge clk) begin
 			// 16-bit beats through the vram_arbiter (held until valid)
 			vram_req  <= 1;
 			vram_wr   <= m_wr;
-			vram_off  <= a[19:0];
+			vram_off  <= a[23:0];
 			vram_hi_beat <= beat_hi;   // odd halfword: lanes in [31:16]
 			state     <= S_WAIT_A;
 		end else if ((is_ram || is_exp) && (m_rd || m_wr)) begin
@@ -800,10 +918,17 @@ always @(posedge clk) begin
 				if (is_shared) begin
 					// one lane per byte enable: the untouched lanes keep their
 					// contents in the RAM itself, with no read-back needed
-					if (be[0]) wram_s0[shared_idx] <= wdata[7:0];
-					if (be[1]) wram_s1[shared_idx] <= wdata[15:8];
-					if (be[2]) wram_s2[shared_idx] <= wdata[23:16];
-					if (be[3]) wram_s3[shared_idx] <= wdata[31:24];
+					if (shared_ok) begin
+						if (be[0]) wram_s0[shared_idx] <= wdata[7:0];
+						if (be[1]) wram_s1[shared_idx] <= wdata[15:8];
+						if (be[2]) wram_s2[shared_idx] <= wdata[23:16];
+						if (be[3]) wram_s3[shared_idx] <= wdata[31:24];
+					end else if (cpu7_sel && wramcnt == 2'd0) begin
+						if (be[0]) wram_70[a7_idx] <= wdata[7:0];
+						if (be[1]) wram_71[a7_idx] <= wdata[15:8];
+						if (be[2]) wram_72[a7_idx] <= wdata[23:16];
+						if (be[3]) wram_73[a7_idx] <= wdata[31:24];
+					end
 				end else if (is_a7wram) begin
 					if (be[0]) wram_70[a7_idx] <= wdata[7:0];
 					if (be[1]) wram_71[a7_idx] <= wdata[15:8];
@@ -833,18 +958,31 @@ always @(posedge clk) begin
 					// sys_io from this same access (sio_acc / sio_we above)
 					case (io_addr)
 					16'h0000: dispcnt_a <= w_lane_lo;
+					16'h0004: begin
+						if (cpu9_sel) begin
+							dispstat9[15:7] <= w_lane_lo[15:7];
+							dispstat9[5:3]  <= w_lane_lo[5:3];
+						end else if (cpu7_sel) begin
+							dispstat7[15:7] <= w_lane_lo[15:7];
+							dispstat7[5:3]  <= w_lane_lo[5:3];
+						end
+					end
 					16'h1000: dispcnt_b <= w_lane_lo;
 					16'h0132: keycnt    <= w_lane_lo;
 					16'h0204: exmemcnt  <= w_lane_lo;
+					16'h0247: if (cpu9_sel) wramcnt <= w_lane_lo[1:0];
 					16'h0304: powcnt1 <= w_lane_lo;
 					default: ;
 					endcase
-					if (io_addr >= 16'h0240 && io_addr <= 16'h0248)
+					if ((io_addr >= 16'h0240 && io_addr <= 16'h0246) ||
+					    io_addr == 16'h0248 || io_addr == 16'h0249)
 						vramcnt_we_r <= 1;
 					// MIDI byte write / read of the receive latch
 					if (is_midi) midi_wr <= 1;
-					if (io_addr >= 16'h00B0 && io_addr <= 16'h00DF)
-						dma_reg_we_r <= 1;
+					if (io_addr >= 16'h00B0 && io_addr <= 16'h00DF) begin
+						if (cpu9_sel) dma9_reg_we_r <= 1;
+						if (cpu7_sel) dma7_reg_we_r <= 1;
+					end
 					// 3D command / matrix window (0x0400..0x07FF)
 					if (is_gx) gx_we <= 1;
 					// engine register writes (A: 0x000..0x07F, B: 0x1000..0x107F)
@@ -880,13 +1018,13 @@ always @(posedge clk) begin
 				if (need_b) begin
 					vram_req <= 1;
 					vram_wr  <= 1;
-					vram_off <= vram_off + 20'd2;
+					vram_off <= vram_off + 24'd2;
 					state    <= S_REQ_B;
 				end else state <= S_RESP;
 			end else if (need_b) begin
 				vram_req <= 1;
 				vram_wr  <= 0;
-				vram_off <= vram_off + 20'd2;
+				vram_off <= vram_off + 24'd2;
 				state    <= S_WAIT_B;
 			end else state <= S_RESP;
 		end else if (is_cart && cart_valid) begin
@@ -982,14 +1120,19 @@ always @(posedge clk) begin
 				if (is_read && !m_wr) m7_rdata <= resp_word;
 				m7_ready <= 1;
 				m7_block <= 1;
-			end else if (d_active) begin
-				if (is_read && !m_wr) d_rdata <= resp_word;
-				d_ready <= 1;
-				d_block <= 1;
+			end else if (d9_active) begin
+				if (is_read && !m_wr) d9_rdata <= resp_word;
+				d9_ready <= 1;
+				d9_block <= 1;
+			end else if (d7_active) begin
+				if (is_read && !m_wr) d7_rdata <= resp_word;
+				d7_ready <= 1;
+				d7_block <= 1;
 			end
 			m9_active  <= 0;
 			m7_active  <= 0;
-			d_active   <= 0;
+			d9_active  <= 0;
+			d7_active  <= 0;
 			state      <= S_IDLE;
 		end
 	end
@@ -999,11 +1142,13 @@ always @(posedge clk) begin
 
 	if (reset) begin
 		state <= S_IDLE;
-		m9_active <= 0; m7_active <= 0; d_active <= 0;
-		m9_block <= 0; m7_block <= 0; d_block <= 0;
+		m9_active <= 0; m7_active <= 0; d9_active <= 0; d7_active <= 0;
+		m9_block <= 0; m7_block <= 0; d9_block <= 0; d7_block <= 0;
 		vram_req <= 0; vram_wr <= 0; vram_off <= 0; vram_hi_beat <= 0;
-		dma_reg_we_r <= 0; ea_we <= 0; eb_we <= 0; gx_we <= 0;
-		m9_ready  <= 0; m7_ready  <= 0;
+		dma9_reg_we_r <= 0; dma7_reg_we_r <= 0;
+		ea_we <= 0; eb_we <= 0; gx_we <= 0;
+		m9_ready <= 0; m7_ready <= 0; d9_ready <= 0; d7_ready <= 0;
+		wramcnt <= 0; dispstat9 <= 0; dispstat7 <= 0;
 		vramcnt_we_r <= 0; cheat_chk_en <= 0;
 		cart_req <= 0; ram_req <= 0; ram_wr <= 0;
 		midi_wr <= 0; midi_rd <= 0;

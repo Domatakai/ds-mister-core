@@ -9,10 +9,10 @@
 //   - CPU roundtrip through bank A storage
 //   - MST filtering: engine A only sees banks mapped MST=1, CPU sees
 //     the lowest-index bank at any mapping; separate physical storage
-//   - offset remap (64 KB units) per GBATEK
+//   - bank offset remap per GBATEK
 //   - disabled bank answers open bus with zero SDRAM traffic
 //   - grant priority: simultaneous CPU + engine request -> CPU first
-//   - engine B port with an MST=3 bank
+//   - engine B port with an MST=4 bank
 //============================================================================
 `timescale 1ns / 1ps
 
@@ -30,21 +30,21 @@ reg  [7:0] reg_data = 0;
 
 // CPU port
 reg         cpu_req = 0, cpu_wr = 0;
-reg  [19:0] cpu_addr = 0;
+reg  [23:0] cpu_addr = 0;
 reg  [15:0] cpu_wdata = 0;
 wire        cpu_ready;
 wire [15:0] cpu_rdata;
 
 // engine ports: burst requests, beats streamed back
 reg         a_req = 0;
-reg  [19:0] a_addr = 0;
+reg  [23:0] a_addr = 0;
 reg   [7:0] a_len = 0;
 wire        a_ready;
 wire        a_bs_valid;
 wire [15:0] a_bs_data;
 
 reg         b_req = 0;
-reg  [19:0] b_addr = 0;
+reg  [23:0] b_addr = 0;
 reg   [7:0] b_len = 0;
 wire        b_ready;
 wire        b_bs_valid;
@@ -218,7 +218,7 @@ task wr_cnt;
 endtask
 
 task cpu_read;
-	input  [19:0] addr;
+	input  [23:0] addr;
 	output [15:0] d;
 	begin
 		@(posedge clk);
@@ -234,7 +234,7 @@ task cpu_read;
 endtask
 
 task cpu_write;
-	input [19:0] addr;
+	input  [23:0] addr;
 	input [15:0] d;
 	begin
 		@(posedge clk);
@@ -251,7 +251,7 @@ endtask
 
 // one burst request from engine A; beats land in ab[0..abn-1]
 task eng_a_burst;
-	input  [19:0] addr;
+	input  [23:0] addr;
 	input   [7:0] len;
 	begin
 		integer n;
@@ -276,7 +276,7 @@ endtask
 
 // single halfword read through the same burst port
 task eng_a_read;
-	input  [19:0] addr;
+	input  [23:0] addr;
 	output [15:0] d;
 	begin
 		eng_a_burst(addr, 8'd1);
@@ -330,7 +330,7 @@ task g3_read;
 endtask
 
 task eng_b_read;
-	input  [19:0] addr;
+	input  [23:0] addr;
 	output [15:0] d;
 	begin
 		integer n;
@@ -373,17 +373,18 @@ always @(posedge clk) begin
 end
 
 initial begin
-	// bank A physical: offset 0x00000; bank B: 0x20000; bank C: 0x30000
-	// model index = physical byte offset / 2 (halfword)
+	// compact physical slots (halfwords): A 0x00000 (128K), B 0x10000
+	// (128K), C 0x20000 (128K), D 0x30000, E 0x40000, F 0x48000,
+	// G 0x4A000, H 0x4C000, I 0x50000
 	for (i = 0; i < 1048576; i = i + 1) sd[i] = 16'h0000;
 	// model word = stored halfword, so a window byte offset 2n lives at
 	// slot n of the bank's storage (the arbiter's decode halves byte
 	// offsets, and pbase is the bank's base slot)
 	sd[17'h00000] = 16'hAAAA;  // bank A + byte 0x00000
 	sd[17'h08000] = 16'hDDDD;  // bank A + byte 0x10000
-	sd[20'h20000] = 16'hBBBB;  // bank B + byte 0x00000
-	sd[20'h20008] = 16'hCCCC;  // bank B + byte 0x00010
-	sd[20'h30000] = 16'hEEEE;  // bank C + byte 0x00000
+	sd[20'h10000] = 16'hBBBB;  // bank B + byte 0x00000
+	sd[20'h10008] = 16'hCCCC;  // bank B + byte 0x00010
+	sd[20'h20000] = 16'hEEEE;  // bank C + byte 0x00000
 
 	repeat (4) @(posedge clk);
 	reset = 0;
@@ -411,10 +412,10 @@ initial begin
 
 	// engine A fetches a run (a map row or a tile row) as one burst: four
 	// consecutive halfwords, in address order, for a single grant
-	sd[20'h20000] = 16'h1111;
-	sd[20'h20001] = 16'h2222;
-	sd[20'h20002] = 16'h3333;
-	sd[20'h20003] = 16'h4444;
+	sd[20'h10000] = 16'h1111;
+	sd[20'h10001] = 16'h2222;
+	sd[20'h10002] = 16'h3333;
+	sd[20'h10003] = 16'h4444;
 	i = sd_ops;
 	eng_a_burst(20'h00000, 8'd4);
 	check("engine A burst returned four beats", abn == 4);
@@ -422,24 +423,24 @@ initial begin
 	check("engine A burst beat 1", ab[1] === 16'h2222);
 	check("engine A burst beat 2", ab[2] === 16'h3333);
 	check("engine A burst beat 3", ab[3] === 16'h4444);
-	sd[20'h20000] = 16'hBBBB;
-	sd[20'h20001] = 16'h0000;
-	sd[20'h20002] = 16'h0000;
-	sd[20'h20003] = 16'h0000;
+	sd[20'h10000] = 16'hBBBB;
+	sd[20'h10001] = 16'h0000;
+	sd[20'h10002] = 16'h0000;
+	sd[20'h10003] = 16'h0000;
 
 	//----------------------------------------------------------------
-	// 3. offset remap: bank B at window offset 0x10000 (64 KB units)
+	// 3. offset remap: bank B at Engine A BG offset 1 (0x20000 bytes)
 	//----------------------------------------------------------------
-	wr_cnt(4'd1, 8'h91);      // bank B: enable, MST=1, offset=1
-	eng_a_read(20'h10000, v1);
-	check("engine A at 0x10000 -> bank B base", v1 === 16'hBBBB);
-	cpu_read(20'h10000, v1);
+	wr_cnt(4'd1, 8'h89);      // bank B: enable, MST=1, OFS=1
+	eng_a_read(24'h020000, v1);
+	check("engine A at OFS=1 (0x20000) -> bank B base", v1 === 16'hBBBB);
+	cpu_read(24'h010000, v1);
 	check("CPU at 0x10000 -> bank A (128K covers it)", v1 === 16'hDDDD);
 
 	//----------------------------------------------------------------
 	// 4. disabled bank: open bus, no SDRAM traffic
 	//----------------------------------------------------------------
-	wr_cnt(4'd1, 8'h10);      // bank B: MST=1, offset 0, DISABLED
+	wr_cnt(4'd1, 8'h01);      // bank B: MST=1, offset 0, DISABLED
 	i = sd_ops;
 	eng_a_read(20'h00000, v1);
 	check("disabled bank -> open bus 0", v1 === 16'h0000);
@@ -470,44 +471,36 @@ initial begin
 	check("CPU granted before engine A", t_cpu < t_a);
 
 	//----------------------------------------------------------------
-	// 6. engine B port with an MST=3 bank
+	// 6. engine B port with bank C mapped as Engine B BG (MST=4)
 	//----------------------------------------------------------------
-	wr_cnt(4'd2, 8'h83);      // bank C: enable, MST=3, offset 0
-	eng_b_read(20'h00000, v1);
-	check("engine B at 0 -> bank C (MST 3)", v1 === 16'hEEEE);
-	cpu_read(20'h00000, v1);
-	check("CPU unaffected by MST 3 bank", v1 === 16'hAAAA);
+	wr_cnt(4'd2, 8'h84);      // bank C: enable, MST=4, Engine B BG
+	eng_b_read(24'h200000, v1);
+	check("engine B BG at 0x200000 -> bank C (MST 4)", v1 === 16'hEEEE);
+	cpu_read(24'h000000, v1);
+	check("CPU unaffected by MST 4 bank", v1 === 16'hAAAA);
 
 	//----------------------------------------------------------------
-	// 7. 3D rasterizer write-back
+	// 7. 3D rasterizer writes into an MST=3 128 KB bank (A)
 	//----------------------------------------------------------------
-	// bank I (128K) is the only bank under this model that can hold the
-	// 96 KB frame, so map it to the 3D engine at window 0x20000
-	wr_cnt(4'd8, 8'hA2);      // enable, MST=2 (3D), 128K offset
+	wr_cnt(4'd0, 8'h83);      // bank A: enable, MST=3 (texture/rear-plane)
 	g3_write(17'h0_0000, 16'h5A5A);
-	cpu_read(20'h20000, v1);
-	check("3D pixel written into the MST=2 bank", v1 === 16'h5A5A);
-
-	g3_write(17'h0_8000, 16'hA5A5);      // +32 KB, still inside bank I
-	cpu_read(20'h28000, v1);
-	check("3D frame address honours the byte offset", v1 === 16'hA5A5);
-
-	// a frame offset past a 64 KB bank must not reach SDRAM or hang
-	wr_cnt(4'd8, 8'h00);      // release bank I
-	wr_cnt(4'd1, 8'h82);      // bank B (64K) -> 3D engine
-i = sd_ops;
-	g3_write(17'h1_0000, 16'hDEAD);
-	check("3D write past a 64K bank drops without SDRAM", (sd_ops - i) == 0);
-
-	//----------------------------------------------------------------
-	// 8. 3D layer read port (engine A composites the frame)
-	//----------------------------------------------------------------
-	wr_cnt(4'd1, 8'h80);      // bank B back to CPU
-	wr_cnt(4'd8, 8'hA2);      // bank I -> 3D engine again
 	g3_read(17'h0_0000, 8'd1);
-	check("3D read sees the rasterizer's pixel", g3b[0] === 16'h5A5A);
+	check("3D read sees the rasterizer's pixel in MST=3 bank", g3b[0] === 16'h5A5A);
+
+	g3_write(17'h0_8000, 16'hA5A5);      // +32 KB, inside the frame
 	g3_read(17'h0_8000, 8'd1);
-	check("3D read honours the frame offset", g3b[0] === 16'hA5A5);
+	check("3D frame address honours the byte offset", g3b[0] === 16'hA5A5);
+
+	// no MST=3 bank: the write drops without SDRAM or hang
+	wr_cnt(4'd0, 8'h00);
+i = sd_ops;
+	g3_write(17'h0_8000, 16'hDEAD);
+	check("3D write with no MST=3 bank drops without SDRAM", (sd_ops - i) == 0);
+
+	//----------------------------------------------------------------
+	// 8. 3D layer read burst (engine A composites the frame)
+	//----------------------------------------------------------------
+	wr_cnt(4'd0, 8'h83);      // bank A MST=3 again
 
 	// one request streams a whole run of halfwords in address order: the
 	// merge pass fetches a line this way, paying one grant for 64 pixels
@@ -523,10 +516,9 @@ i = sd_ops;
 	check("3D burst beat 3 follows", g3b[3] === 16'h4444);
 
 	// no bank mapped to the 3D engine: open bus, and it must not hang
-	wr_cnt(4'd8, 8'h00);
+	wr_cnt(4'd0, 8'h00);
 	g3_read(17'h0_0000, 8'd4);
-	check("3D read with no MST=2 bank -> open bus, no beats", g3n == 0);
-	wr_cnt(4'd8, 8'hA2);      // restore for later checks
+	check("3D read with no MST=3 bank -> open bus, no beats", g3n == 0);
 
 	if (errors == 0) $display("tb_vram_arbiter: PASS");
 	else             $display("tb_vram_arbiter: FAIL (%0d errors)", errors);

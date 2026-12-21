@@ -195,14 +195,15 @@ module sys_io (
 	assign irq7 = ime_r7 && ((ie_r7 & if_r7) != 32'd0);
 
 	// device sources per GBATEK's IE/IF bit list
-	// IF bits: 0-3 timers, 7 SIO (the RTC's /INT lands here), 16 IPC sync,
+	// IF bits (GBATEK): 0-2 display, 3-6 timers, 7 SIO/RTC, 16 IPC sync,
 	// 17 send FIFO empty, 18 receive FIFO not empty, 23 ARM7 SPI
-	// FIFO not empty (GBATEK)
+	// FIFO not empty
 	wire [31:0] src9 = irq_src9 |
-	                   {13'd0, ipc_recv9, ipc_send9, ipc_sync9, 12'd0, tmr_irq9};
+	                   {13'd0, ipc_recv9, ipc_send9, ipc_sync9,
+	                    9'd0, tmr_irq9, 3'd0};
 	wire [31:0] src7 = irq_src7 |
 	                   {8'd0, spi_irq, 4'd0, ipc_recv7, ipc_send7, ipc_sync7,
-	                    8'd0, rtc_irq, 3'd0, tmr_irq7};
+	                    8'd0, rtc_irq, tmr_irq7, 3'd0};
 
 	//------------------------------------------------------------------
 	// HALT / POSTFLG

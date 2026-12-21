@@ -34,7 +34,7 @@ module engine_a (
 	// VRAM fetch port toward vram_arbiter (engine A master): a burst of
 	// v_len halfwords streamed back one per cycle
 	output           v_req,
-	output    [19:0] v_addr,
+	output    [23:0] v_addr,
 	output     [7:0] v_len,
 	input            v_ready,
 	input            v_bs_valid,
@@ -82,7 +82,8 @@ renderer_2d renderer (
 `else
 	.d3_present(1'b1),
 `endif
-	.obj_base(20'h1_0000)   // OBJ tiles start at +64 KB (DS A engine)
+	.bg_base(24'h000000),   // Engine A BG window
+	.obj_base(24'h400000)   // Engine A OBJ window
 );
 
 endmodule

@@ -218,12 +218,12 @@ module tb_sys_clk;
 		wr(1'b0, 16'h0100, 16'hFFFA);      // reload write also loads the counter
 		delta = 16'hFFFF - dut.u_tmr7.cnt[0];
 		run(delta * 2);
-		$display("  overflow: at FFFFh cnt=%h IF.0=%b", dut.u_tmr7.cnt[0], if7[0]);
+		$display("  overflow: at FFFFh cnt=%h IF.3=%b", dut.u_tmr7.cnt[0], if7[3]);
 		check(dut.u_tmr7.cnt[0] == 16'hFFFF, "the counter stops at FFFFh before the wrap");
-		check(if7[0] === 1'b0, "no overflow yet");
+		check(if7[3] === 1'b0, "no overflow yet");
 		run(2);                            // the next count is the overflow
 		check(dut.u_tmr7.cnt[0] == 16'hFFFA, "the overflow reloads TM0CNT_L");
-		check(if7[0] === 1'b1, "the overflow raised IF.0");
+		check(if7[3] === 1'b1, "the overflow raised IF.3");
 
 		$display("");
 		$display("  %0d checks, %0d failure(s)", checks, errors);

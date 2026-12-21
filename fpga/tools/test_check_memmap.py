@@ -52,12 +52,12 @@ check("and it reports both splits",
       "SDRAM" in out and "DDR3" in out)
 
 d = tree_with("rtl/bus/main_bus.sv",
-              "EXP_SDRAM_BASE = 25'h700000", "EXP_SDRAM_BASE = 25'h6A0000")
+              "EXP_SDRAM_BASE = 25'h700000", "EXP_SDRAM_BASE = 25'h660000")
 rc, out = run(d)
 check("a pak base on the VRAM banks is refused", rc == 1 and "SDRAM" in out)
 
 d = tree_with("rtl/video/vram_arbiter.sv",
-              "VRAM_SDRAM_TOP  = 24'h6B_0000", "VRAM_SDRAM_TOP  = 24'h70_0000")
+              "VRAM_SDRAM_TOP  = 24'h66_0000", "VRAM_SDRAM_TOP  = 24'h70_0000")
 rc, out = run(d)
 check("a VRAM map grown into the pak is refused", rc == 1)
 

@@ -165,7 +165,7 @@ localparam DEAD = 32'hDEAD_DEAD;
 
 //------------------------------------------------------------------
 // time one 8-unit 16-bit transfer of channel 0, from the enable write to the
-// hardware clearing CNT_H bit 0
+// hardware clearing CNT_H bit 15
 //------------------------------------------------------------------
 integer slow_cycles, fast_cycles;
 
@@ -174,10 +174,10 @@ task time_ch0_transfer(output integer cycles);
 		wr16(8'hB0, 16'h0000); wr16(8'hB2, 16'h0200);   // SAD 0x02000000
 		wr16(8'hB4, 16'h0080); wr16(8'hB6, 16'h0200);   // DAD 0x02000080
 		wr16(8'hB8, 16'd8);
-		wr16(8'hBA, 16'h0001);                          // enable, immediate
+		wr16(8'hBA, 16'h8000);                          // enable, immediate
 		cycles = 0;
 		rd16(8'hBA, rv);
-		while (rv[0] === 1'b1 && cycles < 1000) begin
+		while (rv[15] === 1'b1 && cycles < 1000) begin
 			@(posedge clk);
 			cycles = cycles + 1;
 			rd16(8'hBA, rv);
@@ -212,7 +212,7 @@ initial begin
 	wr16(8'hB0, 16'h0000); wr16(8'hB2, 16'h0200); // SAD 0x02000000
 	wr16(8'hB4, 16'h0042); wr16(8'hB6, 16'h0200); // DAD 0x02000042
 	wr16(8'hB8, 16'd8);                           // count 8 units
-	wr16(8'hBA, 16'h0001);                        // enable, immediate
+	wr16(8'hBA, 16'h8000);                        // enable, immediate
 	repeat (300) @(posedge clk);
 
 	check("16-bit odd dest w16", mem[16] === {16'h0001, DEAD[15:0]});
@@ -222,7 +222,7 @@ initial begin
 	check("16-bit odd dest w20 tail", mem[20] === {DEAD[31:16], 16'h000F});
 
 	rd16(8'hBA, rv);
-	check("ch0 CNT_H cleared at completion", rv[0] === 1'b0);
+	check("ch0 CNT_H cleared at completion", rv[15] === 1'b0);
 	rd16(8'hB0, rv);
 	check("ch0 SAD unchanged", rv === 16'h0000);
 	rd16(8'hB2, rv);
@@ -237,7 +237,7 @@ initial begin
 	wr16(8'hBC, 16'h0010); wr16(8'hBE, 16'h0200); // SAD 0x02000010 (w4)
 	wr16(8'hC0, 16'h0030); wr16(8'hC2, 16'h0200); // DAD 0x02000030 (w12)
 	wr16(8'hC4, 16'd4);
-	wr16(8'hC6, 16'h0041);                        // enable, 32-bit, immediate
+	wr16(8'hC6, 16'h8400);                        // enable, 32-bit, immediate
 	repeat (200) @(posedge clk);
 
 	check("32-bit copy w12", mem[12] === 32'h4444_4444);
@@ -245,7 +245,7 @@ initial begin
 	check("32-bit copy w14", mem[14] === 32'h6666_6666);
 	check("32-bit copy w15", mem[15] === 32'h7777_7777);
 	rd16(8'hC6, rv);
-	check("ch1 CNT_H cleared", rv[0] === 1'b0);
+	check("ch1 CNT_H cleared", rv[15] === 1'b0);
 
 	//----------------------------------------------------------------
 	// 3. vblank timing: armed channel waits for the trigger
@@ -253,11 +253,11 @@ initial begin
 	wr16(8'hC8, 16'h0020); wr16(8'hCA, 16'h0200); // ch2 SAD 0x02000020 (w8)
 	wr16(8'hCC, 16'h0060); wr16(8'hCE, 16'h0200); // DAD 0x02000060 (w24)
 	wr16(8'hD0, 16'd4);
-	wr16(8'hD2, 16'h0081);                        // enable, vblank
+	wr16(8'hD2, 16'h9000);                        // enable, vblank
 	repeat (200) @(posedge clk);
 	check("vblank: no run before trigger", mem[24] === DEAD && mem[25] === DEAD);
 	rd16(8'hD2, rv);
-	check("vblank: still armed", rv[0] === 1'b1);
+	check("vblank: still armed", rv[15] === 1'b1);
 
 	@(posedge clk); vblank <= 1;
 	@(posedge clk); vblank <= 0;
@@ -265,18 +265,18 @@ initial begin
 	check("vblank: ran on trigger", mem[24] === 32'h0808_0808
 	                              && mem[25] === 32'h0909_0909);
 	rd16(8'hD2, rv);
-	check("vblank: enable cleared after one-shot", rv[0] === 1'b0);
+	check("vblank: enable cleared after one-shot", rv[15] === 1'b0);
 
 	//----------------------------------------------------------------
 	// 4. two armed channels on ONE vblank trigger (ch2 + ch3)
 	//----------------------------------------------------------------
 	mem[8]  = 32'h8888_8888;                     // new source data proves
 	mem[9]  = 32'h9999_9999;                     // ch2 runs a second time
-	wr16(8'hD2, 16'h0081);                       // re-arm ch2
+	wr16(8'hD2, 16'h9000);                       // re-arm ch2
 	wr16(8'hD4, 16'h0028); wr16(8'hD6, 16'h0200); // ch3 SAD 0x02000028 (w10)
 	wr16(8'hD8, 16'h0070); wr16(8'hDA, 16'h0200); // DAD 0x02000070 (w28)
 	wr16(8'hDC, 16'd4);
-	wr16(8'hDE, 16'h0081);                       // ch3 armed, vblank
+	wr16(8'hDE, 16'h9000);                       // ch3 armed, vblank
 	repeat (50) @(posedge clk);
 
 	@(posedge clk); vblank <= 1;
@@ -287,9 +287,9 @@ initial begin
 	check("one trigger runs ch3 too", mem[28] === 32'h1010_1010
 	                                && mem[29] === 32'h1111_1111);
 	rd16(8'hD2, rv);
-	check("ch2 disarmed after run", rv[0] === 1'b0);
+	check("ch2 disarmed after run", rv[15] === 1'b0);
 	rd16(8'hDE, rv);
-	check("ch3 disarmed after run", rv[0] === 1'b0);
+	check("ch3 disarmed after run", rv[15] === 1'b0);
 
 	//----------------------------------------------------------------
 	// 5. IRQ on completion
@@ -297,7 +297,7 @@ initial begin
 	wr16(8'hD8, 16'h007C);                       // ch3 DAD 0x0200007C (w31)
 	wr16(8'hDA, 16'h0200);
 	wr16(8'hDC, 16'd1);
-	wr16(8'hDE, 16'h0043);                       // enable+IRQ+32bit+immediate
+	wr16(8'hDE, 16'hC400);                       // enable+IRQ+32bit+immediate
 	repeat (200) @(posedge clk);
 	check("IRQ pulse on completion", irq_seen === 1'b1);
 	check("IRQ transfer landed", mem[31] === 32'h1010_1010);
@@ -306,26 +306,26 @@ initial begin
 	// 6. hblank + repeat: enable stays set, disarm works
 	//----------------------------------------------------------------
 	wr16(8'hD0, 16'd4);
-	wr16(8'hD2, 16'h0121);                       // enable+repeat+hblank
+	wr16(8'hD2, 16'hA200);                       // enable+repeat+hblank
 	repeat (50) @(posedge clk);
 
 	@(posedge clk); hblank <= 1;
 	@(posedge clk); hblank <= 0;
 	repeat (200) @(posedge clk);
 	rd16(8'hD2, rv);
-	check("repeat: enable stays after hblank", rv[0] === 1'b1);
+	check("repeat: enable stays after hblank", rv[15] === 1'b1);
 
 	// second trigger also completes without stalling
 	@(posedge clk); hblank <= 1;
 	@(posedge clk); hblank <= 0;
 	repeat (200) @(posedge clk);
 	rd16(8'hD2, rv);
-	check("repeat: still armed on second hblank", rv[0] === 1'b1);
+	check("repeat: still armed on second hblank", rv[15] === 1'b1);
 
-	wr16(8'hD2, 16'h0120);                       // write enable=0 -> stop
+	wr16(8'hD2, 16'h2200);                       // write enable=0 -> stop
 	repeat (20) @(posedge clk);
 	rd16(8'hD2, rv);
-	check("disarm by enable=0 write", rv[0] === 1'b0);
+	check("disarm by enable=0 write", rv[15] === 1'b0);
 
 	//----------------------------------------------------------------
 	// 7. the gate: a transfer runs at the ARM7's rate

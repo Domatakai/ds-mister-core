@@ -11,7 +11,7 @@
 //     (download size not a multiple of 8 bytes) with byte enables
 //   - hold-until-accept: a strobe granted just before BUSY rises must
 //     be held, never dropped (regression: a lost write wedged the drain)
-//   - header byte 0x80 capacity detection, 32-bit (128 KB << 12 = 512 MB)
+//   - header byte 0x14 capacity detection, 32-bit (128 KB << 12 = 512 MB)
 //   - CPU window reads, including a request whose accept cycle is
 //     covered by BUSY (RD held until the controller takes it)
 //   - the pending latch that keeps a request alive across DDR busy
@@ -214,18 +214,21 @@ function [7:0] hbyte;
 endfunction
 
 task load_rom;
-	input [7:0] cap;      // header byte 0x80: 128 KB << cap
+	input [7:0] cap;      // header byte 0x14: 128 KB << cap
 	integer w;
 	begin
 		@(posedge clk); ioctl_download <= 1;
-		// eight words = the 16 header bytes (title + game code), then payload
+		// eight words = the 16 header bytes (title + game code), then payload;
+		// word at address 0x14 carries the GBATEK capacity byte
 		for (w = 0; w < 8; w = w + 1)
 			send_word(w * 2, {hbyte(2*w+1), hbyte(2*w)});
-		for (w = 8; w < 14; w = w + 1)
-			send_word(w * 2, 16'hA000 + w[15:0]);
-		// the declared size sits far past the header block; 0xFF means the
-		// file has no such byte, which must read back as unknown, not zero
-		if (cap != 8'hFF) send_word(27'h80, {8'h00, cap});
+		for (w = 8; w < 14; w = w + 1) begin
+			if (w == 10) begin
+				// 0xFF means the file has no such byte, so leave it out
+				if (cap != 8'hFF) send_word(27'h14, {8'h00, cap});
+			end else
+				send_word(w * 2, 16'hA000 + w[15:0]);
+		end
 		// header 0x24 / 0x34: the ARM9 and ARM7 entry points, two halfwords each
 		send_word(27'h24, entry9_val[15:0]);
 		send_word(27'h26, entry9_val[31:16]);
@@ -284,9 +287,9 @@ initial begin
 	repeat (4) @(posedge clk);
 	@(posedge clk); ddr_busy <= 0;
 
-	// second line + header word (byte 0x80 -> capacity 8 = 256 Mbit)
+	// second line + header word (byte 0x14 -> capacity 8 = 256 Mbit)
 	for (i = 4; i < 8; i = i + 1) send_word(i * 2, 16'h1000 + i[15:0]);
-	send_word(27'h80, 16'h0008); // 128 KB << 8 = 32 MB = 256 Mbit
+	send_word(27'h14, 16'h0008); // 128 KB << 8 = 32 MB = 256 Mbit
 	@(posedge clk); ioctl_download <= 0;
 	repeat (400) @(posedge clk);
 
@@ -357,10 +360,10 @@ initial begin
 	repeat (4) @(posedge clk);
 	check("save master idle", save_req === 1'b0 && save_wr === 1'b0);
 
-	// --- second load: capacity byte 0x80 = 12 -> 128 KB << 12 = 512 MB.
+	// --- second load: capacity byte 0x14 = 12 -> 128 KB << 12 = 512 MB.
 	//     A 28-bit rom_bytes would truncate this to 0 (regression).
 	@(posedge clk); ioctl_download <= 1;
-	send_word(27'h80, 16'h000C);
+	send_word(27'h14, 16'h000C);
 	@(posedge clk); ioctl_download <= 0;
 	repeat (100) @(posedge clk);
 	check("reload sets cart_loaded", cart_loaded === 1'b1);
@@ -459,12 +462,12 @@ initial begin
 	check("save types survive a core reset",
 	      slot_save[3:0] === 4'd5 && slot_save[7:4] === 4'd6);
 
-	// a file that never presents byte 0x80 leaves the size unknown
+	// a file that never presents byte 0x14 leaves the size unknown
 	set_title("THIRD GAME  ");
 	set_code("AYCE");
 	load_rom(8'hFF);
 	check("third game fills slot 2", slot_valid === 4'b0111);
-	check("a file without 0x80 has no declared size", slot_caps[23:16] === 8'hFF);
+	check("a file without 0x14 has no declared size", slot_caps[23:16] === 8'hFF);
 	check("the third game records its save type", slot_save[11:8] === 4'd6);
 	// NAND is not SPI backup memory: the chip answers nothing, so the probe
 	// reports no save type for that slot instead of echoing the OSD row

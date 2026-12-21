@@ -10,14 +10,14 @@
 //   0xB0+12n  SAD   [31:0] source address
 //   0xB4+12n  DAD   [31:0] destination address
 //   0xB8+12n  CNT_L [15:0] word count (0 = 0x4000 units, GBATEK)
-//   0xBC+12n  CNT_H [15:0] control
-//             [0]     enable (0->1 write arms the channel)
-//             [1]     IRQ on completion
-//             [2]     dest mode: 0 inc, 1 dec, 2 fixed, 3 inc/reload
-//             [4:3]   src  mode: 0 inc, 1 dec, 2 fixed, 3 prohibited
-//             [5]     repeat (vblank/hblank only; reloads count/pointers)
-//             [6]     32-bit (0 = 16-bit units)
-//             [8:7]   timing: 0 immediate, 1 vblank, 2 hblank, 3 special
+//   0xBC+12n  CNT_H [15:0] control (GBATEK GBA/DS DMA layout)
+//             [6:5]   dest mode: 0 inc, 1 dec, 2 fixed, 3 inc/reload
+//             [8:7]   src  mode: 0 inc, 1 dec, 2 fixed, 3 prohibited
+//             [9]     repeat (reloads count and pointers)
+//             [10]    32-bit (0 = 16-bit units)
+//             [13:12] timing: 0 immediate, 1 vblank, 2 hblank, 3 special
+//             [14]    IRQ on completion
+//             [15]    enable (0->1 write arms the channel)
 //
 // Trigger behaviour: immediate runs on the enable write; vblank/hblank
 // channels stay armed and run once per trigger while the enable bit is
@@ -148,9 +148,9 @@ always @(posedge clk) begin
 		5'd8:  cnt_l[wch]      <= reg_data;
 		5'd10: begin
 			cnt_h[wch] <= reg_data;
-			if (reg_data[0] && !cnt_h[wch][0])
+			if (reg_data[15] && !cnt_h[wch][15])
 				arm_pulse[wch]   <= 1'b1;  // 0->1 enable: arm
-			else if (!reg_data[0] && cnt_h[wch][0])
+			else if (!reg_data[15] && cnt_h[wch][15])
 				disarm_pulse[wch] <= 1'b1; // 1->0: stop
 		end
 		default: ;
@@ -159,7 +159,7 @@ always @(posedge clk) begin
 
 	// hardware clears the enable bit of a one-shot channel at completion
 	for (i = 0; i < 4; i = i + 1)
-		if (done_pulse[i]) cnt_h[i][0] <= 1'b0;
+		if (done_pulse[i]) cnt_h[i][15] <= 1'b0;
 
 	if (reset) begin
 		arm_pulse    <= 4'd0;
@@ -209,8 +209,8 @@ reg [3:0]  done_r = 4'd0;
 assign done_pulse = done_r;
 
 wire [15:0] ctl    = cnt_h[tch];
-wire        unit32 = ctl[6];
-wire [1:0]  timing = ctl[8:7];
+wire        unit32 = ctl[10];
+wire [1:0]  timing = ctl[13:12];
 
 // pick the lowest-index armed channel matching the pending trigger
 // (loop runs 3->0 so the last match is the lowest index)
@@ -221,7 +221,7 @@ always @(*) begin
 	pick       = 2'd0;
 	pick_found = 1'b0;
 	for (kk = 3; kk >= 0; kk = kk - 1) begin
-		if (run_en[kk] && cnt_h[kk][8:7] == trig_kind && cur_cnt[kk] != 16'd0) begin
+		if (run_en[kk] && cnt_h[kk][13:12] == trig_kind && cur_cnt[kk] != 16'd0) begin
 			pick       = kk[1:0];
 			pick_found = 1'b1;
 		end
@@ -271,7 +271,7 @@ always @(posedge clk) begin
 			cur_src[i] <= sad[i];
 			cur_dst[i] <= dad[i];
 			cur_cnt[i] <= (cnt_l[i] == 16'd0) ? 16'h4000 : cnt_l[i];
-			if (cnt_h[i][8:7] == 2'd0)
+			if (cnt_h[i][13:12] == 2'd0)
 				imm_pend[i] <= 1'b1;
 		end
 		if (disarm_pulse[i]) begin
@@ -315,15 +315,17 @@ always @(posedge clk) begin
 	T_WRW: begin
 		if (d_ok) begin
 			// advance pointers per the control modes
-			if (ctl[4:3] == 2'd0)      cur_src[tch] <= cur_src[tch] + unit_bytes;
-			else if (ctl[4:3] == 2'd1) cur_src[tch] <= cur_src[tch] - unit_bytes;
-			if (ctl[2] == 1'b0)        cur_dst[tch] <= cur_dst[tch] + unit_bytes;
-			else if (ctl[2] == 1'b1)   cur_dst[tch] <= cur_dst[tch] - unit_bytes;
+			if (ctl[8:7] == 2'd0)      cur_src[tch] <= cur_src[tch] + unit_bytes;
+			else if (ctl[8:7] == 2'd1) cur_src[tch] <= cur_src[tch] - unit_bytes;
+			if (ctl[6:5] != 2'd2) begin
+				if (ctl[6:5] == 2'd1)  cur_dst[tch] <= cur_dst[tch] - unit_bytes;
+				else                   cur_dst[tch] <= cur_dst[tch] + unit_bytes;
+			end
 
 			if (cur_cnt[tch] == 16'd1) begin
 				// channel complete
-				if (ctl[1]) irq_set[tch] <= 1'b1;
-				if (!ctl[5] || timing == 2'd0) begin
+				if (ctl[14]) irq_set[tch] <= 1'b1;
+				if (!ctl[9] || timing == 2'd0) begin
 					// one-shot (or immediate): disarm; the
 					// completion pulse clears cnt_h enable
 					run_en[tch]   <= 1'b0;
@@ -332,9 +334,9 @@ always @(posedge clk) begin
 				end else begin
 					// repeat: reload per GBATEK
 					cur_cnt[tch] <= (cnt_l[tch] == 16'd0) ? 16'h4000 : cnt_l[tch];
-					if (ctl[2] == 1'b0 || ctl[2] == 1'b1)
-						cur_dst[tch] <= dad[tch]; // inc/dec reload
-					if (ctl[4:3] != 2'd2)
+					if (ctl[6:5] == 2'd3)
+						cur_dst[tch] <= dad[tch]; // inc/reload
+					if (ctl[8:7] != 2'd2)
 						cur_src[tch] <= sad[tch]; // fixed keeps src
 				end
 				tstate <= T_IDLE;

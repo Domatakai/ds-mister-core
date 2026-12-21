@@ -56,12 +56,12 @@ always @(posedge clk) oam_q <= oam[oam_addr];
 // ---- VRAM model: one stored halfword per two address units (what the
 // arbiter's decode does), a burst of v_len beats back to back, then ready
 wire        v_req;
-wire [19:0] v_addr;
+wire [23:0] v_addr;
 wire  [7:0] v_len;
 reg         v_ready = 0;
 reg         v_bs_valid = 0;
 reg  [15:0] v_bs_data = 0;
-reg  [15:0] vram [0:131071]; // 256K halfwords (window halfwords)
+reg  [15:0] vram [0:262143]; // BG region + separate Engine A OBJ region
 
 localparam M_IDLE = 2'd0, M_LAT = 2'd1, M_BURST = 2'd2, M_DROP = 2'd3;
 
@@ -82,7 +82,9 @@ always @(posedge clk) begin
 	M_IDLE: if (v_req) begin
 		vram_bursts <= vram_bursts + 1;
 		m_req   <= v_addr;
-		m_idx   <= {1'b0, v_addr[17:1]};
+		m_idx   <= (v_addr[23:20] == 4'h4)
+		           ? (18'h20000 + {1'b0, v_addr[17:1]})
+		           : {1'b0, v_addr[17:1]};
 		m_left  <= (v_len == 8'd0) ? 8'd1 : v_len;
 		m_lat   <= 2'd3;
 		mstate  <= M_BURST;
@@ -192,7 +194,8 @@ renderer_2d dut (
 	.d3_bs_valid(d3_bs_valid),
 	.d3_bs_data(d3_bs_data),
 	.d3_present(1'b1),
-	.obj_base(20'h1_0000)
+	.bg_base(24'h000000),
+	.obj_base(24'h400000)
 );
 
 //------------------------------------------------------------------
@@ -309,8 +312,8 @@ integer k;
 initial begin
 	// ---- palette: backdrop + BG bank 0 + OBJ palette
 	for (k = 0; k < 1024; k = k + 1) pal[k] = 16'h0000;
-	pal[0]   = 16'h001F; // backdrop: blue
-	pal[1]   = 16'h7C00; // BG colour 1: red
+	pal[0]   = 16'h001F; // backdrop: hardware BGR555 red -> RGB 7C00
+	pal[1]   = 16'h7C00; // BG colour 1: hardware BGR555 blue -> RGB 001F
 	pal[514] = 16'h03E0; // OBJ colour 2 (512 + 2): green
 	pal[515] = 16'h7C1F; // OBJ colour 3 (512 + 3): magenta
 
@@ -338,13 +341,13 @@ initial begin
 	frame[51]  = 16'h7C1F;   // same colour, coverage bit clear
 	// the second lane of a pair on its own: adjacent columns share a line
 	// buffer word, so this catches a lost odd column
-	frame[53]  = 16'hE3E0;   // opaque, 0x63E0 after the coverage bit goes
+	frame[53]  = 16'hE3E0;   // opaque BGR 63E0 -> RGB 03F8
 	// a pixel in the merge's third 64-pixel chunk: the chunk addresses have
 	// to stay on the line, not walk off its end
-	frame[140] = 16'hE7E0;   // opaque, 0x67E0 after the coverage bit goes
+	frame[140] = 16'hE7E0;   // opaque BGR 67E0 -> RGB 03F9
 
 	// ---- VRAM
-	for (k = 0; k < 131072; k = k + 1) vram[k] = 16'h0000;
+	for (k = 0; k < 262144; k = k + 1) vram[k] = 16'h0000;
 	// BG0 map (screen base 0): all 32 entries -> tile 0; col 0 flips.
 	// BG0 char base is 16 KB (BGxCNT[3:2]=1) so tile data at byte
 	// 0x4000 does not collide with the map at byte 0.
@@ -355,12 +358,12 @@ initial begin
 	vram[16'h2001] = 16'h0000;     // row0 hw1: pixels 0,0,0,0
 	vram[16'h2002] = 16'h1111;     // row1 hw0: all four = 1
 	vram[16'h2003] = 16'h1111;     // row1 hw1: all four = 1
-	// OBJ tile row: obj_base 0x10000 -> halfword idx 0x8000; tile 1 (the
-	// second sprite) is 32 bytes later, at halfword 0x8010
-	vram[16'h8000] = 16'h2222;     // sprite row0 hw0: all idx 2
-	vram[16'h8001] = 16'h2222;     // sprite row0 hw1: all idx 2
-	vram[16'h8010] = 16'h3333;     // sprite 1 row0: all idx 3
-	vram[16'h8011] = 16'h3333;
+	// OBJ tile row: Engine A OBJ window base 0x400000 -> model region
+	// 0x20000; tile 1 (the second sprite) is 32 bytes later at 0x20010
+	vram[18'h20000] = 16'h2222;    // sprite row0 hw0: all idx 2
+	vram[18'h20001] = 16'h2222;    // sprite row0 hw1: all idx 2
+	vram[18'h20010] = 16'h3333;    // sprite 1 row0: all idx 3
+	vram[18'h20011] = 16'h3333;
 	// sprite row1 stays 0 (transparent)
 
 	repeat (4) @(posedge clk);
@@ -370,8 +373,8 @@ initial begin
 	// ---- program the engine
 	wr_reg(7'h00, 16'h1100); // DISPCNT: mode 0, BG0 + OBJ enable
 	wr_reg(7'h08, 16'h0004); // BG0CNT: char base = 16 KB, 32x32, 4bpp
-	wr_reg(7'h48, 16'h0000); // BG0HOFS
-	wr_reg(7'h4A, 16'h0000); // BG0VOFS
+	wr_reg(7'h10, 16'h0000); // BG0HOFS
+	wr_reg(7'h12, 16'h0000); // BG0VOFS
 	wr_reg(7'h60, 16'h0001); // DISP3DCNT: 3D layer on (priority = BG0CNT)
 
 	// ---- deep blanking: prefetch starts once blank_cnt saturates
@@ -381,23 +384,23 @@ initial begin
 
 	// ---- display line 0
 	sample(8'd0, 8'd0, v);
-	check("L0 x0 hflip -> 0", v, 16'h001F);
+	check("L0 x0 hflip -> 0", v, 16'h7C00);
 	sample(8'd6, 8'd0, v);
-	check("L0 x6 hflip -> colour1", v, 16'h7C00);
+	check("L0 x6 hflip -> colour1", v, 16'h001F);
 	sample(8'd8, 8'd0, v);
-	check("L0 x8 colour1", v, 16'h7C00);
+	check("L0 x8 colour1", v, 16'h001F);
 	sample(8'd10, 8'd0, v);
-	check("L0 x10 transparent -> backdrop", v, 16'h001F);
+	check("L0 x10 transparent -> backdrop", v, 16'h7C00);
 	sample(8'd100, 8'd0, v);
 	check("L0 x100 sprite beats BG", v, 16'h03E0);
 	sample(8'd108, 8'd0, v);
-	check("L0 x108 outside sprite", v, 16'h001F);
+	check("L0 x108 outside sprite", v, 16'h7C00);
 	sample(8'd50, 8'd0, v);
 	check("L0 x50 3D pixel over backdrop", v, 16'h7C1F);
 	sample(8'd51, 8'd0, v);
-	check("L0 x51 clear coverage -> backdrop", v, 16'h001F);
+	check("L0 x51 clear coverage -> backdrop", v, 16'h7C00);
 	sample(8'd53, 8'd0, v);
-	check("L0 x53 odd column of a line draws", v, 16'h63E0);
+	check("L0 x53 odd column of a line draws", v, 16'h03F8);
 	sample(8'd100, 8'd0, v);
 	check("L0 x100 sprite wins 3D tie", v, 16'h03E0);
 	// the second sprite lives in OAM entry 1: found by the same scan pass,
@@ -407,13 +410,13 @@ initial begin
 	sample(8'd207, 8'd0, v);
 	check("L0 x207 second sprite, last pixel", v, 16'h7C1F);
 	sample(8'd210, 8'd0, v);
-	check("L0 x210 past both sprites, BG transparent", v, 16'h001F);
+	check("L0 x210 past both sprites, BG transparent", v, 16'h7C00);
 	sample(8'd160, 8'd0, v);
-	check("L0 x160 sprite at y=64 stays off this line, BG shows", v, 16'h7C00);
+	check("L0 x160 sprite at y=64 stays off this line, BG shows", v, 16'h001F);
 	sample(8'd162, 8'd0, v);
-	check("L0 x162 still BG, no magenta but its own tile", v, 16'h001F);
+	check("L0 x162 still BG, no magenta but its own tile", v, 16'h7C00);
 	sample(8'd140, 8'd0, v);
-	check("L0 x140 3D pixel from the third merge chunk", v, 16'h67E0);
+	check("L0 x140 3D pixel from the third merge chunk", v, 16'h03F9);
 	on = 1'b0;
 	px = 8'hFF;
 
@@ -422,9 +425,9 @@ initial begin
 
 	// ---- display line 1 (row 1 of tile/sprite differs)
 	sample(8'd5, 8'd1, v);
-	check("L1 x5 row1 colour1", v, 16'h7C00);
+	check("L1 x5 row1 colour1", v, 16'h001F);
 	sample(8'd100, 8'd1, v);
-	check("L1 x100 sprite row1 transparent", v, 16'h7C00);
+	check("L1 x100 sprite row1 transparent", v, 16'h001F);
 	on = 1'b0;
 
 	// ---- what one line costs now that both fetches are bursts ----------
@@ -454,8 +457,8 @@ initial begin
 	py = 8'hFF;
 	wr_reg(7'h00, 16'h0100); // mode 0, BG0 only: no OBJ, no 3D merge
 	wr_reg(7'h08, 16'h4084); // BG0: 64x32, 8bpp, char base 16 KB, screen base 0
-	wr_reg(7'h48, 16'h00E0); // BG0HOFS = 224 (28 tiles)
-	wr_reg(7'h4A, 16'h0000); // BG0VOFS
+	wr_reg(7'h10, 16'h00E0); // BG0HOFS = 224 (28 tiles)
+	wr_reg(7'h12, 16'h0000); // BG0VOFS
 	wr_reg(7'h60, 16'h0000); // DISP3DCNT: layer off
 	pal[2] = 16'h03E0;       // 8bpp BG index 2: green
 	// tile 0 (char base 16 KB -> halfword 0x2000, 4 halfwords per row)
@@ -488,11 +491,11 @@ initial begin
 	check_true("the 64-wide map row came in as two bursts",
 	           (line_bursts > 0) && (line_bursts < 50));
 	sample(8'd0, 8'd8, v);
-	check("8bpp 64-wide x0 index 1", v, 16'h7C00);
+	check("8bpp 64-wide x0 index 1", v, 16'h001F);
 	sample(8'd3, 8'd8, v);
 	check("8bpp x3 is the second half of halfword 1", v, 16'h03E0);
 	sample(8'd7, 8'd8, v);
-	check("8bpp x7 is the fourth tile-row halfword", v, 16'h7C00);
+	check("8bpp x7 is the fourth tile-row halfword", v, 16'h001F);
 	sample(8'd40, 8'd8, v);
 	check("upper map half: column 5 shows tile 1", v, 16'h03E0);
 	sample(8'd47, 8'd8, v);

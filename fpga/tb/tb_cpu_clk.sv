@@ -193,7 +193,8 @@ wire [15:0] arb_rdata;
 
 main_bus dut (
 	.clk(clk), .reset(bus_reset),
-	.ce7(ce7), .ram_exp(2'd0), .rumble_pak(1'b0),
+	.ce7(ce7), .line_tick(1'b0), .hblank_level(1'b0),
+	.ram_exp(2'd0), .rumble_pak(1'b0),
 	.motion_pak(1'b0), .stick_l(16'd0), .stick_r(16'd0),
 	.ds_keys(12'hFFF), .lang(3'd0), .hinge_closed(1'b0),
 	.touch_x(9'd0), .touch_y(8'd0), .touch_down(1'b0), .mic_in(12'h400),
@@ -208,9 +209,12 @@ main_bus dut (
 	.exp_ddr_sel(), .exp_ddr_hw(),
 	.vramcnt_we(), .vramcnt_addr(), .vramcnt_data(),
 	.vram_valid(1'b0), .vram_rdata(16'd0),
-	.dma_reg_rdata(16'd0),
-	.d_addr(32'd0), .d_wdata(32'd0), .d_be(4'd0),
-	.d_rd(1'b0), .d_wr(1'b0), .dma_irq(4'd0),
+	.dma9_reg_rdata(16'd0),
+	.d9_addr(32'd0), .d9_wdata(32'd0), .d9_be(4'd0),
+	.d9_rd(1'b0), .d9_wr(1'b0), .dma9_irq(4'd0),
+	.dma7_reg_rdata(16'd0),
+	.d7_addr(32'd0), .d7_wdata(32'd0), .d7_be(4'd0),
+	.d7_rd(1'b0), .d7_wr(1'b0), .dma7_irq(4'd0),
 	.pal_ra_a(10'd0), .pal_ra_b(10'd0),
 	.oam_ra_a(10'd0), .oam_ra_b(10'd0),
 	.cheat_chk_en(), .cheat_chk_addr(), .cheat_chk_word(),
@@ -220,7 +224,8 @@ main_bus dut (
 	.midi_wr(), .midi_rd(),
 	.midi_addr(), .midi_wdata(), .midi_rdata(16'd0),
 	.spu_acc(), .spu_we(), .spu_addr(), .spu_wdata(), .spu_rdata(16'd0),
-	.dispcnt_a(), .dispcnt_b(), .irq_master_enable(),
+	.dispcnt_a(), .dispcnt_b(), .vblank_t(), .hblank_t(),
+	.irq_master_enable(),
 	.irq_enable(), .irq_flags()
 );
 
@@ -275,7 +280,7 @@ always @(posedge clk) begin
 	if (trace_on && trace_left > 0) begin
 		trace_left = trace_left - 1;
 		$display("    %5d st=%0d act=%b%b%b blk=%b%b req=%b%b rdy=%b%b rdat=%h pc9=%h pc7=%h",
-		         $time / 20, dut.state, dut.m9_active, dut.m7_active, dut.d_active,
+		         $time / 20, dut.state, dut.m9_active, dut.m7_active,
 		         dut.m9_block, dut.m7_block, m9_rd, m7_rd, m9_ready, m7_ready,
 		         m9_rdata, pc9, pc7);
 	end

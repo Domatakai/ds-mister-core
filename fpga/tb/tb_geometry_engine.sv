@@ -31,7 +31,7 @@ wire [31:0] reg_rdata;
 wire        vtx_valid;
 wire signed [31:0] vtx_x, vtx_y, vtx_z;
 wire        vtx_clip;
-wire  [7:0] vtx_color;
+wire [14:0] vtx_color;
 wire  [1:0] vtx_poly;
 wire        vtx_first;
 
@@ -126,7 +126,7 @@ task stat(output [31:0] value);
 endtask
 
 // consume the next emitted vertex and compare it
-task vtx(input signed [31:0] ex, input signed [31:0] ey, input [1:0] ep, input [7:0] ec);
+task vtx(input signed [31:0] ex, input signed [31:0] ey, input [1:0] ep, input [14:0] ec);
 	begin
 		guard = 0;
 		while (!vtx_valid && guard < 400) begin
@@ -186,25 +186,25 @@ initial begin
 	wr(32'h0000_0000);                       // x = 0, y = 0
 	wr(32'h0000_1000);                       // z = 0, w = 1.0
 	exp_first = 1;                           // first vertex of the list
-	vtx(32'h0007_F800, 32'h0005_F800, 2'd0, 8'hFF);  // 127.5, 95.5
+	vtx(32'h0007_F800, 32'h0005_F800, 2'd0, 15'h7FFF);  // 127.5, 95.5
 
 	// 7 — VTX_XY at (1.0, -1.0) maps to the right edge / top edge
 	op(8'h25);
 	wr(32'hF000_1000);                       // x = 1.0, y = -1.0
 	exp_first = 0;
-	vtx(32'h000F_F000, 32'd0, 2'd0, 8'hFF);  // 255.0, 0.0
+	vtx(32'h000F_F000, 32'd0, 2'd0, 15'h7FFF);  // 255.0, 0.0
 
 	// 8 — a new colour shows up in the next vertex
-	op(8'h20); wr(32'h0000_7C00);            // COLOR (red)
+	op(8'h20); wr(32'h0000_001F);            // COLOR (hardware BGR555 red)
 	op(8'h25); wr(32'h0000_0000);
 	exp_first = 0;
-	vtx(32'h0007_F800, 32'h0005_F800, 2'd0, 8'h00);
+	vtx(32'h0007_F800, 32'h0005_F800, 2'd0, 15'h001F);
 
 	// 9 — BEGIN_VTXS carries the polygon mode through to the vertex
 	op(8'h40); wr(32'h0000_0002);            // BEGIN_VTXS triangle strip
 	op(8'h25); wr(32'h0000_0000);
 	exp_first = 1;
-	vtx(32'h0007_F800, 32'h0005_F800, 2'd2, 8'h00);
+	vtx(32'h0007_F800, 32'h0005_F800, 2'd2, 15'h001F);
 
 	// 9b — two BEGIN_VTXS with no vertex between them: the next vertex is
 	//      still the first of a list, so an empty list cannot cancel the
@@ -213,7 +213,7 @@ initial begin
 	op(8'h40); wr(32'h0000_0002);            // and again: an empty list
 	op(8'h25); wr(32'h0000_0000);
 	exp_first = 1;
-	vtx(32'h0007_F800, 32'h0005_F800, 2'd2, 8'h00);
+	vtx(32'h0007_F800, 32'h0005_F800, 2'd2, 15'h001F);
 
 	// 10 — matrix stack: push twice, pop both
 	op(8'h11);                               // MTX_PUSH
@@ -228,7 +228,7 @@ initial begin
 	op(8'h1B); wr(32'h0000_0800); wr(32'h0000_1000); wr(32'h0000_1000);
 	op(8'h25); wr(32'h0000_1000);            // x = 1.0 -> 0.5
 	exp_first = 0;
-	vtx(32'h000B_F400, 32'h0005_F800, 2'd2, 8'h00);  // 191.25, 95.5
+	vtx(32'h000B_F400, 32'h0005_F800, 2'd2, 15'h001F);  // 191.25, 95.5
 
 	// 11b — MTX_TRANS moves row 3 through the upper 3x3: translate by
 	//       (1.0, 0, 0) and the vertex at the origin moves a whole unit
@@ -236,7 +236,7 @@ initial begin
 	op(8'h1C); wr(32'h0000_1000); wr(32'h0000_0000); wr(32'h0000_0000);
 	op(8'h25); wr(32'h0000_0000);
 	exp_first = 0;
-	vtx(32'h000F_F000, 32'h0005_F800, 2'd2, 8'h00);  // 255.0, 95.5
+	vtx(32'h000F_F000, 32'h0005_F800, 2'd2, 15'h001F);  // 255.0, 95.5
 
 	// 12 — back to identity, then prove a skipped opcode keeps the stream
 	//      in sync: TEXCOORD (1 param) and BOX_TEST (3 params) are decoded
@@ -249,29 +249,29 @@ initial begin
 	op(8'h40); wr(32'h0000_0000);
 	op(8'h25); wr(32'h0000_0000);
 	exp_first = 1;
-	vtx(32'h0007_F800, 32'h0005_F800, 2'd0, 8'h00);
+	vtx(32'h0007_F800, 32'h0005_F800, 2'd0, 15'h001F);
 
 	// 13 — VTX_10 carries x, y and z as 10-bit values with a 6-bit
 	//      fraction, so 1.0 is 64 and the engine shifts it into 4.12
 	op(8'h24); wr(32'h020F_0040);            // x=1.0, y=-1.0, z=0.5
 	exp_first = 0;
-	vtx(32'h000F_F000, 32'd0, 2'd0, 8'h00);  // 255.0, 0.0
+	vtx(32'h000F_F000, 32'd0, 2'd0, 15'h001F);  // 255.0, 0.0
 
 	// 13b — VTX_XZ writes x and z and leaves y where it was
 	op(8'h26); wr(32'h0000_0800);            // x=0.5, y stays -1.0
 	exp_first = 0;
-	vtx(32'h000B_F400, 32'd0, 2'd0, 8'h00);  // 191.25, 0.0
+	vtx(32'h000B_F400, 32'd0, 2'd0, 15'h001F);  // 191.25, 0.0
 
 	// 13c — VTX_YZ writes y and z and leaves x where it was
 	op(8'h27); wr(32'h0000_1000);            // y=1.0, x stays 0.5
 	exp_first = 0;
-	vtx(32'h000B_F400, 32'h000B_F000, 2'd0, 8'h00);  // 191.25, 191.0
+	vtx(32'h000B_F400, 32'h000B_F000, 2'd0, 15'h001F);  // 191.25, 191.0
 
 	// 13d — VTX_DIFF adds a 10-bit delta whose low bits are already a
 	//       4.12 value, so one field reaches 0.125; 0x100 is 0.0625
 	op(8'h28); wr(32'h0004_0100);            // dx = dy = +0.0625
 	exp_first = 0;
-	vtx(32'h000C_7380, 32'h000C_4F80, 2'd0, 8'h00);  // 199.22, 196.97
+	vtx(32'h000C_7380, 32'h000C_4F80, 2'd0, 15'h001F);  // 199.22, 196.97
 
 	// 14 — MTX_LOAD_4x3: twelve words fill rows 0..2 and the translation
 	//      row, so a vertex at the origin moves by the translation
@@ -282,7 +282,7 @@ initial begin
 	wr(32'h0000_1000); wr(0); wr(0);         // row 3: translate x by 1.0
 	op(8'h25); wr(32'h0000_0000);
 	exp_first = 0;
-	vtx(32'h000F_F000, 32'h0005_F800, 2'd0, 8'h00);  // 255.0, 95.5
+	vtx(32'h000F_F000, 32'h0005_F800, 2'd0, 15'h001F);  // 255.0, 95.5
 
 	// 15 — MTX_MULT_4x4 sets C = M*C: the identity times a translation is
 	//      that translation, so the vertex at the origin moves a unit
@@ -294,7 +294,7 @@ initial begin
 	wr(32'h0000_1000); wr(0); wr(0); wr(32'h0000_1000);
 	op(8'h25); wr(32'h0000_0000);
 	exp_first = 0;
-	vtx(32'h000F_F000, 32'h0005_F800, 2'd0, 8'h00);  // 255.0, 95.5
+	vtx(32'h000F_F000, 32'h0005_F800, 2'd0, 15'h001F);  // 255.0, 95.5
 
 	// 16 — MTX_MULT_4x3 takes the same twelve words and translates y
 	op(8'h15);                               // MTX_IDENTITY
@@ -305,7 +305,7 @@ initial begin
 	wr(0); wr(32'h0000_1000); wr(0);         // row 3: translate y by 1.0
 	op(8'h25); wr(32'h0000_0000);
 	exp_first = 0;
-	vtx(32'h0007_F800, 32'h000B_F000, 2'd0, 8'h00);  // 127.5, 191.0
+	vtx(32'h0007_F800, 32'h000B_F000, 2'd0, 15'h001F);  // 127.5, 191.0
 
 	// 17 — MTX_MULT_3x3 scales the upper 3x3 and leaves the rest alone:
 	//      the current matrix is the identity, so y is halved
@@ -316,7 +316,7 @@ initial begin
 	wr(0); wr(0); wr(32'h0000_1000);         // row 2
 	op(8'h25); wr(32'h1000_0000);            // x=0, y=1.0
 	exp_first = 0;
-	vtx(32'h0007_F800, 32'h0008_F400, 2'd0, 8'h00);  // 127.5, 143.25
+	vtx(32'h0007_F800, 32'h0008_F400, 2'd0, 15'h001F);  // 127.5, 143.25
 
 	// 18 — MTX_MULT multiplies the current matrix on its right (C = M*C),
 	//      which only shows when neither matrix is the identity: translate
@@ -332,7 +332,7 @@ initial begin
 	wr(0); wr(0); wr(0); wr(32'h0000_1000);
 	op(8'h25); wr(32'h0000_0000);            // x=0, y=0
 	exp_first = 0;
-	vtx(32'h000F_F000, 32'h0005_F800, 2'd0, 8'h00);  // 255.0, 95.5
+	vtx(32'h000F_F000, 32'h0005_F800, 2'd0, 15'h001F);  // 255.0, 95.5
 
 	// 19 — the transformed z leaves the engine: the same MTX_MULT path that
 	//      carries x and y also carries z, so a vertex at z = 1.0 through a
@@ -349,7 +349,7 @@ initial begin
 	exp_first = 0;
 	z_on  = 1;
 	exp_z = 8;          // W = 1.0 in 12.3, the 15-bit W-buffer word
-	vtx(32'h0007_F800, 32'h0005_F800, 2'd0, 8'h00);
+	vtx(32'h0007_F800, 32'h0005_F800, 2'd0, 15'h001F);
 	z_on  = 0;
 
 	// ---- the perspective divide, and the view volume -------------------
@@ -374,7 +374,7 @@ initial begin
 	exp_clip  = 0;
 	z_on  = 1;
 	exp_z = 16;
-	vtx(32'h000B_F400, 32'h0005_F800, 2'd0, 8'h00);
+	vtx(32'h000B_F400, 32'h0005_F800, 2'd0, 15'h001F);
 	z_on  = 0;
 
 	// 22 — w from z: row 2, column 3 is -1.0, so w = -z. At z = -2.0 the
@@ -391,7 +391,7 @@ initial begin
 	exp_clip  = 0;
 	z_on  = 1;
 	exp_z = 16;
-	vtx(32'h000B_F400, 32'h0005_F800, 2'd0, 8'h00);
+	vtx(32'h000B_F400, 32'h0005_F800, 2'd0, 15'h001F);
 	z_on  = 0;
 
 	// 23 — behind the camera: z = +2.0 gives w = -2.0, so the vertex is
@@ -403,7 +403,7 @@ initial begin
 	exp_clip  = 1;
 	z_on  = 1;
 	exp_z = 32767;                  // the far word, so a caller sees a depth
-	vtx(32'd0, 32'd0, 2'd0, 8'h00);
+	vtx(32'd0, 32'd0, 2'd0, 15'h001F);
 	z_on  = 0;
 
 	// 24 — w = 0 exactly: the divider does not run and the vertex is
@@ -415,7 +415,7 @@ initial begin
 	exp_clip  = 1;
 	z_on  = 1;
 	exp_z = 32767;
-	vtx(32'd0, 32'd0, 2'd0, 8'h00);
+	vtx(32'd0, 32'd0, 2'd0, 15'h001F);
 	z_on  = 0;
 
 	// 25 — past the far edge: a projection that puts w at 16384.0 is beyond
@@ -432,7 +432,7 @@ initial begin
 	exp_clip  = 1;
 	z_on  = 1;
 	exp_z = 32767;
-	vtx(32'd0, 32'd0, 2'd0, 8'h00);
+	vtx(32'd0, 32'd0, 2'd0, 15'h001F);
 	z_on  = 0;
 
 	// 26 — the divide is not free: count the clocks from the VTX command to

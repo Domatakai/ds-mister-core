@@ -9,8 +9,8 @@
 //     more pixels (x+y >= 3 within 0..3 on both axes): 20 emissions over
 //     16 distinct addresses, the 4 pixels of the shared x+y=3 edge drawn
 //     twice.
-//   * RGB555 expansion of 0x1B is 0x037F plus the bit-15 coverage
-//     marker -> 0x837F; white is 0xFFFF.
+//   * Hardware BGR555 passes through unchanged; 0x037F plus the bit-15
+//     coverage marker is 0x837F; white is 0xFFFF.
 //   * A triangle far off-screen must still clip to 0..255 x 0..191.
 //   * A quad is two triangles, (v0,v1,v2) then (v0,v2,v3). A 4x4 square
 //     covers 16 pixels and draws the 4 of its diagonal twice: 20
@@ -57,7 +57,7 @@ reg         vtx_valid = 0;
 reg signed [31:0] vtx_x = 0;
 reg signed [31:0] vtx_y = 0;
 reg signed [31:0] vtx_z = 0;
-reg   [7:0] vtx_color = 8'hFF;
+reg  [14:0] vtx_color = 15'h7FFF;
 reg   [1:0] vtx_poly = 2'd0;
 reg         vtx_first = 0;
 reg         vtx_clip = 0;
@@ -164,7 +164,7 @@ endtask
 
 // one vertex in 4.12 fixed point, coordinates given in whole pixels; the
 // list flag is good for one vertex, so a list needs begin_list first
-task vert(input integer x, input integer y, input [7:0] col, input [1:0] mode);
+task vert(input integer x, input integer y, input [14:0] col, input [1:0] mode);
 	begin
 		vertz(x, y, 0, col, mode);
 	end
@@ -172,7 +172,7 @@ endtask
 
 // the same with a depth in 4.12: smaller is nearer, as the W-buffer reads it
 task vertz(input integer x, input integer y, input integer z,
-           input [7:0] col, input [1:0] mode);
+           input [14:0] col, input [1:0] mode);
 	begin
 		@(negedge clk);
 		vtx_valid = 1;
@@ -258,7 +258,7 @@ endtask
 task pushv(input integer x, input integer y);
 	begin
 		while (dut.vf_cnt == 3'd4) @(negedge clk);
-		vert(x, y, 8'hFF, 2'd1);
+		vert(x, y, 15'h7FFF, 2'd1);
 	end
 endtask
 
@@ -271,6 +271,11 @@ task quad(input integer x, input integer y, input integer s);
 		pushv(x,     y + s);
 	end
 endtask
+
+// one setup divide a triangle, 33 clocks in the rasteriser's S_DIV state
+localparam DIV_CLOCKS = 33;
+integer fill_tri;
+integer state_sum;
 
 // one screen-filling run at side s: clear the depth buffer and wait for the
 // sweep, count the clocks a square tiling of the whole screen costs from its
@@ -341,9 +346,6 @@ function integer zero_depths;
 	end
 endfunction
 
-// one setup divide a triangle, 33 clocks in the rasteriser's S_DIV state
-localparam DIV_CLOCKS = 33;
-
 //------------------------------------------------------------------ checks
 integer expected [0:31];
 integer n_expected = 0;
@@ -355,8 +357,7 @@ task expect_pixels;
 	end
 endtask
 
-integer i, addr, state_sum;
-integer fill_tri;               // triangles the last measure_fill ran
+integer i, addr;
 integer small_tri;              // the same for the 4x4 run, which case 25 reads
 integer st_small [0:7];         // the 4x4 run's state counts, for case 25
 integer small_clk, large_clk;   // clocks a triangle at 4x4 and at 64x64
@@ -370,9 +371,9 @@ initial begin
 	// ---- 1: corner triangle, white -------------------------------------
 	clear_capture();
 	begin_list;
-	vert(0, 0, 8'hFF, 2'd0);
-	vert(4, 0, 8'hFF, 2'd0);
-	vert(0, 4, 8'hFF, 2'd0);
+	vert(0, 0, 15'h7FFF, 2'd0);
+	vert(4, 0, 15'h7FFF, 2'd0);
+	vert(0, 4, 15'h7FFF, 2'd0);
 	settle();
 
 	$display("  triangle: %0d pixels, %0d distinct", cap_n, distinct());
@@ -402,10 +403,10 @@ initial begin
 	// ---- 2: 4-vertex triangle strip ------------------------------------
 	clear_capture();
 	begin_list;
-	vert(0, 0, 8'hFF, 2'd2);
-	vert(4, 0, 8'hFF, 2'd2);
-	vert(0, 4, 8'hFF, 2'd2);
-	vert(4, 4, 8'hFF, 2'd2);
+	vert(0, 0, 15'h7FFF, 2'd2);
+	vert(4, 0, 15'h7FFF, 2'd2);
+	vert(0, 4, 15'h7FFF, 2'd2);
+	vert(4, 4, 15'h7FFF, 2'd2);
 	settle();
 
 	$display("  strip: %0d pixels, %0d distinct", cap_n, distinct());
@@ -420,22 +421,22 @@ initial begin
 	// ---- 3: colour expansion -------------------------------------------
 	clear_capture();
 	begin_list;
-	vert(0, 0, 8'h1B, 2'd0);
-	vert(2, 0, 8'h1B, 2'd0);
-	vert(0, 2, 8'h1B, 2'd0);
+	vert(0, 0, 15'h037F, 2'd0);
+	vert(2, 0, 15'h037F, 2'd0);
+	vert(0, 2, 15'h037F, 2'd0);
 	settle();
 
 	$display("  colour: %0d pixels", cap_n);
 	check(cap_n == 3, "small triangle emits three pixels");
 	for (i = 0; i < cap_n && i < MAXPIX; i = i + 1)
-		check(cap_rgb[i] == 16'h837F, "0x1B expands to 0x837F (bit 15 = coverage)");
+		check(cap_rgb[i] == 16'h837F, "BGR555 037F -> 837F (bit 15 = coverage)");
 
 	// ---- 4: clipping far off screen ------------------------------------
 	clear_capture();
 	begin_list;
-	vert(-10, -10, 8'hFF, 2'd0);
-	vert(300, -10, 8'hFF, 2'd0);
-	vert(-10, 300, 8'hFF, 2'd0);
+	vert(-10, -10, 15'h7FFF, 2'd0);
+	vert(300, -10, 15'h7FFF, 2'd0);
+	vert(-10, 300, 15'h7FFF, 2'd0);
 	settle();
 
 	check(cap_n > 0, "off-screen triangle still fills the visible part");
@@ -445,10 +446,10 @@ initial begin
 	// ---- 5: separate quad is two triangles -----------------------------
 	clear_capture();
 	begin_list;
-	vert(0, 0, 8'hFF, 2'd1);
-	vert(4, 0, 8'hFF, 2'd1);
-	vert(4, 4, 8'hFF, 2'd1);
-	vert(0, 4, 8'hFF, 2'd1);
+	vert(0, 0, 15'h7FFF, 2'd1);
+	vert(4, 0, 15'h7FFF, 2'd1);
+	vert(4, 4, 15'h7FFF, 2'd1);
+	vert(0, 4, 15'h7FFF, 2'd1);
 	settle();
 
 	$display("  quad: %0d pixels, %0d distinct", cap_n, distinct());
@@ -460,12 +461,12 @@ initial begin
 	// ---- 6: quad strip keeps the last two corners ----------------------
 	clear_capture();
 	begin_list;
-	vert(0, 0, 8'hFF, 2'd3);
-	vert(0, 4, 8'hFF, 2'd3);
-	vert(4, 0, 8'hFF, 2'd3);
-	vert(4, 4, 8'hFF, 2'd3);
-	vert(8, 0, 8'hFF, 2'd3);
-	vert(8, 4, 8'hFF, 2'd3);
+	vert(0, 0, 15'h7FFF, 2'd3);
+	vert(0, 4, 15'h7FFF, 2'd3);
+	vert(4, 0, 15'h7FFF, 2'd3);
+	vert(4, 4, 15'h7FFF, 2'd3);
+	vert(8, 0, 15'h7FFF, 2'd3);
+	vert(8, 4, 15'h7FFF, 2'd3);
 	settle();
 
 	$display("  quad strip: %0d pixels, %0d distinct", cap_n, distinct());
@@ -478,9 +479,9 @@ initial begin
 	// ---- 7: degenerate triangle draws nothing --------------------------
 	clear_capture();
 	begin_list;
-	vert(2, 2, 8'hFF, 2'd0);
-	vert(2, 2, 8'hFF, 2'd0);
-	vert(2, 2, 8'hFF, 2'd0);
+	vert(2, 2, 15'h7FFF, 2'd0);
+	vert(2, 2, 15'h7FFF, 2'd0);
+	vert(2, 2, 15'h7FFF, 2'd0);
 	settle();
 	check(cap_n == 0, "zero-area triangle emits nothing");
 
@@ -489,14 +490,14 @@ initial begin
 	// from the second one works as well as the carry from the first
 	clear_capture();
 	begin_list;
-	vert(0,  0, 8'hFF, 2'd3);
-	vert(0,  4, 8'hFF, 2'd3);
-	vert(4,  0, 8'hFF, 2'd3);
-	vert(4,  4, 8'hFF, 2'd3);
-	vert(8,  0, 8'hFF, 2'd3);
-	vert(8,  4, 8'hFF, 2'd3);
-	vert(12, 0, 8'hFF, 2'd3);
-	vert(12, 4, 8'hFF, 2'd3);
+	vert(0,  0, 15'h7FFF, 2'd3);
+	vert(0,  4, 15'h7FFF, 2'd3);
+	vert(4,  0, 15'h7FFF, 2'd3);
+	vert(4,  4, 15'h7FFF, 2'd3);
+	vert(8,  0, 15'h7FFF, 2'd3);
+	vert(8,  4, 15'h7FFF, 2'd3);
+	vert(12, 0, 15'h7FFF, 2'd3);
+	vert(12, 4, 15'h7FFF, 2'd3);
 	settle();
 
 	$display("  three-quad strip: %0d pixels, %0d distinct", cap_n, distinct());
@@ -513,28 +514,28 @@ initial begin
 	// 4 left over most of the screen; a vertex z of -1 is 4.12 -1.0
 	clear_capture();
 	begin_list;
-	vertz(20, 20, -1, 8'hFF, 2'd1);
-	vertz(20, 24, -1, 8'hFF, 2'd1);
-	vertz(24, 24, -1, 8'hFF, 2'd1);
-	vertz(24, 20, -1, 8'hFF, 2'd1);
+	vertz(20, 20, -1, 15'h7FFF, 2'd1);
+	vertz(20, 24, -1, 15'h7FFF, 2'd1);
+	vertz(24, 24, -1, 15'h7FFF, 2'd1);
+	vertz(24, 20, -1, 15'h7FFF, 2'd1);
 	settle();
 	check(cap_n == 20, "the near quad draws its 20 pixels");
 
 	clear_capture();
 	begin_list;
-	vertz(20, 20, 1, 8'hFF, 2'd1);
-	vertz(20, 24, 1, 8'hFF, 2'd1);
-	vertz(24, 24, 1, 8'hFF, 2'd1);
-	vertz(24, 20, 1, 8'hFF, 2'd1);
+	vertz(20, 20, 1, 15'h7FFF, 2'd1);
+	vertz(20, 24, 1, 15'h7FFF, 2'd1);
+	vertz(24, 24, 1, 15'h7FFF, 2'd1);
+	vertz(24, 20, 1, 15'h7FFF, 2'd1);
 	settle();
 	check(cap_n == 0, "the same quad behind it draws nothing");
 
 	clear_capture();
 	begin_list;
-	vertz(20, 20, -2, 8'hFF, 2'd1);
-	vertz(20, 24, -2, 8'hFF, 2'd1);
-	vertz(24, 24, -2, 8'hFF, 2'd1);
-	vertz(24, 20, -2, 8'hFF, 2'd1);
+	vertz(20, 20, -2, 15'h7FFF, 2'd1);
+	vertz(20, 24, -2, 15'h7FFF, 2'd1);
+	vertz(24, 24, -2, 15'h7FFF, 2'd1);
+	vertz(24, 20, -2, 15'h7FFF, 2'd1);
 	settle();
 	check(cap_n == 20, "a nearer quad replaces it, so the buffer is live");
 
@@ -546,9 +547,9 @@ initial begin
 	// (x-30) + (y-40) <= 7, which is 36 of them.
 	clear_capture();
 	begin_list;
-	vertz(30, 40, -8, 8'hFF, 2'd0);
-	vertz(38, 40,  0, 8'hFF, 2'd0);
-	vertz(30, 48, -8, 8'hFF, 2'd0);
+	vertz(30, 40, -8, 15'h7FFF, 2'd0);
+	vertz(38, 40,  0, 15'h7FFF, 2'd0);
+	vertz(30, 48, -8, 15'h7FFF, 2'd0);
 	settle();
 	check(cap_n == 36, "the slanted triangle covers 36 pixels");
 
@@ -558,10 +559,10 @@ initial begin
 	// pixel is the one drawn by both halves: 7 emissions, 6 pixels.
 	clear_capture();
 	begin_list;
-	vertz(31, 41, -4, 8'hFF, 2'd1);
-	vertz(31, 43, -4, 8'hFF, 2'd1);
-	vertz(37, 43, -4, 8'hFF, 2'd1);
-	vertz(37, 41, -4, 8'hFF, 2'd1);
+	vertz(31, 41, -4, 15'h7FFF, 2'd1);
+	vertz(31, 43, -4, 15'h7FFF, 2'd1);
+	vertz(37, 43, -4, 15'h7FFF, 2'd1);
+	vertz(37, 41, -4, 15'h7FFF, 2'd1);
 	settle();
 	$display("  depth band: %0d pixels", cap_n);
 	check(distinct() == 6, "six band pixels are in front, four hidden");
@@ -580,9 +581,9 @@ initial begin
 	// every two rows. A missing or misplaced row step shows up here.
 	clear_capture();
 	begin_list;
-	vertz(120, 30, -8, 8'hFF, 2'd0);
-	vertz(120, 38,  0, 8'hFF, 2'd0);
-	vertz(128, 30, -8, 8'hFF, 2'd0);
+	vertz(120, 30, -8, 15'h7FFF, 2'd0);
+	vertz(120, 38,  0, 15'h7FFF, 2'd0);
+	vertz(128, 30, -8, 15'h7FFF, 2'd0);
 	settle();
 	$display("  row slope: %0d pixels", cap_n);
 	check(cap_n == 36, "the row-slope triangle covers 36 pixels");
@@ -599,9 +600,9 @@ initial begin
 	// exactly.
 	clear_capture();
 	begin_list;
-	vertz(60, 60, -2, 8'hFF, 2'd0);
-	vertz(68, 60,  0, 8'hFF, 2'd0);
-	vertz(60, 68, -4, 8'hFF, 2'd0);
+	vertz(60, 60, -2, 15'h7FFF, 2'd0);
+	vertz(68, 60,  0, 15'h7FFF, 2'd0);
+	vertz(60, 68, -4, 15'h7FFF, 2'd0);
 	settle();
 	check(cap_n == 36, "the two-axis triangle covers 36 pixels");
 	check(dut.wbuf[60*256+60] == -8192,  "corner depth (60,60) is -2.0");
@@ -615,9 +616,9 @@ initial begin
 	// where the low bit falls.
 	clear_capture();
 	begin_list;
-	vertz(80, 60, -2, 8'hFF, 2'd0);
-	vertz(89, 60, -1, 8'hFF, 2'd0);
-	vertz(80, 69, -2, 8'hFF, 2'd0);
+	vertz(80, 60, -2, 15'h7FFF, 2'd0);
+	vertz(89, 60, -1, 15'h7FFF, 2'd0);
+	vertz(80, 69, -2, 15'h7FFF, 2'd0);
 	settle();
 	check(cap_n == 45, "the ninth-slope triangle covers 45 pixels");
 	check(dut.wbuf[60*256+80] == -7965, "column 80 floors to -7965");
@@ -632,9 +633,9 @@ initial begin
 	// 0, not the one for x = -20.
 	clear_capture();
 	begin_list;
-	vertz(-20, 100, -8, 8'hFF, 2'd0);
-	vertz( 10, 100, -2, 8'hFF, 2'd0);
-	vertz(-20, 140, -8, 8'hFF, 2'd0);
+	vertz(-20, 100, -8, 15'h7FFF, 2'd0);
+	vertz( 10, 100, -2, 15'h7FFF, 2'd0);
+	vertz(-20, 140, -8, 15'h7FFF, 2'd0);
 	settle();
 	$display("  clipped start: %0d pixels", cap_n);
 	check(cap_n == 67, "the clipped triangle covers 67 pixels");
@@ -649,10 +650,10 @@ initial begin
 	// setup reran instead of carrying the first triangle's DDA.
 	clear_capture();
 	begin_list;
-	vertz(140, 60, -4, 8'hFF, 2'd1);
-	vertz(140, 64, -4, 8'hFF, 2'd1);
-	vertz(144, 64, -4, 8'hFF, 2'd1);
-	vertz(144, 60, -2, 8'hFF, 2'd1);
+	vertz(140, 60, -4, 15'h7FFF, 2'd1);
+	vertz(140, 64, -4, 15'h7FFF, 2'd1);
+	vertz(144, 64, -4, 15'h7FFF, 2'd1);
+	vertz(144, 60, -2, 15'h7FFF, 2'd1);
 	settle();
 	check(cap_n == 20, "the split-depth quad emits 20 pixels");
 	check(distinct() == 16, "the split-depth quad covers 16 pixels");
@@ -665,18 +666,18 @@ initial begin
 	// and the stored words span both signs without wrapping.
 	clear_capture();
 	begin_list;
-	vertz(240, 170, 4, 8'hFF, 2'd1);
-	vertz(240, 180, 4, 8'hFF, 2'd1);
-	vertz(250, 180, 4, 8'hFF, 2'd1);
-	vertz(250, 170, 4, 8'hFF, 2'd1);
+	vertz(240, 170, 4, 15'h7FFF, 2'd1);
+	vertz(240, 180, 4, 15'h7FFF, 2'd1);
+	vertz(250, 180, 4, 15'h7FFF, 2'd1);
+	vertz(250, 170, 4, 15'h7FFF, 2'd1);
 	settle();
 	check(cap_n == 110, "the far quad emits 110 pixels");
 	check(distinct() == 100, "the far quad covers 100 pixels");
 	clear_capture();
 	begin_list;
-	vertz(242, 172, -4, 8'hFF, 2'd0);
-	vertz(249, 172,  3, 8'hFF, 2'd0);
-	vertz(242, 179, -4, 8'hFF, 2'd0);
+	vertz(242, 172, -4, 15'h7FFF, 2'd0);
+	vertz(249, 172,  3, 15'h7FFF, 2'd0);
+	vertz(242, 179, -4, 15'h7FFF, 2'd0);
 	settle();
 	check(cap_n == 28, "the rising triangle passes all 28 pixels");
 	check(dut.wbuf[172*256+242] == -14336, "depth at (242,172) is -3.5");
@@ -691,9 +692,9 @@ initial begin
 	// tall, so the whole fill is 512 pixels.
 	clear_capture();
 	begin_list;
-	vertz(-128, 20, -8, 8'hFF, 2'd0);
-	vertz( 384, 20,  0, 8'hFF, 2'd0);
-	vertz(-128, 24, -8, 8'hFF, 2'd0);
+	vertz(-128, 20, -8, 15'h7FFF, 2'd0);
+	vertz( 384, 20,  0, 15'h7FFF, 2'd0);
+	vertz(-128, 24, -8, 15'h7FFF, 2'd0);
 	settle();
 	$display("  full width: %0d pixels", cap_n);
 	check(cap_n == 512, "the full-width triangle covers 512 pixels");
@@ -711,9 +712,9 @@ initial begin
 	// is small whole numbers: -8 at (100,60), -1 a column, no y slope
 	clear_capture();
 	begin_list;
-	vertd(100, 60, -8, 8'hFF, 2'd0, 1'b0);
-	vertd(116, 60, -40, 8'hFF, 2'd0, 1'b0);
-	vertd(100, 76, -8, 8'hFF, 2'd0, 1'b0);
+	vertd(100, 60, -8, 15'h7FFF, 2'd0, 1'b0);
+	vertd(116, 60, -40, 15'h7FFF, 2'd0, 1'b0);
+	vertd(100, 76, -8, 15'h7FFF, 2'd0, 1'b0);
 	settle();
 	$display("  W plane: %0d pixels", cap_n);
 	check(cap_n == 136, "the W-plane triangle covers 136 centres");
@@ -728,10 +729,10 @@ initial begin
 	// drops the second triangle (v0,v2,v3) and keeps the first one
 	clear_capture();
 	begin_list;
-	vertd(100, 44, 0, 8'hFF, 2'd1, 1'b0);
-	vertd(100, 48, 0, 8'hFF, 2'd1, 1'b0);
-	vertd(104, 48, 0, 8'hFF, 2'd1, 1'b0);
-	vertd(104, 44, 0, 8'hFF, 2'd1, 1'b1);
+	vertd(100, 44, 0, 15'h7FFF, 2'd1, 1'b0);
+	vertd(100, 48, 0, 15'h7FFF, 2'd1, 1'b0);
+	vertd(104, 48, 0, 15'h7FFF, 2'd1, 1'b0);
+	vertd(104, 44, 0, 15'h7FFF, 2'd1, 1'b1);
 	settle();
 	$display("  clipped quad: %0d pixels", cap_n);
 	check(cap_n == 10, "only the unclipped triangle of the quad draws");
@@ -740,16 +741,16 @@ initial begin
 	// ---- 20: a flagged triangle leaves nothing behind -----------------
 	clear_capture();
 	begin_list;
-	vertd(110, 44, 0, 8'hFF, 2'd0, 1'b1);
-	vertd(114, 44, 0, 8'hFF, 2'd0, 1'b0);
-	vertd(110, 48, 0, 8'hFF, 2'd0, 1'b0);
+	vertd(110, 44, 0, 15'h7FFF, 2'd0, 1'b1);
+	vertd(114, 44, 0, 15'h7FFF, 2'd0, 1'b0);
+	vertd(110, 48, 0, 15'h7FFF, 2'd0, 1'b0);
 	settle();
 	check(cap_n == 0, "a triangle with a clipped corner draws nothing");
 
 	begin_list;
-	vertd(110, 44, 0, 8'hFF, 2'd0, 1'b0);
-	vertd(114, 44, 0, 8'hFF, 2'd0, 1'b0);
-	vertd(110, 48, 0, 8'hFF, 2'd0, 1'b0);
+	vertd(110, 44, 0, 15'h7FFF, 2'd0, 1'b0);
+	vertd(114, 44, 0, 15'h7FFF, 2'd0, 1'b0);
+	vertd(110, 48, 0, 15'h7FFF, 2'd0, 1'b0);
 	settle();
 	$display("  after a clipped triangle: %0d pixels", cap_n);
 	check(cap_n == 10, "the next triangle draws normally");
@@ -761,10 +762,10 @@ initial begin
 	// the hidden quad draws again in the next frame
 	clear_capture();
 	begin_list;
-	vertz(200, 100, -1, 8'hFF, 2'd1);
-	vertz(200, 104, -1, 8'hFF, 2'd1);
-	vertz(204, 104, -1, 8'hFF, 2'd1);
-	vertz(204, 100, -1, 8'hFF, 2'd1);
+	vertz(200, 100, -1, 15'h7FFF, 2'd1);
+	vertz(200, 104, -1, 15'h7FFF, 2'd1);
+	vertz(204, 104, -1, 15'h7FFF, 2'd1);
+	vertz(204, 100, -1, 15'h7FFF, 2'd1);
 	settle();
 	check(cap_n == 20, "the near quad draws its 20 pixels");
 
@@ -778,10 +779,10 @@ initial begin
 
 	clear_capture();
 	begin_list;
-	vertz(200, 100, 1, 8'hFF, 2'd1);
-	vertz(200, 104, 1, 8'hFF, 2'd1);
-	vertz(204, 104, 1, 8'hFF, 2'd1);
-	vertz(204, 100, 1, 8'hFF, 2'd1);
+	vertz(200, 100, 1, 15'h7FFF, 2'd1);
+	vertz(200, 104, 1, 15'h7FFF, 2'd1);
+	vertz(204, 104, 1, 15'h7FFF, 2'd1);
+	vertz(204, 100, 1, 15'h7FFF, 2'd1);
 	settle();
 	$display("  after the clear: %0d pixels", cap_n);
 	check(cap_n == 20, "the same quad behind draws after the clear");
@@ -793,9 +794,9 @@ initial begin
 	@(negedge clk);
 	frame = 1'b0;
 	begin_list;
-	vert(40, 40, 8'hFF, 2'd0);
-	vert(44, 40, 8'hFF, 2'd0);
-	vert(40, 44, 8'hFF, 2'd0);
+	vert(40, 40, 15'h7FFF, 2'd0);
+	vert(44, 40, 15'h7FFF, 2'd0);
+	vert(40, 44, 15'h7FFF, 2'd0);
 	settle();
 	$display("  queued across the clear: %0d pixels", cap_n);
 	check(cap_n == 10, "a triangle queued during the clear draws after it");

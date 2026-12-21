@@ -417,7 +417,7 @@ wire        menu_open_p, menu_close_p;
 wire  [1:0] menu_hdr_slot;
 wire  [3:0] menu_hdr_char;
 wire  [7:0] menu_hdr_data;
-wire [31:0] slot_caps;                    // declared size per slot (0x80)
+wire [31:0] slot_caps;                    // declared size per slot (0x14)
 wire [15:0] slot_save_det;                // save type the probe detected
 wire [31:0] slot9_entry;                  // header 0x24 of the boot slot
 wire [31:0] slot7_entry;                  // header 0x34 of the boot slot
@@ -574,7 +574,7 @@ wire [15:0] ea_pal_data, ea_oam_data, eb_pal_data, eb_oam_data;
 // Both engines fetch in bursts: a request names a length, the beats stream
 // back one per cycle, and ready marks the last one.
 wire        ea_v_req, ea_v_ready, eb_v_req, eb_v_ready;
-wire [19:0] ea_v_addr, eb_v_addr;
+wire [23:0] ea_v_addr, eb_v_addr;
 wire  [7:0] ea_v_len,  eb_v_len;
 wire        ea_v_bs_valid, eb_v_bs_valid;
 wire [15:0] ea_v_bs_data,  eb_v_bs_data;
@@ -587,28 +587,42 @@ wire  [7:0] ea_d3_len;
 wire        ea_d3_bs_valid;
 wire [15:0] ea_d3_bs_data;
 
-// DMA: register file + bus master (third main_bus master), triggers
-wire        dma_reg_we, dma_ready, dma_rd, dma_wr;
-wire  [7:0] dma_reg_addr, dma_reg_rd_addr;
-wire [15:0] dma_reg_data, dma_reg_rdata;
-wire [31:0] dma_addr, dma_wdata, dma_rdata;
-wire  [3:0] dma_be, dma_irq;
-reg         hs_d = 1'b0, vs_d = 1'b0;
+// DMA: one register file + bus master per CPU (NDS9 and NDS7)
+wire        dma9_reg_we, dma9_ready, dma9_rd, dma9_wr;
+wire  [7:0] dma9_reg_addr, dma9_reg_rd_addr;
+wire [15:0] dma9_reg_data, dma9_reg_rdata;
+wire [31:0] dma9_addr, dma9_wdata, dma9_rdata;
+wire  [3:0] dma9_be, dma9_irq;
+wire        dma7_reg_we, dma7_ready, dma7_rd, dma7_wr;
+wire  [7:0] dma7_reg_addr, dma7_reg_rd_addr;
+wire [15:0] dma7_reg_data, dma7_reg_rdata;
+wire [31:0] dma7_addr, dma7_wdata, dma7_rdata;
+wire  [3:0] dma7_be, dma7_irq;
+
+// DS display timing: 263 lines per frame at 59.8261 Hz. 4260 clk_sys
+// cycles per line = 15.734 kHz; 256 visible dots (3072 clocks) and
+// 99 HBlank dots (1188 clocks), 355 dots total.
+reg  [12:0] ds_line_ph = 13'd0;
+wire        ds_line_tick = (ds_line_ph == 13'd4259);
+wire        ds_hblank_level = (ds_line_ph >= 13'd3072);
 always @(posedge clk_sys) begin
-	hs_d <= pix_hs;
-	vs_d <= pix_vs;
+	if (reset) ds_line_ph <= 13'd0;
+	else if (ds_line_tick) ds_line_ph <= 13'd0;
+	else ds_line_ph <= ds_line_ph + 13'd1;
 end
-wire hblank_t = pix_hs & ~hs_d;   // rising edge = hblank start
-wire vblank_t = pix_vs & ~vs_d;   // rising edge = vblank start
+wire vblank_t, hblank_t;
 
 // CPU VRAM window <-> vram_arbiter, and vram_arbiter -> mem_arbiter
 wire        bus_vram_req, bus_vram_wr, bus_vram_valid;
-wire [19:0] bus_vram_addr;
+wire [23:0] bus_vram_addr;
 wire [15:0] bus_vram_wdata, bus_vram_rdata;
 wire        v2a_req, v2a_wr, v2a_ready;
 wire [24:0] v2a_addr;
 wire [15:0] v2a_wdata, v2a_rdata;
 wire  [1:0] v2a_be;
+
+// hinge_j is driven from replay_input in the input section below
+wire        hinge_j;   // EXTKEYIN bit 7 / the shell's magnetic hinge
 
 screen_composer screen_composer (
 	.clk(clk_sys),
@@ -660,8 +674,8 @@ engine_b engine_b (
 assign pix_bot     = 16'h0000;
 assign eb_pal_addr = 10'd0;
 assign eb_oam_addr = 10'd0;
-assign eb_v_req    = 1'b0;
-assign eb_v_addr   = 20'd0;
+	assign eb_v_req    = 1'b0;
+	assign eb_v_addr   = 24'd0;
 assign eb_v_len    = 8'd0;
 `endif
 
@@ -701,6 +715,10 @@ palette palette (
 //------------------------------------------------------------------
 wire [15:0] o_out;
 wire        o_de, o_hs, o_vs;
+wire        mt32_available, mt32_newmode;
+wire  [7:0] mt32_mode, mt32_rom, mt32_sf;
+wire        mt32_lcd_en, mt32_lcd_pix, mt32_lcd_update;
+// the MT-32-pi instance below drives these status and LCD wires
 
 lcd_overlay lcd_overlay (
 	.clk(clk_sys),
@@ -780,6 +798,9 @@ boot_menu boot_menu (
 //------------------------------------------------------------------
 wire [15:0] s_out;
 wire        s_de, s_hs, s_vs;
+// u_input_replay below drives these status wires
+wire        replay_recording, replay_playing;
+wire [15:0] replay_count, replay_frames_bcd, replay_pos_bcd;
 
 replay_status replay_status (
 	.clk(clk_sys),
@@ -945,6 +966,9 @@ sdram_ctrl sdram_ctrl (
 wire        cart_loaded;
 wire [31:0] rom_bytes;
 wire [31:0] slot_code;
+wire [25:0] win_addr;
+wire        win_req, win_valid;
+wire [15:0] win_data;
 
 assign game_loaded = cart_loaded;
 assign any_slot    = |slot_valid;
@@ -1106,7 +1130,6 @@ wire  [7:0] touch_y;
 wire        touch_down;
 wire [11:0] mic_lvl;      // 12-bit microphone level: Off / R3 / board ADC
 wire [11:0] mic_adc_lvl;  // the board converter's sample, clk_sys domain
-wire        hinge_j;      // EXTKEYIN bit 7 / the shell's magnetic hinge
 
 // The mapper's live image, and the recorder between it and the machine:
 // one word per frame carries every input the cores see, so a run can be
@@ -1164,9 +1187,6 @@ input_mapper input_mapper (
 assign live_input = {5'd0, raw_hinge, raw_mic, raw_touch_down,
                      raw_touch_y, raw_touch_x, raw_keys};
 
-wire        replay_recording, replay_playing;
-wire [15:0] replay_count, replay_frames_bcd, replay_pos_bcd;
-
 input_replay #(.DEPTH(8192)) u_input_replay (
 	.clk(clk_sys),
 	.reset(reset),
@@ -1196,10 +1216,6 @@ assign hinge_j    = replay_input[42];
 //------------------------------------------------------------------
 // Main bus + cheat engine + VRAM register file
 //------------------------------------------------------------------
-wire [25:0] win_addr;
-wire        win_req, win_valid;
-wire [15:0] win_data;
-
 wire        bus_vramcnt_we;
 wire  [3:0] bus_vramcnt_addr;
 wire  [7:0] bus_vramcnt_data;
@@ -1220,7 +1236,7 @@ wire  [9:0] gx_addr;
 wire [31:0] gx_data, gx_rdata;
 wire        gx_vtx_valid;
 wire signed [31:0] gx_vtx_x, gx_vtx_y, gx_vtx_z;
-wire  [7:0] gx_vtx_color;
+wire [14:0] gx_vtx_color;
 wire  [1:0] gx_vtx_poly;
 wire        gx_vtx_first;
 wire        gx_vtx_clip;
@@ -1272,10 +1288,42 @@ end
 wire rtc_load = rtc_have & rtc_src_host & ~reset_core &
                 (rtc_new | ~rtc_src_d);
 
+// CPU bus wires shared by main_bus, the DMA engines and the cores below
+wire [31:0] m9_addr, m9_wdata;
+wire  [3:0] m9_be;
+wire        m9_rd, m9_wr;
+wire [31:0] m9_rdata;
+wire        m9_ready;
+wire        m9_halted, m9_thumb;
+wire [31:0] m9_pc;
+// coherence: a write into main RAM from another master, for the ARM9's caches
+wire        snoop_wr;
+wire [31:0] snoop_addr;
+
+// the cores' own side of the bridges
+wire [31:0] c9_addr, c9_wdata, c9_rdata, c7_addr, c7_wdata, c7_rdata;
+wire  [3:0] c9_be, c7_be;
+wire        c9_rd, c9_wr, c9_ready, c7_rd, c7_wr, c7_ready;
+
+wire        irq9_cpu, irq7_cpu;   // IME & IE & IF, per CPU bank
+wire        arm7_halt;            // the shared HALTCNT bit 7 request
+
+wire [31:0] m7_addr, m7_wdata, m7_rdata;
+wire  [3:0] m7_be;
+wire        m7_rd, m7_wr, m7_ready;
+wire        m7_halted, m7_thumb;
+wire [31:0] m7_pc;
+
+// main_bus and the MIDI section below share these registers
+wire        midi_wr, midi_rd, midi_tx_serial, midi_rx_serial;
+wire [15:0] midi_addr, midi_wdata, midi_rdata;
+
 main_bus main_bus (
 	.clk(clk_sys),
 	.reset(reset),
 	.ce7(ce7),
+	.line_tick(ds_line_tick),
+	.hblank_level(ds_hblank_level),
 	.ram_exp(ram_exp),
 	.rumble_pak(rumble),
 	.rumble_lvl(rumble_lvl),
@@ -1329,19 +1377,32 @@ main_bus main_bus (
 	.vram_wdata(bus_vram_wdata),
 	.vram_valid(bus_vram_valid),
 	.vram_rdata(bus_vram_rdata),
-	.dma_reg_we(dma_reg_we),
-	.dma_reg_addr(dma_reg_addr),
-	.dma_reg_data(dma_reg_data),
-	.dma_reg_rd_addr(dma_reg_rd_addr),
-	.dma_reg_rdata(dma_reg_rdata),
-	.d_addr(dma_addr),
-	.d_wdata(dma_wdata),
-	.d_be(dma_be),
-	.d_rd(dma_rd),
-	.d_wr(dma_wr),
-	.d_ready(dma_ready),
-	.d_rdata(dma_rdata),
-	.dma_irq(dma_irq),
+	.dma9_reg_we(dma9_reg_we),
+	.dma9_reg_addr(dma9_reg_addr),
+	.dma9_reg_data(dma9_reg_data),
+	.dma9_reg_rd_addr(dma9_reg_rd_addr),
+	.dma9_reg_rdata(dma9_reg_rdata),
+	.d9_addr(dma9_addr),
+	.d9_wdata(dma9_wdata),
+	.d9_be(dma9_be),
+	.d9_rd(dma9_rd),
+	.d9_wr(dma9_wr),
+	.d9_ready(dma9_ready),
+	.d9_rdata(dma9_rdata),
+	.dma9_irq(dma9_irq),
+	.dma7_reg_we(dma7_reg_we),
+	.dma7_reg_addr(dma7_reg_addr),
+	.dma7_reg_data(dma7_reg_data),
+	.dma7_reg_rd_addr(dma7_reg_rd_addr),
+	.dma7_reg_rdata(dma7_reg_rdata),
+	.d7_addr(dma7_addr),
+	.d7_wdata(dma7_wdata),
+	.d7_be(dma7_be),
+	.d7_rd(dma7_rd),
+	.d7_wr(dma7_wr),
+	.d7_ready(dma7_ready),
+	.d7_rdata(dma7_rdata),
+	.dma7_irq(dma7_irq),
 	.ea_we(ea_we),
 	.ea_addr(ea_addr),
 	.ea_data(ea_data),
@@ -1378,6 +1439,8 @@ main_bus main_bus (
 	.spu_rdata(spu_reg_rdata),
 	.dispcnt_a(dispcnt_a),
 	.dispcnt_b(dispcnt_b),
+	.vblank_t(vblank_t),
+	.hblank_t(hblank_t),
 	.irq_master_enable(irq_me),
 	.irq_enable(irq_en),
 	.irq_flags(irq_fl),
@@ -1434,7 +1497,7 @@ raster_engine raster_engine (
 	assign gx_vtx_x      = 32'sd0;
 	assign gx_vtx_y      = 32'sd0;
 	assign gx_vtx_z      = 32'sd0;
-	assign gx_vtx_color  = 8'd0;
+	assign gx_vtx_color  = 15'd0;
 	assign gx_vtx_poly   = 2'd0;
 	assign gx_vtx_first  = 1'b0;
 	assign gx_vtx_clip   = 1'b0;
@@ -1492,33 +1555,49 @@ vram_arbiter vram_arbiter (
 );
 
 //------------------------------------------------------------------
-// DMA: four channels against the shared fabric; immediate runs on
-// the enable write, vblank/hblank on the sync edges (M2). Special
-// timing (capture/GX FIFO) lands with M3/M5.
-//
-// The transfer engine runs on the ARM7's clock enable (`.ce`), because the
-// DMA is ARM7 hardware and its rate should follow that CPU's: one bus beat per
-// ARM7 cycle, whatever the OSD's CPU overclock row is doing.
+// DMA: separate NDS9 and NDS7 banks, each with four channels and its own
+// bus master. Each engine runs on its own CPU's clock enable.
 //------------------------------------------------------------------
-dma_engine dma_engine (
+dma_engine dma9 (
+	.clk(clk_sys),
+	.reset(reset),
+	.ce(ce9),
+	.reg_we(dma9_reg_we),
+	.reg_addr(dma9_reg_addr),
+	.reg_data(dma9_reg_data),
+	.reg_rd_addr(dma9_reg_rd_addr),
+	.reg_rdata(dma9_reg_rdata),
+	.d_addr(dma9_addr),
+	.d_wdata(dma9_wdata),
+	.d_be(dma9_be),
+	.d_rd(dma9_rd),
+	.d_wr(dma9_wr),
+	.d_ready(dma9_ready),
+	.d_rdata(dma9_rdata),
+	.vblank(vblank_t),
+	.hblank(hblank_t),
+	.irq_set(dma9_irq)
+);
+
+dma_engine dma7 (
 	.clk(clk_sys),
 	.reset(reset),
 	.ce(ce7),
-	.reg_we(dma_reg_we),
-	.reg_addr(dma_reg_addr),
-	.reg_data(dma_reg_data),
-	.reg_rd_addr(dma_reg_rd_addr),
-	.reg_rdata(dma_reg_rdata),
-	.d_addr(dma_addr),
-	.d_wdata(dma_wdata),
-	.d_be(dma_be),
-	.d_rd(dma_rd),
-	.d_wr(dma_wr),
-	.d_ready(dma_ready),
-	.d_rdata(dma_rdata),
+	.reg_we(dma7_reg_we),
+	.reg_addr(dma7_reg_addr),
+	.reg_data(dma7_reg_data),
+	.reg_rd_addr(dma7_reg_rd_addr),
+	.reg_rdata(dma7_reg_rdata),
+	.d_addr(dma7_addr),
+	.d_wdata(dma7_wdata),
+	.d_be(dma7_be),
+	.d_rd(dma7_rd),
+	.d_wr(dma7_wr),
+	.d_ready(dma7_ready),
+	.d_rdata(dma7_rdata),
 	.vblank(vblank_t),
 	.hblank(hblank_t),
-	.irq_set(dma_irq)
+	.irq_set(dma7_irq)
 );
 
 `ifndef NDS_NO_CHEAT
@@ -1593,35 +1672,6 @@ cpu_ce cpu_ce (
 	.ce9(ce9),
 	.ce7(ce7)
 );
-
-wire [31:0] m9_addr, m9_wdata;
-wire  [3:0] m9_be;
-wire        m9_rd, m9_wr;
-wire [31:0] m9_rdata;
-wire        m9_ready;
-wire        m9_halted, m9_thumb;
-wire [31:0] m9_pc;
-// coherence: a write into main RAM from another master, for the ARM9's caches
-wire        snoop_wr;
-wire [31:0] snoop_addr;
-
-// the cores' own side of the bridges
-wire [31:0] c9_addr, c9_wdata, c9_rdata, c7_addr, c7_wdata, c7_rdata;
-wire  [3:0] c9_be, c7_be;
-wire        c9_rd, c9_wr, c9_ready, c7_rd, c7_wr, c7_ready;
-
-wire        irq9_cpu, irq7_cpu;   // IME & IE & IF, per CPU bank
-wire        arm7_halt;            // the shared HALTCNT bit 7 request
-
-wire [31:0] m7_addr;
-wire [31:0] m7_wdata;
-wire  [3:0] m7_be;
-wire        m7_rd;
-wire        m7_wr;
-wire [31:0] m7_rdata;
-wire        m7_ready;
-wire        m7_halted, m7_thumb;
-wire [31:0] m7_pc;
 
 //------------------------------------------------------------------
 // The BIOS SWI bank: one engine, arbitrated between the two cores
@@ -1700,6 +1750,8 @@ assign hle7_b_rdata = 32'd0;
 wire cart_present = slot_valid[active_game_slot];
 wire arm7_reset   = reset | ~cart_present;
 wire arm9_reset   = reset | ~cart_present;
+// CP15 control and cache registers, driven by arm9_core below
+wire [31:0] a9_c1, a9_c9d, a9_c9i;
 
 arm9_core arm9 (
 	.clk(clk_sys),
@@ -1736,7 +1788,6 @@ arm9_core arm9 (
 // The ARM9's TCM storage sits on its own bus port, ahead of the clock-enable
 // bridge: a TCM access is answered here and never reaches the fabric, and a
 // miss passes through with the core's handshake intact.
-wire [31:0] a9_c1, a9_c9d, a9_c9i;
 wire [31:0] t9_addr, t9_wdata, t9_rdata;
 wire  [3:0] t9_be;
 wire        t9_rd, t9_wr, t9_ready;
@@ -1864,12 +1915,7 @@ audio_filter audio_filter (
 // bytes — and midi_port turns those writes into 31.25 kbaud serial. The
 // return audio arrives at 48 kHz and audio_mix sums it with the SPU.
 //------------------------------------------------------------------
-wire        midi_wr, midi_rd, midi_tx_serial, midi_rx_serial;
-wire [15:0] midi_addr, midi_wdata, midi_rdata;
 wire [15:0] mt32_i2s_l, mt32_i2s_r;
-wire        mt32_available, mt32_newmode;
-wire  [7:0] mt32_mode, mt32_rom, mt32_sf;
-wire        mt32_lcd_en, mt32_lcd_pix, mt32_lcd_update;
 
 // 48 kHz tick for the MIDI bit clock: 48000 against the 67.0274 MHz core
 // clock, accumulated so the baud period carries no rounding error (1536 ticks
