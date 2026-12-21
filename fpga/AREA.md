@@ -7266,3 +7266,65 @@ violated. Its worst path is `by[0]` to `bbox_y0[5]`. Worst hold is
 Overall setup fails on `emu`, `pll_hdmi` and `raster_engine`. The row in
 `fits.csv` is
 `cand-pipe2-dp-mac-mul-snoop-dp7-rd-msr-c7dec-blkidx-tagmnt-snoopb`.
+
+### A split ARM7 multiply on the snoopb tree (2026-12-20)
+
+A further scratch attempt ran on
+`cand-pipe2-dp-mac-mul-snoop-dp7-rd-msr-c7dec-blkidx-tagmnt-snoopb-mul`, a
+copy of `cand-pipe2-dp-mac-mul-snoop-dp7-rd-msr-c7dec-blkidx-tagmnt-snoopb`.
+The repository RTL is unchanged: this change exists only in the scratch
+tree under `%TEMP%`. `S_EXEC` captures the multiply operands and
+accumulator, a new `S_MP1` state registers the product in `mul_p`, and a
+new `S_MP2` state adds the accumulator, sets the flags and writes the
+result. The `tb_arm7` bench passes with 43 checks and 0 failures
+(177 bus reads).
+
+Map, fit and TimeQuest all run to completion at seed 2. The fit uses
+4,191 of 4,191 LABs (0 spare), 41,420 ALMs, 40,919 registers, 67 DSP
+blocks and 2,645,039 block memory bits. The fit writes no bitstream, so
+the `rbf` column is blank.
+
+| attempt | LABs | ALMs | regs | `emu` setup | TNS | `pll_hdmi` | worst hold |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `cand-pipe2-dp-mac-mul-snoop-dp7-rd-msr-c7dec-blkidx-tagmnt-snoopb` | 4,183 | 40,633 | 40,715 | -4.776 | -18,331.394 | -0.388 | +0.246 |
+| `cand-pipe2-dp-mac-mul-snoop-dp7-rd-msr-c7dec-blkidx-tagmnt-snoopb-mul` | 4,191 | 41,420 | 40,919 | -3.238 | -9,189.724 | -1.025 | +0.198 |
+
+Setup slack per clock, in ns:
+
+| clock | snoopb | mul |
+|---|---:|---:|
+| `emu` | -4.776 | -3.238 |
+| `pll_hdmi` | -0.388 | -1.025 |
+| `pll_audio` | +33.189 | +31.532 |
+| `h2f_user0_clk` | +3.026 | +1.744 |
+| `FPGA_CLK1_50` | +4.981 | +4.505 |
+| `FPGA_CLK2_50` | +8.733 | +7.832 |
+| `FPGA_CLK3_50` | +18.202 | +18.109 |
+
+The requested path is closed: no `regs[14][27]` source path appears in
+the 5,000 worst `emu` paths, whose last slack is -1.546 ns. The worst
+ARM7 path to `n` is now `regs[6][17]~DUPLICATE` to `n` at -1.582 ns, at
+least 3.194 ns better than -4.776 ns.
+
+`emu` setup is -3.238 ns, 1.538 ns better than snoopb, and TNS is
+-9,189.724 ns, 9,141.670 ns better than -18,331.394 ns. New worst `emu`
+paths are `my3[5]` to `boot_menu rgb_o[10]` at -3.238 ns, to `rgb_o[12]`
+at -3.235 ns, to `rgb_o[9]` at -3.234 ns and to `rgb_o[8]` at -3.232 ns.
+Next are `my3[5]` to `rgb_o[2]` at -3.228 ns, `geometry_engine`
+`sn[1]~DUPLICATE` to `sxr[27]` at -3.223 ns and `arm9_core`
+`state.S_MEM~DUPLICATE` to `d_cache_tag t2[19][8]` at -3.210 ns.
+
+`pll_hdmi` regresses to -1.025 ns with TNS -25.440 ns and 500 of 500
+paths violated, against -0.388 ns with TNS -0.388 ns and 1 violated:
+0.637 ns and 25.052 ns worse on the worst path and TNS, with 499 more
+paths violated. Its worst path is `ascal` `o_hpix2.r[6]` to
+`o_hpixq[2][1].r[6]`.
+
+`raster_engine` improves to +1.562 ns with 0 paths violated, against
+-0.874 ns with 111 violated: 2.436 ns better on the worst path and 111
+fewer paths violate. Worst hold is +0.198 ns on `pll_hdmi` (was +0.246
+ns on `emu`); `emu` hold is +0.245 ns.
+
+Overall setup fails on `emu` and `pll_hdmi`; `raster_engine` passes. The
+row in `fits.csv` is
+`cand-pipe2-dp-mac-mul-snoop-dp7-rd-msr-c7dec-blkidx-tagmnt-snoopb-mul`.
