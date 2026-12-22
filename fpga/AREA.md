@@ -7344,7 +7344,7 @@ retiming, P and D on. The seed 2 copy changes only `SEED` to 2.
 
 | tree `7d0b9b9db743` | LABs | ALMs | regs | `emu` setup | TNS | hold | `pll_hdmi` | rbf |
 |---|---|---|---:|---:|---:|---:|---:|---:|
-| both bank writes captured | 4,172 | 38,938 | 38,150 | -5.241 | -36,303.476 | +0.251 | -0.001 | 4,090,676 |
+| both bank writes captured, before the BIOS ROM | 4,172 | 38,938 | 38,150 | -5.241 | -36,303.476 | +0.251 | -0.001 | 4,090,676 |
 | `nds-dmafix-s2` | 4,179 | 38,934 | 38,190 | -5.960 | -43,568.883 | +0.254 | +0.448 | 4,030,788 |
 
 Seed 4 uses 4,172 of 4,191 LABs (19 spare), 66 DSP blocks and 2,645,323
@@ -7384,3 +7384,70 @@ recorded exception: the shipped row is red at the release seed, so
 `area_audit.py --check-shipped` prints the exception beside the matching
 row. `tb_nds_top` now also checks the NDS9 HBlank-triggered DMA channel
 and passes.
+
+### The real-BIOS tree: 32 M10K and 5 more LABs (2026-12-21)
+
+The working tree after the BIOS ROM block (fingerprint `23f202a0f6b5`)
+adds the 16 KB ARM7 and 16 KB ARM9 images, the F3/F4 loaders, per-CPU
+BIOS decode, the reset-vector boot and the SWI HLE bypass. Both fits ran
+the full flow -- map, fit, TimeQuest and bitstream -- in the scratch
+copies `nds-bios-s4` and `nds-bios-s2`, and both rows are in `fits.csv`.
+`NDS.qsf` stays at SEED 4, TDS off, effort 8.0, `ALL` processors,
+retiming, P and D on. The seed 2 copy changes only `SEED`.
+
+| tree `23f202a0f6b5` | LABs | ALMs | regs | `emu` setup | TNS | hold | `pll_hdmi` | rbf |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| both bank writes captured | 4,177 | 39,077 | 38,300 | -5.209 | -35,366.224 | +0.249 | -0.088 | 4,110,312 |
+| nds-bios-s2 | 4,182 | 39,077 | 38,241 | -5.322 | -39,242.899 | +0.251 | +0.104 | 4,092,920 |
+
+Against the DMA fix tree `7d0b9b9db743` at seed 4, mapping moves as
+follows: ALMs needed 38,883 -> 38,879, combinational ALUTs 56,379 ->
+56,444 (+65), dedicated logic registers 35,836 -> 35,844 (+8) and block
+memory bits 2,645,323 -> 2,907,467 (+262,144); DSP blocks stay at 66.
+The `bios_rom` hierarchy itself is 19 ALUTs, 2 registers (the loaded
+flags), 262,144 block memory bits and 32 M10K blocks: four 4096 x 16
+arrays of 8 M10K each. The first map attempt failed with `Error (276003)`
+because all four arrays were left as registers; one registered read per
+image pair lets Quartus infer the 32 M10K.
+
+At fit, the seed 4 row uses 4,177 of 4,191 LABs (14 spare), 39,077 ALMs
+(93%), 38,300 registers and 375 of 553 RAM blocks (+32 M10K, 327,680
+implementation bits). The bitstream grows by 19,636 bytes to 4,110,312.
+The four arrays use 262,144 of those 327,680 implementation bits.
+
+Seed 2 uses 4,182 of 4,191 LABs (9 spare), the same 39,077 ALMs, 38,241
+registers, 375 RAM blocks and 2,907,467 block memory bits, and writes a
+4,092,920-byte rbf; it takes 46:00.
+
+Setup slack per clock, in ns:
+
+| clock | DMA fix, seed 4 | BIOS, seed 4 | BIOS, seed 2 |
+|---|---:|---:|---:|
+| `emu` | -5.241 | -5.209 | -5.322 |
+| `pll_hdmi` | -0.001 | -0.088 | +0.104 |
+| `h2f_user0_clk` | +3.531 | +3.584 | +3.386 |
+| `FPGA_CLK1_50` | +5.880 | +6.659 | +8.152 |
+| `FPGA_CLK2_50` | +11.161 | +11.437 | +11.007 |
+| `pll_audio` | +14.208 | +14.789 | +14.585 |
+| `FPGA_CLK3_50` | +17.662 | +18.802 | +18.797 |
+
+Hold slack per clock, in ns:
+
+| clock | BIOS, seed 4 | BIOS, seed 2 |
+|---|---:|---:|
+| `emu` | +0.249 | +0.251 |
+| `pll_hdmi` | +0.263 | +0.203 |
+| `pll_audio` | +0.279 | +0.283 |
+| `h2f_user0_clk` | +0.398 | +0.311 |
+| `FPGA_CLK1_50` | +0.315 | +0.353 |
+| `FPGA_CLK2_50` | +0.364 | +0.351 |
+| `FPGA_CLK3_50` | +0.453 | +0.483 |
+
+`emu` setup is -5.209 ns at seed 4, 0.032 ns better than -5.241, with
+TNS -35,366.224 ns (937.252 ns better than -36,303.476); at seed 2 it is
+-5.322 ns with TNS -39,242.899 ns. `pll_hdmi` is red at seed 4 by
+0.088 ns (-0.088, TNS -0.101) and green at seed 2 (+0.104), so the
+shipped row stands as the seed-policy exception: the release seed misses
+by 0.088 ns. Worst hold is +0.249 ns on `emu` at seed 4 and +0.203 ns on
+`pll_hdmi` at seed 2 (`emu` +0.251). The seed 4 flow takes 51:49 and seed
+2 takes 46:00.

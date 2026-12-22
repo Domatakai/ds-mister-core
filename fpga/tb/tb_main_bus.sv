@@ -10,7 +10,8 @@
 // write buffer and port handshake instead of a mock answering directly.
 //
 // End-to-end fabric check: both CPU masters against private regions
-// (WRAM BRAM, IO registers incl. KEYINPUT and the ARM7-only EXTKEYIN),
+// (WRAM BRAM, IO registers incl. KEYINPUT and the ARM7-only EXTKEYIN,
+// BIOS ROM images with per-CPU windows and the NOP fallback),
 // shared main RAM through
 // mem_arbiter with a behavioural SDRAM model (byte enables, two-halfword
 // assembly), the cart window through a bridge model, an end-to-end cheat
@@ -34,6 +35,11 @@ reg  [15:0] stick_r = 16'h0000;  // right stick, centred
 wire        rumble_lvl;
 reg         hinge = 1'b0;
 reg  [2:0] lang = 3'd0;
+
+// ---- BIOS image loader (OSD F3 / F4) ----
+reg         bios7_wr = 0, bios9_wr = 0;
+reg  [15:0] bios_dl_addr = 0, bios_dl_data = 0;
+wire        bios7_ok, bios9_ok;
 
 // ---- MIDI / AUX SPI port
 wire        midi_wr, midi_rd;
@@ -167,6 +173,9 @@ main_bus dut (
 	.ds_keys(ds_keys), .lang(lang), .hinge_closed(hinge),
 	.rtc_host(56'd0), .rtc_load(1'b0),
 	.touch_x(9'd0), .touch_y(8'd0), .touch_down(1'b0), .mic_in(12'h400),
+	.bios7_wr(bios7_wr), .bios9_wr(bios9_wr),
+	.bios_dl_addr(bios_dl_addr), .bios_dl_data(bios_dl_data),
+	.bios7_ok(bios7_ok), .bios9_ok(bios9_ok),
 	.m9_addr(m9_addr), .m9_wdata(m9_wdata), .m9_be(m9_be),
 	.m9_rd(m9_rd), .m9_wr(m9_wr), .m9_ready(m9_ready), .m9_rdata(m9_rdata),
 	.m7_addr(m7_addr), .m7_wdata(m7_wdata), .m7_be(m7_be),
@@ -575,6 +584,34 @@ task m7_read;
 		d = m7_rdata;
 		m7_rd <= 0;
 		@(posedge clk);
+	end
+endtask
+
+task bios_word_wr;
+	input cpu7;
+	input [15:0] a;
+	input [15:0] d;
+	begin
+		@(posedge clk);
+		bios_dl_addr <= a;
+		bios_dl_data <= d;
+		if (cpu7) bios7_wr <= 1;
+		else      bios9_wr <= 1;
+		@(posedge clk);
+		bios7_wr <= 0;
+		bios9_wr <= 0;
+	end
+endtask
+
+// n is the number of 16-bit halfwords; tag+index is the pattern
+task bios_load;
+	input cpu7;
+	input integer n;
+	input [15:0] tag;
+	integer w;
+	begin
+		for (w = 0; w < n; w = w + 1)
+			bios_word_wr(cpu7, w * 2, tag + w[15:0]);
 	end
 endtask
 
@@ -1067,6 +1104,69 @@ initial begin
 	m7_write(32'h0200_0180, 32'h0BAD_F00D, 4'hF);
 	repeat (4) @(posedge clk);
 	check("a second ARM7 write snoops again", snoop_n === 1);
+
+	//--------------------------------------------------------------
+	// BIOS images: loader, per-CPU decode, read-only, reset
+	//--------------------------------------------------------------
+	// no image loaded: both CPUs see the NOP fallback in their own window
+	m7_read(32'h0000_0000, r1);
+	check("absent ARM7 BIOS reads the NOP fill", r1 === 32'hE1A0_0000);
+	m9_read(32'hFFFF_0000, r1);
+	check("absent ARM9 BIOS reads the NOP fill", r1 === 32'hE1A0_0000);
+	m9_read(32'h0000_0000, r1);
+	check("ARM9 low memory is not ARM7 BIOS", r1 === 32'h0000_0000);
+	m7_read(32'hFFFF_0000, r1);
+	check("ARM7 high window is not ARM9 BIOS", r1 === 32'h0000_0000);
+
+	// a short ARM7 image does not set the loaded flag (needs all 16 KB)
+	bios_load(1'b1, 2048, 16'h1000);
+	m7_read(32'h0000_0000, r1);
+	check("short ARM7 image keeps the NOP fill",
+	      bios7_ok === 1'b0 && r1 === 32'hE1A0_0000);
+
+	// full 16 KB ARM7 image: first and last words, and read-only
+	bios_load(1'b1, 8192, 16'h2000);
+	m7_read(32'h0000_0000, r1);
+	check("ARM7 BIOS reads at the reset vector",
+	      bios7_ok === 1'b1 && r1 === 32'h2001_2000);
+	m7_read(32'h0000_3FFC, r1);
+	check("ARM7 BIOS reads its last word", r1 === 32'h3FFF_3FFE);
+	m7_write(32'h0000_0000, 32'hDEAD_BEEF, 4'hF);
+	m7_read(32'h0000_0000, r1);
+	check("ARM7 BIOS ignores writes", r1 === 32'h2001_2000);
+
+	// ARM9 needs 4 KB or 16 KB; 2 KB is short
+	bios_load(1'b0, 1024, 16'h3000);
+	m9_read(32'hFFFF_0000, r1);
+	check("short ARM9 image keeps the NOP fill",
+	      bios9_ok === 1'b0 && r1 === 32'hE1A0_0000);
+	bios_load(1'b0, 2048, 16'h4000);
+	m9_read(32'hFFFF_0000, r1);
+	check("ARM9 4 KB BIOS reads at the vector",
+	      bios9_ok === 1'b1 && r1 === 32'h4001_4000);
+	m9_read(32'hFFFF_0FFC, r1);
+	check("ARM9 4 KB BIOS reads its last word", r1 === 32'h47FF_47FE);
+	m9_write(32'hFFFF_0000, 32'hDEAD_BEEF, 4'hF);
+	m9_read(32'hFFFF_0000, r1);
+	check("ARM9 BIOS ignores writes", r1 === 32'h4001_4000);
+
+	// the loaded images stay on their own CPU's bus window
+	m7_read(32'hFFFF_0000, r1);
+	check("loaded ARM9 window is ARM9-only", r1 === 32'h0000_0000);
+	m9_read(32'h0000_0000, r1);
+	check("loaded ARM7 window is ARM7-only", r1 === 32'h0000_0000);
+
+	// reset clears both loaded flags, back to the NOP fallback
+	reset = 1;
+	repeat (2) @(posedge clk);
+	reset = 0;
+	repeat (2) @(posedge clk);
+	m7_read(32'h0000_0000, r1);
+	check("reset clears ARM7 BIOS loaded flag",
+	      bios7_ok === 1'b0 && r1 === 32'hE1A0_0000);
+	m9_read(32'hFFFF_0000, r1);
+	check("reset clears ARM9 BIOS loaded flag",
+	      bios9_ok === 1'b0 && r1 === 32'hE1A0_0000);
 
 	if (errors == 0) $display("tb_main_bus: PASS");
 	else             $display("tb_main_bus: FAIL (%0d errors)", errors);

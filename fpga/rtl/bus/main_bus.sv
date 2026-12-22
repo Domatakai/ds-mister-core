@@ -8,7 +8,7 @@
 // both 16-bit halves — the DS bus is 16-bit wide.
 //
 // Map (physical, as seen by either CPU):
-//   0x00000000..0x00003FFF  ARM7 BIOS (HLE: NOPs, dispatch in M1)
+//   0x00000000..0x00003FFF  ARM7 BIOS 16 KB (loaded image, or NOP)
 //   0x02000000..0x02FFFFFF  Main RAM 4 MB              -> SDRAM via arbiter
 //   0x03000000..0x03FFFFFF  Shared WRAM (mapped by WRAMCNT, mirrored)
 //   0x03800000..0x03FFFFFF  ARM7 private WRAM 64 KB    -> BRAM (ARM7 only)
@@ -18,7 +18,7 @@
 //   0x07000000..0x070007FF  OAM 2 KB                   -> BRAM
 //   0x08000000..0x0FFFFFFF  Cart window                -> cart_slot (DDR3)
 //   0x09000000..0x097FFFFF  Slot-2 RAM expansion 8 MB  -> SDRAM (OSD row)
-//   0xFFFF0000..0xFFFF3FFF  ARM9 BIOS mirror           -> HLE
+//   0xFFFF0000..0xFFFF3FFF  ARM9 BIOS 16 KB (loaded image, or NOP)
 //
 // IO registers (GBATEK has the full list; M1 grows it):
 //   0x000 DISPCNT_A  RW     0x1000 DISPCNT_B  RW
@@ -78,6 +78,14 @@ module main_bus (
 	input            touch_down,
 	input     [11:0] mic_in,       // microphone level: Off / R3 / board ADC
 	input            hinge_closed,   // EXTKEYIN bit 7
+
+	// ---- BIOS images (OSD F3 / F4 loaders) ----
+	input            bios7_wr,       // ARM7 BIOS word write
+	input            bios9_wr,       // ARM9 BIOS word write
+	input     [15:0] bios_dl_addr,   // byte address in the image
+	input     [15:0] bios_dl_data,   // two bytes, low byte first
+	output           bios7_ok,       // ARM7 image complete
+	output           bios9_ok,       // ARM9 image complete
 
 	// ---- ARM9 master ----
 	input     [31:0] m9_addr,
@@ -467,8 +475,13 @@ assign gx_data = wdata;
 //------------------------------------------------------------------
 // Address decode
 //------------------------------------------------------------------
-wire is_bios   = (a[31:14] == 18'd0) ||                       // 0x00000000
-                 (a[31:16] == 16'hFFFF && a[15:14] == 2'b00); // 0xFFFF0000
+// BIOS is per CPU: the ARM7 sees its image low at 0x00000000, the ARM9
+// sees its image in the high window at 0xFFFF0000; the other CPU's window
+// is not decoded here (open bus 0). ARM9 low memory is ITCM, not BIOS.
+wire is_bios7  = cpu7_sel && (a[31:14] == 18'd0);             // 0x00000000
+wire is_bios9  = cpu9_sel && (a[31:16] == 16'hFFFF) &&
+                 (a[15:14] == 2'b00);                         // 0xFFFF0000
+wire is_bios   = is_bios7 | is_bios9;
 wire is_ram    = (a[31:24] == 8'h02);
 wire is_io     = (a[31:24] == 8'h04);
 // 0x04100000 is the IPC receive FIFO, on its own 64 KB page: it shares the
@@ -573,6 +586,17 @@ wire is_exp    = (ram_exp == 2'd1) ? (a[31:23] == 9'd18) :
 assign exp_ddr_sel = is_exp && (ram_exp == 2'd3);
 assign exp_ddr_hw  = ram_addr[23:0] - EXP_SDRAM_BASE[23:0];
 wire is_private = is_bios | is_shared | is_a7wram | is_io | is_pal | is_oam;
+
+// BIOS ROMs: 16 KB each, loaded through the OSD; read data is registered,
+// so it is waiting when S_CPATCH consumes the response.
+wire [31:0] bios_q;
+bios_rom bios_rom (
+	.clk(clk), .reset(reset),
+	.dl7_wr(bios7_wr), .dl9_wr(bios9_wr),
+	.dl_addr(bios_dl_addr), .dl_data(bios_dl_data),
+	.rd_cpu9(cpu9_sel), .rd_addr(a[13:0]),
+	.rd_data(bios_q), .bios7_ok(bios7_ok), .bios9_ok(bios9_ok)
+);
 
 //------------------------------------------------------------------
 // system I/O block: timers, IPC, maths, IRQ banks, HALT
@@ -750,8 +774,6 @@ always @(*) begin
 		// GXSTAT, RAM_COUNT and the matrix registers reflect the 3D block
 		if (is_gx)
 			rd_word = gx_rdata;
-	end else if (is_bios) begin
-		rd_word = 32'hE1A0_0000; // MOV r0,r0 (NOP) — HLE dispatch in M1
 	end
 	// palette and OAM come from their registered read ports (priv_data below)
 	// VRAM reads 0 until bank storage lands (M2)
@@ -793,11 +815,17 @@ always @(posedge clk) begin
 	end
 end
 
+// An absent BIOS image keeps the NOP fill so the HLE boot path works as
+// before; once loaded, the CPU reads the image (and writes are ignored).
+wire [31:0] bios_word = is_bios7 ? (bios7_ok ? bios_q : 32'hE1A0_0000) :
+                        is_bios9 ? (bios9_ok ? bios_q : 32'hE1A0_0000) :
+                        32'h0000_0000;
 wire [31:0] priv_data = is_shared ? (shared_ok ? wram_q :
                         (cpu7_sel && wramcnt == 2'd0) ? wram7_q : 32'h0000_0000) :
                         is_a7wram ? wram7_q :
                         is_pal    ? pal_q  :
-                        is_oam    ? oam_q  : rd_word;
+                        is_oam    ? oam_q  :
+                        is_bios   ? bios_word : rd_word;
 
 // final response word (VRAM is a halfword-pair path, not a private BRAM)
 wire [31:0] resp_word = is_vram    ? {hi_half, lo_half} :

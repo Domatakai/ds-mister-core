@@ -151,10 +151,15 @@ three-quad strip is 48 in 60.
 
 Both CPUs are real cores. `arm9_core` (ARM946E-S) and `arm7_core`
 (ARM7TDMI) fetch, decode and execute through their own masters on that
-bus — no BIOS image, so each boots from the active slot's cart header
-entry point (0x24 / 0x34) — and each has a bench that runs hand-assembled
-programs against a bus model with the same protocol (`tb_arm9`,
-`tb_arm7`).
+bus, and each has a bench that runs hand-assembled programs against a
+bus model with the same protocol (`tb_arm9`, `tb_arm7`). Without BIOS
+images each boots from the active slot's cart header entry point
+(0x24 / 0x34); with both images loaded from the OSD (F3 / F4) and both
+*Firmware* rows set to the `.bin` options, the CPUs start from the real
+reset vectors (ARM7 `0x00000000`, ARM9 `0xFFFF0000`) and every `SWI`
+takes the architectural exception path to the BIOS vector instead of the
+HLE bank. The firmware flash image the BIOS reads is not built yet, so
+real-BIOS boot is not hardware-validated.
 
 A `SWI` no longer needs a BIOS image to do anything. `swi_hle` is a small
 bank of the BIOS calls a DS game actually makes, shared by both cores:
@@ -816,7 +821,7 @@ word read returns 0xFC00 (the value the pack's detector looks for);
 byte reads then walk 17 steps -- 0x00, four 0x03, then X, Y and Z as
 four two-bit chunks each, most significant pair first -- which is the
 sequence Tony Hawk's Motion polls. The protocol is not vendor-documented
-(it comes from a DeSmuME forum post and the melonDS tracker), so treat
+(it comes from community protocol notes), so treat
 the row as unverified rather than working: nothing here has been
 compared with the accessory or a game. The bus bench does check the whole
 sequence -- the detector's word, the five-byte poll, all twelve axis
@@ -1030,6 +1035,9 @@ fpga/
                               ARM7's clock enable, and the snoop strobe
                               for a write into main RAM that was not the
                               ARM9's                        [SIM-VERIFIED]
+    bus/bios_rom.sv           16 KB ARM7 and 16 KB ARM9 BIOS storage,
+                              F3 / F4 loader writes, completion flags and a
+                              registered read port            [SIM-VERIFIED]
     bus/dma_engine.sv         4 GBATEK DMA channels: immediate/vblank/
                               hblank, repeat, IRQ, paced on the ARM7's clock
                               enable (a response cannot be lost to the gate)
@@ -1120,8 +1128,9 @@ fpga/
                           into an empty set costs no reads at all
                                                           [SIM-VERIFIED]
   tb/tb_main_bus.sv       fabric: masters, RAM, cart, slot-2 pak, cheat, IO,
-                          a VRAM stand-in, and what the snoop covers -- main
-                          RAM from another master, and nothing else
+                          BIOS ROM load/decode/reset, a VRAM stand-in, and
+                          what the snoop covers -- main RAM from another
+                          master, and nothing else
                           [SIM-VERIFIED] (also built with -DPAK_REAL, which
                           puts the real DDR3 shim behind the pak checks)
   tb/tb_exp_ddr.sv        the 32 MB pak's DDR3 shim: lines, lanes,
@@ -1145,6 +1154,9 @@ fpga/
   tb/tb_nds_top.sv        NDS.sv top wiring: scanline timer, per-CPU
                           display IRQs and split DMA engines
                                                           [SIM-VERIFIED]
+  tb/tb_bios_boot.sv      NDS.sv real-BIOS boot: F3/F4 image load, reset
+                          vectors without a cart, SWI vectoring with the HLE
+                          bank bypassed                         [SIM-VERIFIED]
   tb/tb_vram_arbiter.sv   bank map, MST decode, priority, 3D write-back
                           and 3D layer burst read-back    [SIM-VERIFIED]
   tb/tb_geometry_engine.sv GXFIFO decode, matrix stack, viewport, the
@@ -1775,10 +1787,10 @@ about an hour: 01:02:48 of flow time in the 2026-11-09 rebuild AREA.md
 records, 01:14:57 in the release run through `build.bat`, on 5:39:59
 and 3:52:27 of CPU (`NUM_PARALLEL_PROCESSORS ALL` is set). A
 build with the ten macros above and `PLACEMENT_EFFORT_MULTIPLIER 8.0` at
-seed 2, the seed `.qsf` held when that build was made, fits: the last full
-compile of this tree reports **4,157 of 4,191 LABs**, 39,119 ALMs, `emu`
-setup -8.751, hold +0.259 and a 3,738,524-byte `NDS.rbf`, with no fitter
-or assembler error. The 2026-11-09 release run of the same settings
+seed 4, the seed `NDS.qsf` holds, fits: the last full compile of this
+tree reports **4,177 of 4,191 LABs**, 39,077 ALMs, `emu` setup -5.209,
+hold +0.249 and a 4,110,312-byte `NDS.rbf`, with no fitter or assembler
+error. The 2026-11-09 release run of the same settings
 recorded 4,138 LABs, a 3,783,032-byte `NDS.rbf`, 18 fitter warnings,
 setup -8.325 and `pll_hdmi` closing at +0.022; a clean rebuild of that
 commit fitted at 4,157 and left `pll_hdmi` 0.515 ns short.
@@ -1990,10 +2002,21 @@ cp output_files/NDS.rbf  /media/fat/games/NDS/NDS.rbf
 ```
 
 The core appears as **NDS MiSTer Test** in the MiSTer menu. Optional
-real BIOS: put `bios7.bin` + `bios9.bin` in `/media/fat/BIOS/` and set
-**Firmware → ARM7 BIOS → bios7.bin** (HLE boots without them). With a
-USB-Blaster attached, `jtag.cdf` (generated at compile time) can push
-the SOF straight to the board without an SD round-trip.
+real BIOS: set **Firmware → ARM7 BIOS → bios7.bin** and **ARM9 BIOS →
+bios9.bin**, then use **Load ARM7 BIOS** (F3) and **Load ARM9 BIOS**
+(F4) to load a 16 KB `bios7.bin` and a 4 KB or 16 KB `bios9.bin` (HLE
+boots without them). Once both images are complete the core resets into
+the BIOS vectors and bypasses the SWI HLE bank. The BIOS ROM block costs
+32 M10K blocks (262,144 block memory bits). The full core fits at 4,177 of
+4,191 LABs and 39,077 ALMs at seed 4 (4,182 LABs at seed 2); `pll_hdmi`
+misses by 0.088 ns at seed 4 and passes at seed 2 (`AREA.md`,
+`reports/fits.csv`). The BIOS still reads the 256 KB firmware flash
+through SPI, which is not built
+yet, so real-BIOS boot is not expected to reach a game or the settings
+screen on hardware until that phase lands. With a USB-Blaster attached,
+`jtag.cdf` (generated
+at compile time) can push the SOF straight to the board without an SD
+round-trip.
 
 ### First hardware bring-up — what "working" looks like today
 
@@ -2334,7 +2357,7 @@ iverilog -g2012 -I tb -o /tmp/tb_clk tb/tb_cpu_clk.sv \
          rtl/cpu/swi_share.sv rtl/cpu/arm9_cache_tag.sv \
          rtl/cpu/arm9_cache_data.sv \
          rtl/cpu/cpu_ce.sv rtl/cpu/cpu_ce_bridge.sv \
-         rtl/bus/main_bus.sv rtl/mem/mem_arbiter.sv rtl/cart/cheat_engine.sv \
+         rtl/bus/main_bus.sv rtl/bus/bios_rom.sv rtl/mem/mem_arbiter.sv rtl/cart/cheat_engine.sv \
          rtl/audio/midi_port.sv rtl/bus/ipc.sv rtl/bus/nds_timers.sv \
          rtl/bus/math_unit.sv rtl/bus/sys_io.sv rtl/bus/nds_rtc.sv \
          rtl/bus/spi.sv rtl/bus/fw_default.sv
@@ -2404,7 +2427,7 @@ vvp /tmp/tb_oc
 #    the ARM9 sees as the geometry engine) and the ARM7-only EXTKEYIN
 #    (0x136: hinge, pen, X/Y mirror) decoded through the real bus
 iverilog -g2012 -o /tmp/tb_bus tb/tb_main_bus.sv \
-         rtl/bus/main_bus.sv rtl/mem/mem_arbiter.sv rtl/cart/cheat_engine.sv \
+         rtl/bus/main_bus.sv rtl/bus/bios_rom.sv rtl/mem/mem_arbiter.sv rtl/cart/cheat_engine.sv \
          rtl/audio/midi_port.sv rtl/bus/ipc.sv rtl/bus/nds_timers.sv \
          rtl/bus/math_unit.sv rtl/bus/sys_io.sv rtl/bus/nds_rtc.sv \
          rtl/bus/spi.sv rtl/bus/fw_default.sv
@@ -2414,7 +2437,7 @@ vvp /tmp/tb_bus
 # 2b. the same bus with the real 32 MB pak behind it: the same twelve pak
 # checks, but the bytes go through exp_ddr's line cache, its write buffer
 # and its port handshake instead of a mock that answers directly
-iverilog -g2012 -DPAK_REAL -o /tmp/tb_busre tb/tb_main_bus.sv          rtl/bus/main_bus.sv rtl/mem/mem_arbiter.sv rtl/cart/cheat_engine.sv          rtl/audio/midi_port.sv rtl/bus/ipc.sv rtl/bus/nds_timers.sv          rtl/bus/math_unit.sv rtl/bus/sys_io.sv rtl/bus/nds_rtc.sv          rtl/bus/spi.sv rtl/bus/fw_default.sv rtl/mem/exp_ddr.sv
+iverilog -g2012 -DPAK_REAL -o /tmp/tb_busre tb/tb_main_bus.sv          rtl/bus/main_bus.sv rtl/bus/bios_rom.sv rtl/mem/mem_arbiter.sv rtl/cart/cheat_engine.sv          rtl/audio/midi_port.sv rtl/bus/ipc.sv rtl/bus/nds_timers.sv          rtl/bus/math_unit.sv rtl/bus/sys_io.sv rtl/bus/nds_rtc.sv          rtl/bus/spi.sv rtl/bus/fw_default.sv rtl/mem/exp_ddr.sv
 vvp /tmp/tb_busre
 # tb_main_bus: PASS
 
@@ -2522,7 +2545,7 @@ vvp /tmp/tb_dma
 # 11b. split DMA banks and display IRQs — real main_bus, sys_io and two
 #      DMA engines, with WRAMCNT mode 1 halves and per-CPU display IRQs
 iverilog -g2012 -o /tmp/tb_dma_display tb/tb_dma_display.sv \
-         rtl/bus/main_bus.sv rtl/bus/dma_engine.sv \
+         rtl/bus/main_bus.sv rtl/bus/bios_rom.sv rtl/bus/dma_engine.sv \
          rtl/mem/mem_arbiter.sv rtl/cart/cheat_engine.sv \
          rtl/audio/midi_port.sv rtl/bus/ipc.sv rtl/bus/nds_timers.sv \
          rtl/bus/math_unit.sv rtl/bus/sys_io.sv rtl/bus/nds_rtc.sv \
@@ -2536,6 +2559,14 @@ iverilog -g2012 -i -I . -I rtl -I sys -s tb_nds_top \
          -o /tmp/tb_nds_top tb/tb_nds_top.sv NDS.sv rtl/*/*.sv
 vvp /tmp/tb_nds_top
 # tb_nds_top: PASS
+
+# 11d. NDS.sv-level real-BIOS boot: both F3/F4 images load through the real
+#      ioctl path, the CPUs leave reset on their own vectors with no cart,
+#      and SWIs vector to stub handlers instead of the HLE bank
+iverilog -g2012 -i -I . -I rtl -I sys -s tb_bios_boot \
+         -o /tmp/tb_bios_boot tb/tb_bios_boot.sv NDS.sv rtl/*/*.sv
+vvp /tmp/tb_bios_boot
+# tb_bios_boot: PASS
 
 # 12. VRAM bank arbiter — VRAMCNT map, MST decode, offsets, priority,
 #      3D write-back and 3D layer read-back
@@ -3109,7 +3140,7 @@ this core added:
 | **Screens** | screen layout **Vertical / Horizontal / Top only / Bottom only** (the DS's own arrangement is the default), rotation 0-270, swap screens, aspect, **Backlight Dim / Low / Medium / High / Brightest** (the panel gain the DS's backlight steps map to), scanlines, refresh rate Native 59.82 / 59.95 / 60.00, video output HDMI 256x384 / CRT 240p side by side / CRT 240p single / CRT 31 kHz, video filter Off / Soft / Smooth / Sharp, **LCD colour** Original / DS LCD / Vivid / Warm / Cool / Grayscale |
 | **Sound** | master volume, **Sound output Stereo / Mono / Headphones** (the DS Settings wording), SPU sync, I²S latency 1 / 2 / 4 frames, audio filter Off / Warm / Bright / Bass, stereo width Off / Soft / Strong |
 | **Touch & Pad** | stylus cursor Off / D-pad / Left stick / Pointer (USB or Bluetooth mouse, trackpad, pen tablet), **Touchpad stylus Off / Absolute** (a DualShock 4 or DualSense touchpad, or any light gun, in MiSTer's Light Gun mode), stylus tap L2 / R2 / L3 / R3, **Lid close Ignore / L2+R2 / L3+R3**, **Microphone Off / Button / Host device** (Host device samples the board ADC at 48 kHz; the mic has to be wired to the ADC pins), rumble pak, **motion pak Off / On** (slot-2 Motion Pack on the sticks), face + shoulder swaps, pad profile |
-| **Firmware** | **ARM7 BIOS HLE / bios7.bin**, **ARM9 BIOS HLE / bios9.bin**, **Firmware HLE / firmware.bin**, **Language English / Japanese / French / German / Italian / Spanish**, **Auto-start Manual / Auto**, **RTC source Internal / Host**, region |
+| **Firmware** | **ARM7 BIOS HLE / bios7.bin**, **ARM9 BIOS HLE / bios9.bin**, **Firmware HLE / firmware.bin** (row only: no flash image storage yet), **Language English / Japanese / French / German / Italian / Spanish**, **Auto-start Manual / Auto**, **RTC source Internal / Host**, region, **Load ARM7 BIOS** (F3) and **Load ARM9 BIOS** (F4) file loaders |
 | **System** | core speed 100 / 150 / 200 / Max %, CPU overclock Normal / ARM7 ×2 / ARM7 ×4, **auto overclock On / Off** (per game — see below), frameskip, auto frameskip, rewind buffer, **input replay Off / Record / Play**. A `Diagnostics` header row follows with FPS, frame graph, bus LEDs, log level and **Disable all cheats** |
 | **MIDI** | MT-32-pi link, MIDI volume 0–100% for the return path, internal demo stream, Pi LCD on screen, LCD size 1x / 2x, corner Top left / Top right / Bottom left / Bottom right, synth MT-32 / SoundFont, SoundFont bank 0-7 |
 
@@ -3257,9 +3288,10 @@ Each entry is one 32-bit compare, so adding a title is one line and no memory.
 
 ### Profiles
 
-The config string is now at version `v,1`: bit 29 moved from *Firmware* to
-*ARM9 BIOS*, so a `.CFG` written by an earlier build is dropped and the menu
-comes up on its defaults once.
+The config string is now at version `v,2`: the two BIOS loader rows were
+added, so a `.CFG` written by an earlier build is dropped and the menu
+comes up on its defaults once. (Version `v,1` moved bit 29 from *Firmware*
+to *ARM9 BIOS*.)
 
 bits 59:58 are the CPU overclock row, which from this build on really does
 something: it selects the enable pattern `cpu_ce` gives the two cores

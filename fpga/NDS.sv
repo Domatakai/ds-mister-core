@@ -127,7 +127,7 @@ assign BUTTONS   = 0;
 // menu names games from their own headers. Further extensions would be
 // packed three characters each ("NDSBIN"), with no separator.
 //------------------------------------------------------------------
-localparam [20655:0] CONF_STR = {   // 2582 string bytes, the 6-char `BUILD_DATE
+localparam [21359:0] CONF_STR = {   // 2670 string bytes, the 6-char `BUILD_DATE
                                     // (sys/build_id.tcl: %y%m%d) included
                                     // (tools/confstr_len.py checks the width)
 "NDS MiSTer Test;;",
@@ -182,6 +182,8 @@ localparam [20655:0] CONF_STR = {   // 2582 string bytes, the 6-char `BUILD_DATE
 "P5O[30],Auto-start,Manual,Auto;",
 "P5O[32:31],Region,Auto,NTSC-U,NTSC-J,PAL;",
 "P5O[91],RTC source,Internal,Host;",
+"P5F3,BIN,Load ARM7 BIOS;",
+"P5F4,BIN,Load ARM9 BIOS;",
 "-;",
 "P6,System;",
 "P6O[41:40],Core speed,100%,150%,200%,Max;",
@@ -213,13 +215,13 @@ localparam [20655:0] CONF_STR = {   // 2582 string bytes, the 6-char `BUILD_DATE
 "-;",
 "T[127],Soft reset;",
 "R[0],Reset core and close OSD;",
-"v,1;",
+"v,2;",
 "V,v",`BUILD_DATE
 };
 
 //------------------------------------------------------------------
 // HPS I/O — menu, ROM download (F1 .nds), cheat file (F2 .cht),
-// save file access (sd_*), joysticks, PS/2
+// BIOS images (F3 ARM7, F4 ARM9), save file access (sd_*), joysticks, PS/2
 //------------------------------------------------------------------
 wire [127:0] status;
 // OSD row visibility: rows that only mean something while a cartridge is
@@ -264,6 +266,13 @@ assign sd_wr = 1'b0;
 // so consecutive words can never collide.
 //------------------------------------------------------------------
 wire        cheat_dl = ioctl_download & (ioctl_index[5:0] == 6'd2);
+
+// F3 / F4 load the two BIOS images: ioctl_index 3 is the ARM7 BIOS and 4
+// the ARM9 BIOS. Same WIDE=1 pipe, two bytes per address step; the size
+// checks and read-only storage are in rtl/bus/bios_rom.sv.
+wire        bios7_dl = ioctl_download & (ioctl_index[5:0] == 6'd3);
+wire        bios9_dl = ioctl_download & (ioctl_index[5:0] == 6'd4);
+wire        bios7_ok, bios9_ok;
 
 wire        f2_wr;
 wire  [7:0] f2_dout;
@@ -396,6 +405,10 @@ wire  [2:0] sf_bank       = status[79:77]; // soundfont index for the Pi
 wire        mt32_lcd_2x   = status[80];    // draw the panel at double size
 wire  [1:0] mt32_lcd_pos  = status[82:81]; // which corner it sits in
 
+// Real-BIOS boot needs both OSD rows and both images complete; a missing
+// piece keeps the HLE cart-header boot.
+wire        bios_boot = bios_real & bios9_real & bios7_ok & bios9_ok;
+
 //------------------------------------------------------------------
 // Boot menu / game slots
 //
@@ -483,7 +496,13 @@ wire clk_pix_ce;
 //------------------------------------------------------------------
 wire frame_start;
 reg  reset_hold = 1'b1;
+reg  bios_boot_q = 1'b0;
+// One clock of CPU-only reset when real-BIOS mode turns on or off, so the
+// cores latch their new boot vector. It must not assert `reset`: that would
+// reset main_bus and clear the loaded BIOS image flags.
+wire bios_boot_chg = bios_boot ^ bios_boot_q;
 always @(posedge clk_sys) begin
+	bios_boot_q <= bios_boot;
 	// a boot from the menu resets the core onto the slot the player chose, and
 	// the PLL must have locked (its output is not running before that, so this
 	// simply holds the machine until the first real clock arrives)
@@ -1339,6 +1358,12 @@ main_bus main_bus (
 	.touch_y(touch_y),
 	.touch_down(touch_down),
 	.mic_in(mic_lvl),
+	.bios7_wr(bios7_dl & ioctl_wr & (ioctl_addr[26:14] == 13'd0)),
+	.bios9_wr(bios9_dl & ioctl_wr & (ioctl_addr[26:14] == 13'd0)),
+	.bios_dl_addr(ioctl_addr[15:0]),
+	.bios_dl_data(ioctl_dout),
+	.bios7_ok(bios7_ok),
+	.bios9_ok(bios9_ok),
 	.m9_addr(m9_addr),
 	.m9_wdata(m9_wdata),
 	.m9_be(m9_be),
@@ -1682,6 +1707,7 @@ cpu_ce cpu_ce (
 // master, so Halt and IntrWait still read the caller's own IE/IF.
 //------------------------------------------------------------------
 wire        hle9_go, hle9_done, hle9_handled, hle9_wr0, hle9_wr1, hle9_wr3;
+wire        hle9_done_sw, hle9_handled_sw;   // raw bank outputs
 wire  [7:0] hle9_num;
 wire [31:0] hle9_r0, hle9_r1, hle9_r2, hle9_r3;
 wire [31:0] hle9_res0, hle9_res1, hle9_res3;
@@ -1690,6 +1716,7 @@ wire [31:0] hle9_b_addr, hle9_b_wlane, hle9_b_rdata;
 wire  [3:0] hle9_b_be;
 
 wire        hle7_go, hle7_done, hle7_handled, hle7_wr0, hle7_wr1, hle7_wr3;
+wire        hle7_done_sw, hle7_handled_sw;   // raw bank outputs
 wire  [7:0] hle7_num;
 wire [31:0] hle7_r0, hle7_r1, hle7_r2, hle7_r3;
 wire [31:0] hle7_res0, hle7_res1, hle7_res3;
@@ -1701,17 +1728,17 @@ wire  [3:0] hle7_b_be;
 swi_share swi_share (
 	.clk(clk_sys), .reset(reset),
 	.ce9(ce9), .ce7(ce7),
-	.c9_go(hle9_go), .c9_num(hle9_num),
+	.c9_go(hle9_go & ~bios_boot), .c9_num(hle9_num),
 	.c9_r0(hle9_r0), .c9_r1(hle9_r1), .c9_r2(hle9_r2), .c9_r3(hle9_r3),
-	.c9_done(hle9_done), .c9_handled(hle9_handled),
+	.c9_done(hle9_done_sw), .c9_handled(hle9_handled_sw),
 	.c9_res0(hle9_res0), .c9_res1(hle9_res1), .c9_res3(hle9_res3),
 	.c9_wr0(hle9_wr0), .c9_wr1(hle9_wr1), .c9_wr3(hle9_wr3),
 	.c9_b_req(hle9_b_req), .c9_b_wr(hle9_b_wr), .c9_b_be(hle9_b_be),
 	.c9_b_addr(hle9_b_addr), .c9_b_wlane(hle9_b_wlane),
 	.c9_b_ack(hle9_b_ack), .c9_b_rdata(hle9_b_rdata),
-	.c7_go(hle7_go), .c7_num(hle7_num),
+	.c7_go(hle7_go & ~bios_boot), .c7_num(hle7_num),
 	.c7_r0(hle7_r0), .c7_r1(hle7_r1), .c7_r2(hle7_r2), .c7_r3(hle7_r3),
-	.c7_done(hle7_done), .c7_handled(hle7_handled),
+	.c7_done(hle7_done_sw), .c7_handled(hle7_handled_sw),
 	.c7_res0(hle7_res0), .c7_res1(hle7_res1), .c7_res3(hle7_res3),
 	.c7_wr0(hle7_wr0), .c7_wr1(hle7_wr1), .c7_wr3(hle7_wr3),
 	.c7_b_req(hle7_b_req), .c7_b_wr(hle7_b_wr), .c7_b_be(hle7_b_be),
@@ -1723,8 +1750,8 @@ swi_share swi_share (
 // BIOS SWI bank compiled out (NDS_NO_SWI_HLE): no HLE at all, so every BIOS
 // call vectors to the (absent) BIOS and hangs. A measurement switch only --
 // it prices the bank, it is not a usable configuration.
-assign hle9_done    = 1'b0;
-assign hle9_handled = 1'b0;
+assign hle9_done_sw    = 1'b0;
+assign hle9_handled_sw = 1'b0;
 assign hle9_res0    = 32'd0;
 assign hle9_res1    = 32'd0;
 assign hle9_res3    = 32'd0;
@@ -1734,8 +1761,8 @@ assign hle9_b_be    = 4'd0;
 assign hle9_b_addr  = 32'd0;
 assign hle9_b_wlane = 32'd0;
 assign hle9_b_rdata = 32'd0;
-assign hle7_done    = 1'b0;
-assign hle7_handled = 1'b0;
+assign hle7_done_sw    = 1'b0;
+assign hle7_handled_sw = 1'b0;
 assign hle7_res0    = 32'd0;
 assign hle7_res1    = 32'd0;
 assign hle7_res3    = 32'd0;
@@ -1747,9 +1774,24 @@ assign hle7_b_wlane = 32'd0;
 assign hle7_b_rdata = 32'd0;
 `endif
 
+// With a real BIOS loaded the HLE bank stays out of the way. The core is
+// told the call finished but not handled, so it takes the architectural
+// exception path to the vector (vbase + 8 on ARM9, 0x08 on ARM7) and the
+// real BIOS code runs instead.
+assign hle9_done    = bios_boot ? 1'b1 : hle9_done_sw;
+assign hle9_handled = bios_boot ? 1'b0 : hle9_handled_sw;
+assign hle7_done    = bios_boot ? 1'b1 : hle7_done_sw;
+assign hle7_handled = bios_boot ? 1'b0 : hle7_handled_sw;
+
 wire cart_present = slot_valid[active_game_slot];
-wire arm7_reset   = reset | ~cart_present;
-wire arm9_reset   = reset | ~cart_present;
+// Real-BIOS mode boots both CPUs even with no cartridge; the HLE path still
+// waits for the active slot.
+wire arm7_reset   = reset | bios_boot_chg | (~bios_boot & ~cart_present);
+wire arm9_reset   = reset | bios_boot_chg | (~bios_boot & ~cart_present);
+wire [31:0] arm9_boot_pc = bios_boot ? 32'hFFFF_0000 : slot9_entry;
+wire [31:0] arm7_boot_pc = bios_boot ? 32'h0000_0000 : slot7_entry;
+wire [31:0] arm9_boot_sp = bios_boot ? 32'h0000_0000 : 32'h0300_2F7C;
+wire [31:0] arm7_boot_sp = bios_boot ? 32'h0000_0000 : 32'h0380_FD80;
 // CP15 control and cache registers, driven by arm9_core below
 wire [31:0] a9_c1, a9_c9d, a9_c9i;
 
@@ -1757,8 +1799,8 @@ arm9_core arm9 (
 	.clk(clk_sys),
 	.reset(arm9_reset),
 	.ce(ce9),                         // 67 MHz side of the DS's 2:1
-	.boot_pc(slot9_entry),
-	.boot_sp(32'h0300_2F7C),          // GBATEK: where the firmware leaves SP
+	.boot_pc(arm9_boot_pc),           // 0xFFFF0000 real BIOS, else cart entry
+	.boot_sp(arm9_boot_sp),           // 0 real BIOS; GBATEK post-firmware SP
 	.bus_addr(c9_addr),
 	.bus_wdata(c9_wdata),
 	.bus_be(c9_be),
@@ -1815,8 +1857,8 @@ arm7_core arm7 (
 	.clk(clk_sys),
 	.reset(arm7_reset),
 	.ce(ce7),                         // 33.5 MHz side: every second cycle
-	.boot_pc(slot7_entry),
-	.boot_sp(32'h0380_FD80),          // GBATEK: where the firmware leaves SP
+	.boot_pc(arm7_boot_pc),           // 0x00000000 real BIOS, else cart entry
+	.boot_sp(arm7_boot_sp),           // 0 real BIOS; GBATEK post-firmware SP
 	.bus_addr(c7_addr),
 	.bus_wdata(c7_wdata),
 	.bus_be(c7_be),
@@ -2015,7 +2057,7 @@ always @(posedge clk_sys) led_cnt <= led_cnt + 1'd1;
 assign LED_USER = bus_leds ? led_cnt[22] : (ioctl_download ? led_cnt[20] : led_cnt[24]);
 
 // Unused-in-skeleton outputs
-wire _unused = &{1'b0, aspect, bios_real, bios9_real, fw_dump, auto_start,
+wire _unused = &{1'b0, aspect, fw_dump, auto_start,
                  region, pad_profile, core_speed, frameskip,
                  autoskip, rewind_buf, show_fps, frame_graph, log_level,
                  i2s_latency,

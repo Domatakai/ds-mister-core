@@ -233,6 +233,8 @@ export const OSD_ROOT: OsdSubmenu = {
           label: "RTC source",
           options: ["Internal", "Host"],
         },
+        { id: "bios.load7", kind: "action", label: "Load ARM7 BIOS" },
+        { id: "bios.load9", kind: "action", label: "Load ARM9 BIOS" },
       ],
     },
     {

@@ -38,6 +38,8 @@ nds-arm9-ml2,98cba2f67256,2,off,8.0,ALL,on,on,on,ok,4029,34353,31675,3650576,-4.
 nds-ascal-s4,572a707c516c,4,off,8.0,4,on,on,on,ok,4185,40552,38369,4051324,-5.531,-36665.720,0.250,0.250,-0.398,ascal:ascal|o_vacpt[2],ascal:ascal|o_vpixq_pre[3].b[2],-0.466,6.464,45,100
 nds-ascaldup-s2,dc62553cb275,2,off,8.0,4,on,on,on,ok,4171,39217,38072,4057128,-5.350,-23121.582,0.250,0.250,0.169,ascal:ascal|altsyncram:o_line0[0].r[7]__2|altsyncram_ccn1:auto_generated|ram_block1a14~PORT_B_WRITE_ENABLE_REG,ascal:ascal|o_vpix_inner[0].b[6],-1.502,4.861,0,100
 nds-ascaldup-s4,dc62553cb275,4,off,8.0,4,on,on,on,ok,4169,39361,37990,3992032,-6.157,-30033.787,0.249,0.186,0.139,osd:hdmi_osd|h_cnt[0],osd:hdmi_osd|osd_de[0],-0.168,6.225,0,100
+nds-bios-s2,23f202a0f6b5,2,off,8.0,ALL,on,on,on,ok,4182,39077,38241,4092920,-5.322,-39242.899,0.251,0.203,0.104,,,,,,
+nds-bios-s4,23f202a0f6b5,4,off,8.0,ALL,on,on,on,ok,4177,39077,38300,4110312,-5.209,-35366.224,0.249,0.249,-0.088,,,,,,
 nds-blk-s2,925b8e0de428,2,off,8.0,ALL,on,on,on,ok,4024,34007,31772,3615508,-4.024,-17931.123,0.254,0.254,0.167,,,,,,
 nds-c4-s4,79097f301db1,4,off,8.0,ALL,on,on,on,ok,4186,39977,38428,4046464,-5.503,-30514.801,0.247,0.171,-0.074,ascal:ascal|o_hcpt[1],ascal:ascal|o_vcpt[2],-0.499,6.107,5,100
 nds-cache,eaa0e62284ae,2,off,8.0,ALL,on,on,on,ok,4172,39289,32642,3733660,-8.248,-48507.556,0.248,0.248,-0.202,,,,,,
