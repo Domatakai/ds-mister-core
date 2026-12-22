@@ -3830,7 +3830,7 @@ change should produce when the seed is unchanged.
 
 | the tidied header, TDS off, effort 8.0 | LABs | ALMs | regs | `emu` setup | TNS | hold | `pll_hdmi` | rbf |
 |---|---|---|---|---|---|---|---|---|
-| both bank writes captured | 4,191 | 40,283 | 38,144 | -5.300 | -37,641.902 | +0.244 | +0.038 | 4,037,796 |
+| both bank writes captured, tidied header | 4,191 | 40,283 | 38,144 | -5.300 | -37,641.902 | +0.244 | +0.038 | 4,037,796 |
 
 ### The line buffer in block RAM: -4,689 ALMs, -120 LABs, -0.206 ns of
 ### HDMI (2026-11-26)
@@ -7328,3 +7328,59 @@ ns on `emu`); `emu` hold is +0.245 ns.
 Overall setup fails on `emu` and `pll_hdmi`; `raster_engine` passes. The
 row in `fits.csv` is
 `cand-pipe2-dp-mac-mul-snoop-dp7-rd-msr-c7dec-blkidx-tagmnt-snoopb-mul`.
+
+### The DMA fix tree: seed 4 misses `pll_hdmi` by 1 ps (2026-12-21)
+
+`a535f8a` splits DMA into per-CPU engines, fixes VRAM/WRAM mapping and
+scroll/color handling, routes per-CPU display IRQs, keeps `NDS.sv`
+declarations before use and adds top-level scanline/display/DMA benches.
+The tree fingerprint is `7d0b9b9db743`. The shipped row below is the
+release seed 4 fit; the seed 2 fit is its confirmation. Both ran the full
+flow -- map, fit, TimeQuest and bitstream -- in the scratch copies
+`nds-dmafix-s4` and `nds-dmafix-s2`, and both rows are in `fits.csv`.
+
+`NDS.qsf` does not move: SEED 4, TDS off, effort 8.0, `ALL` processors,
+retiming, P and D on. The seed 2 copy changes only `SEED` to 2.
+
+| tree `7d0b9b9db743` | LABs | ALMs | regs | `emu` setup | TNS | hold | `pll_hdmi` | rbf |
+|---|---|---|---:|---:|---:|---:|---:|---:|
+| both bank writes captured | 4,172 | 38,938 | 38,150 | -5.241 | -36,303.476 | +0.251 | -0.001 | 4,090,676 |
+| `nds-dmafix-s2` | 4,179 | 38,934 | 38,190 | -5.960 | -43,568.883 | +0.254 | +0.448 | 4,030,788 |
+
+Seed 4 uses 4,172 of 4,191 LABs (19 spare), 66 DSP blocks and 2,645,323
+block memory bits, and takes 1:03:20. Seed 2 uses 4,179 of 4,191 LABs
+(12 spare), the same 66 DSP blocks and 2,645,323 block memory bits, and
+takes 1:06:07.
+
+Setup slack per clock, in ns:
+
+| clock | seed 4 | seed 2 |
+|---|---:|---:|
+| `emu` | -5.241 | -5.960 |
+| `pll_hdmi` | -0.001 | +0.448 |
+| `h2f_user0_clk` | +3.531 | +2.840 |
+| `FPGA_CLK1_50` | +5.880 | +8.658 |
+| `FPGA_CLK2_50` | +11.161 | +9.801 |
+| `pll_audio` | +14.208 | +14.757 |
+| `FPGA_CLK3_50` | +17.662 | +18.794 |
+
+Hold slack per clock, in ns:
+
+| clock | seed 4 | seed 2 |
+|---|---:|---:|
+| `emu` | +0.251 | +0.254 |
+| `pll_hdmi` | +0.262 | +0.272 |
+| `pll_audio` | +0.267 | +0.268 |
+| `FPGA_CLK1_50` | +0.278 | +0.279 |
+| `FPGA_CLK2_50` | +0.355 | +0.335 |
+| `h2f_user0_clk` | +0.402 | +0.418 |
+| `FPGA_CLK3_50` | +0.469 | +0.465 |
+
+`emu` setup is red at both seeds, -5.241 at seed 4 and -5.960 at seed 2.
+`pll_hdmi` is green at seed 2 (+0.448) and red at seed 4 by 0.001 ns,
+with TNS -0.001 ns. Worst hold is +0.251 ns on `emu` at seed 4 and
++0.254 ns on `emu` at seed 2. The release therefore stands as the
+recorded exception: the shipped row is red at the release seed, so
+`area_audit.py --check-shipped` prints the exception beside the matching
+row. `tb_nds_top` now also checks the NDS9 HBlank-triggered DMA channel
+and passes.

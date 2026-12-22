@@ -12,8 +12,7 @@
 //   - ds_line_ph: 4260 clocks per line, HBlank from phase 3072, tick at
 //     phase 4259, and the VCOUNT increment through main_bus
 //   - per-CPU HBlank/VBlank display IRQs reach irq7_cpu / irq9_cpu
-//   - hblank_t and vblank_t trigger the real NDS7 DMA, and vblank_t
-//     triggers the real NDS9 DMA
+//   - hblank_t and vblank_t trigger the real NDS7 and NDS9 DMA
 //   - the real NDS9 and NDS7 DMA register banks and WRAMCNT mode 1
 //============================================================================
 `timescale 1ns / 1ps
@@ -313,6 +312,17 @@ initial begin
 	check("HBlank DMA has not copied before HBlank",
 	      r32 === 32'h0000_0000);
 
+	// NDS9 HBlank-triggered DMA, channel 0: enable, IRQ, 32-bit
+	m9_write(32'h0300_00A0, 32'h5A5A_A5A5, 4'hF);
+	m9_write(32'h0300_00B0, 32'h0000_0000, 4'hF);
+	dma9_setup(32'h0300_00A0, 32'h0300_00B0, 16'h0001, 16'hE400);
+	m9_rd16(32'h0400_00BA, r16);
+	check("NDS9 HBlank DMA stays armed before the line edge",
+	      r16[15] === 1'b1);
+	m9_read(32'h0300_00B0, r32);
+	check("NDS9 HBlank DMA has not copied before HBlank",
+	      r32 === 32'h0000_0000);
+
 	m7_wr16(32'h0400_0214, 16'h0002); // clear ARM7 IF.1
 	m7_wr16(32'h0400_0004, 16'h0010); // DISPSTAT7: HBlank IRQ
 	m7_wr16(32'h0400_0210, 16'h0002); // IE7 bit 1
@@ -347,6 +357,27 @@ initial begin
 	@(negedge clk);
 	check("HBlank IRQ acknowledge drops irq7_cpu",
 	      dut.irq7_cpu === 1'b0);
+
+	i = 0;
+	r16 = 16'h8000;
+	while (r16[15] === 1'b1 && i < 100) begin
+		m9_rd16(32'h0400_00BA, r16);
+		i = i + 1;
+	end
+	check("hblank_t starts NDS9 DMA", r16[15] === 1'b0);
+	m9_read(32'h0300_00B0, r32);
+	check("NDS9 HBlank DMA copied its WRAM word",
+	      r32 === 32'h5A5A_A5A5);
+	m9_read(32'h0400_0214, r32);
+	check("NDS9 DMA completion sets ARM9 IF.8 on HBlank",
+	      (r32 & 32'h0000_0100) === 32'h0000_0100);
+	check("hblank_t NDS9 DMA raises irq9_cpu",
+	      dut.irq9_cpu === 1'b1);
+	m9_wr16(32'h0400_0214, 16'h0100);
+	@(posedge clk);
+	@(negedge clk);
+	check("NDS9 HBlank DMA IRQ acknowledge drops irq9_cpu",
+	      dut.irq9_cpu === 1'b0);
 
 	// ---- VBlank display IRQ and vblank-triggered NDS7 DMA
 	// Skip the remaining visible lines by placing VCOUNT at the last
