@@ -3118,13 +3118,14 @@ this core added:
 The outline is the tree `CONF_STR` builds; the **Slot-2 RAM expansion**
 row (top left) and the video output modes are the ones this core added.
 
-Four rows there have no hardware behind them, and it is worth saying so
+Five rows there have no hardware behind them, and it is worth saying so
 rather than letting a menu imply otherwise: `Show FPS` and `Frame graph`
-draw nothing, `Bus activity LEDs` only blinks `LED_USER`, and `Rewind
-buffer` writes `status[46:45]`, which no module reads. They stay because
-the menu is the OSD's own tree and the diagnostics rows are the obvious
-place for those readouts once they exist; until then they are labels, not
-switches.
+draw nothing, `Bus activity LEDs` only blinks `LED_USER`, `Rewind
+buffer` writes `status[46:45]` and `Aspect ratio` writes `status[12:10]`,
+which no module reads (aspect follows the video mode, `VIDEO_ARX` in
+`NDS.sv`). They stay because the menu is the OSD's own tree and the
+diagnostics rows are the obvious place for those readouts once they
+exist; until then they are labels, not switches.
 
 Plus the cheat file load (`F2,.CHT` — parsed by `cheat_engine`, applied as
 RAM read patches), soft reset and reset. The full status-bit map is
@@ -3283,7 +3284,7 @@ diagnostics overlay only — NTSC-U, NTSC-J and PAL carts all boot.
 | M3 | GXFIFO → serialised multiplier → triangle setup → flat rasteriser → VRAM write-back → 3D layer composited by engine A; both 2D engines' fetches in bursts and the OAM scan pipelined so a line fits its period | **working** | Fog, edge marking, toon shading, alpha test, polygon clip, span fill |
 | M4 | Sixteen SPU channels (PCM8/PCM16/ADPCM, loops, pan, master volume, 48 kHz mix); AUXSPI save probe over an emulated EEPROM/FRAM/FLASH chip; MT-32-pi MIDI and its return mix; timers, IPC, maths, per-CPU IRQ banks, HALT, RTC and the three-device SPI bus | **working** | SPU capture units, `.sav` persistence and erase, cart unlock sequence, FLASH above its 64 KB backed window |
 | M5 | Microphone Off / R3 button / board ADC (LTC2308 at 48 kHz through the touchscreen's AUX channel) and the SPI touchscreen; slot-2 rumble pak (open-bus pattern, pad motors); the lid chord on `EXTKEYIN` | **working** | DS-to-DS wireless |
-| M6 | Cheat engine (Action Replay, 8 entries per clock), the DS-native menu, profiles, the video/audio filter rows, the input replay log and its status strip | **partial** | Save states, rewind |
+| M6 | Cheat engine (Action Replay, matching entries walked one per clock), the DS-native menu, profiles, the video/audio filter rows, the input replay log and its status strip | **partial** | Save states, rewind |
 
 What each of those measured, for the record: a 4bpp BG line fetches in 425
 clocks and a burst 3D line in 322, the OAM scan went from 820 to 258, and a
