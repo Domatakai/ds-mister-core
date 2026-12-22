@@ -476,8 +476,8 @@ export default function Landing() {
             <SectionHead
               index="04"
               title="Roadmap"
-              lede="Six milestones, shipped in the open. Two are done, two are in the
-              fabric, and two are partway there."
+              lede="Six milestones, shipped in the open. Two are done, three are in the
+              fabric, and one is partway there."
             />
           </Reveal>
           <div className="mt-6">

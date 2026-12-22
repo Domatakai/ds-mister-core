@@ -15,7 +15,7 @@
     "id": "M3",
     "scope": "GXFIFO → serialised multiplier → triangle setup → flat rasteriser → VRAM write-back → 3D layer composited by engine A; both 2D engines' fetches in bursts and the OAM scan pipelined so a line fits its period",
     "state": "working",
-    "left": "W-buffer depth, fog, edge marking, toon shading, alpha test, QUADS/QUAD_STRIP, span fill"
+    "left": "Fog, edge marking, toon shading, alpha test, polygon clip, span fill"
   },
   "M4": {
     "id": "M4",

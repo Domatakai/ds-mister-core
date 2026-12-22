@@ -61,7 +61,7 @@ export const PARITY: ParityGroup[] = [
         melonDS: "●",
         DeSmuME: "◐",
         status: "In progress",
-        evidence: "main_bus/mem_arbiter/sdram_ctrl benched; no ARM9 caches or TCM yet",
+        evidence: "main_bus/mem_arbiter/sdram_ctrl benched; ARM9 TCM and caches are in; burst fill, write burst and DMA edge cases still out",
       },
       {
         name: "Main memory slots & VRAM bank mapping",
@@ -88,7 +88,7 @@ export const PARITY: ParityGroup[] = [
         melonDS: "●",
         DeSmuME: "◐",
         status: "In progress",
-        evidence: "raster_engine.sv header lists depth, fog, edge marking, toon and alpha as not modelled",
+        evidence: "raster_engine.sv: flat RGB555 with W-buffer depth test and frame clear; fog, edge marking, toon and alpha not modelled",
         milestone: "M3",
       },
       {
