@@ -163,8 +163,10 @@ assign slot_code = {hdr[{boot_slot, 4'd12}], hdr[{boot_slot, 4'd13}],
 // is a measurement of the emulated cart, not a copy of the OSD row. It
 // walks the four slots and stops when every record has been confirmed.
 //------------------------------------------------------------------
+wire        probe_cs, probe_slot;
+wire  [7:0] probe_din;
 wire        chip_cs, chip_slot, chip_resp;
-wire  [7:0] chip_din, chip_dout;
+wire  [7:0] chip_din, chip_dout, chip_status;
 wire  [2:0] det_type;
 wire        det_valid, det_done;
 
@@ -193,12 +195,137 @@ wire        sav_ld_we, sav_wrote;
 wire [15:0] sav_ld_addr;
 wire  [7:0] sav_ld_byte;
 
+// Erase row: the OSD "Erase save data" action talks to the chip over its
+// real SPI command set, in its own transactions while the probe is idle.
+// FLASH gets WREN then chip erase (60h), and the wait is the chip's WIP bit.
+// EEPROM and FRAM have no erase command, so the same WREN + WR (02h) path
+// writes FFh over the capacity: page by page for EEPROM (32 or 128 bytes,
+// waiting for WIP between pages), one stream for FRAM (no page limit).
+wire [3:0]  det_boot  = dets[{boot_slot, 2'b00} +: 4];
+wire [3:0]  save_boot = saves[{boot_slot, 2'b00} +: 4];
+wire  [2:0] save_kind = det_boot[3] ? det_boot[2:0] : save_boot[2:0];
+wire        erase_ok  = (save_kind != 3'd0) && (save_kind <= 3'd5);
+reg         erase_d = 1'b0;
+
+localparam ERP_WREN = 1'b0, ERP_MAIN = 1'b1;
+localparam [2:0] ERS_IDLE = 3'd0, ERS_CSPRE = 3'd1, ERS_TX = 3'd2,
+                 ERS_CSHIGH = 3'd3, ERS_OFF = 3'd4, ERS_WAIT = 3'd5;
+reg         er_own = 1'b0;
+reg         er_cs  = 1'b1;
+reg         er_slot = 1'b0;
+reg  [7:0]  er_din = 8'hFF;
+reg  [2:0]  er_state = ERS_IDLE;
+reg         er_stage = ERP_WREN;
+reg  [2:0]  er_kind = 3'd0;
+reg  [8:0]  er_pg = 9'd0;
+reg  [15:0] er_txidx = 16'd0;
+wire        er_flash = (er_kind == 3'd3) || (er_kind == 3'd4);
+wire  [8:0] er_last_pg = (er_kind == 3'd1) ? 9'd511 :
+                         (er_kind == 3'd2) ? 9'd255 : 9'd0;
+wire [15:0] er_last = (er_stage == ERP_WREN || er_flash) ? 16'd0 :
+                      (er_kind == 3'd1) ? 16'd130 :
+                      (er_kind == 3'd2) ? 16'd34 : 16'd32770;
+wire [15:0] er_pbase = (er_kind == 3'd1) ?
+                           {er_pg[8:1], er_pg[0], 7'b0} :
+                       (er_kind == 3'd2) ?
+                           {3'b0, er_pg[7:3], er_pg[2:0], 5'b0} : 16'd0;
+wire        erase_go = erase_save && !erase_d && !er_own && !probing &&
+                       erase_ok;
+wire [7:0]  er_byte = (er_stage == ERP_WREN) ? 8'h06 :
+                       er_flash ? 8'h60 :
+                       (er_txidx == 16'd0) ? 8'h02 :
+                       (er_txidx == 16'd1) ? er_pbase[15:8] :
+                       (er_txidx == 16'd2) ? er_pbase[7:0] : 8'hFF;
+
+always @(posedge clk) begin
+	erase_d <= erase_save;
+	if (reset) begin
+		erase_d  <= 1'b0;
+		er_own   <= 1'b0;
+		er_cs    <= 1'b1;
+		er_slot  <= 1'b0;
+		er_din   <= 8'hFF;
+		er_state <= ERS_IDLE;
+		er_stage <= ERP_WREN;
+		er_kind  <= 3'd0;
+		er_pg    <= 9'd0;
+		er_txidx <= 16'd0;
+	end else begin
+		case (er_state)
+		ERS_IDLE: begin
+			er_slot <= 1'b0;
+			er_cs   <= 1'b1;
+			if (erase_go) begin
+				er_own   <= 1'b1;
+				er_kind  <= save_kind;
+				er_pg    <= 9'd0;
+				er_stage <= ERP_WREN;
+				er_txidx <= 16'd0;
+				er_state <= ERS_CSPRE;
+			end
+		end
+		ERS_CSPRE: begin
+			er_cs    <= 1'b0;
+			er_slot  <= 1'b0;
+			er_state <= ERS_TX;
+		end
+		ERS_TX: begin
+			if (!er_slot) begin
+				er_din  <= er_byte;
+				er_slot <= 1'b1;
+			end else begin
+				er_slot <= 1'b0;
+				if (er_txidx == er_last) er_state <= ERS_CSHIGH;
+				else                     er_txidx <= er_txidx + 16'd1;
+			end
+		end
+		ERS_CSHIGH: begin
+			er_cs    <= 1'b1;
+			er_slot  <= 1'b0;
+			er_state <= ERS_OFF;
+		end
+		ERS_OFF: begin
+			if (er_stage == ERP_WREN) begin
+				er_stage <= ERP_MAIN;
+				er_txidx <= 16'd0;
+				er_cs    <= 1'b0;
+				er_state <= ERS_TX;
+			end else begin
+				er_cs    <= 1'b1;
+				er_state <= ERS_WAIT;
+			end
+		end
+		ERS_WAIT: begin
+			er_cs   <= 1'b1;
+			er_slot <= 1'b0;
+			if (!chip_status[0]) begin
+				if (er_flash || er_pg >= er_last_pg) begin
+					er_own   <= 1'b0;
+					er_state <= ERS_IDLE;
+				end else begin
+					er_pg    <= er_pg + 9'd1;
+					er_stage <= ERP_WREN;
+					er_txidx <= 16'd0;
+					er_cs    <= 1'b0;
+					er_state <= ERS_TX;
+				end
+			end
+		end
+		default: er_state <= ERS_IDLE;
+		endcase
+	end
+end
+
+assign chip_cs   = er_own ? er_cs   : probe_cs;
+assign chip_din  = er_own ? er_din  : probe_din;
+assign chip_slot = er_own ? er_slot : probe_slot;
+
 save_spi u_chip (
 	.clk(clk), .reset(chip_reset),
 	.cfg(chip_cfg),
 	.cs_n(chip_cs), .din(chip_din), .slot(chip_slot),
 	.dout(chip_dout), .resp(chip_resp),
-	.status_o(), .present(),
+	.status_o(chip_status), .present(),
 	.ld_we(sav_ld_we), .ld_addr(sav_ld_addr), .ld_byte(sav_ld_byte),
 	.wrote(sav_wrote)
 );
@@ -216,7 +343,7 @@ save_file u_save_file (
 save_probe u_probe (
 	.clk(clk), .reset(chip_reset),
 	.start(probe_go),
-	.cs_n(chip_cs), .din(chip_din), .slot(chip_slot),
+	.cs_n(probe_cs), .din(probe_din), .slot(probe_slot),
 	.dout(chip_dout), .resp(chip_resp),
 	.det_type(det_type), .valid(det_valid), .done(det_done),
 	.seen_status(), .seen_id(), .seen_cap()
@@ -239,6 +366,8 @@ always @(posedge clk) begin
 	if (reset || slot_clear) begin
 		probe_seed <= 3'd0;
 		chip_cfg   <= 3'd0;
+	end else if (erase_go) begin
+		chip_cfg   <= save_kind;
 	end else if (probe_go) begin
 		probe_seed <= seed_i;
 		chip_cfg   <= seed_i;
@@ -267,7 +396,7 @@ always @(posedge clk) begin
 			end
 			pslot   <= pslot + 2'd1;
 			probing <= 1'b0;
-		end else if (!probing && !rom_dl && need_probe) begin
+		end else if (!probing && !rom_dl && need_probe && !er_own) begin
 			probe_go <= 1'b1;
 			probing  <= 1'b1;
 		end else if (!probing) begin
@@ -598,15 +727,12 @@ assign ddr_addr = ddr_rd ? ddr_addr_rd : ddr_addr_wr;
 //------------------------------------------------------------------
 // Save control (M4)
 //------------------------------------------------------------------
-wire        erase_req = erase_save;
-// what the save path must use: the probe's finding for this slot, or the
-// record it was given while a probe is still running
-wire [3:0]  det_boot  = dets[{boot_slot, 2'b00} +: 4];
-wire [3:0]  save_boot = saves[{boot_slot, 2'b00} +: 4];
-wire  [2:0] save_kind = det_boot[3] ? det_boot[2:0] : save_boot[2:0];
+
+
+
 wire [24:0] save_hint = SAVE_BASE;
 
-wire _unused = &{1'b0, erase_req, save_kind, save_hint, save_done};
+wire _unused = &{1'b0, save_hint, save_done};
 	// Read the sink so the analyser does not call it "assigned but never read"
 	// (warning 10036). The branch cannot be taken and synthesises to nothing:
 	// measured on a throwaway module, the warning goes from 1 to 0 with this

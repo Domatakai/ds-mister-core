@@ -39,6 +39,7 @@ set_global_assignment -name SYSTEMVERILOG_FILE rtl/bus/sys_io.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/bus/nds_rtc.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/bus/spi.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/bus/fw_default.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/bus/fw_flash.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/mem/sdram_ctrl.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/mem/mem_arbiter.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/cart/cart_slot.sv

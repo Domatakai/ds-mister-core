@@ -77,10 +77,10 @@ def check_sdram(root):
 def check_ddr3(root):
     base = constant(root / "rtl/mem/exp_ddr.sv", "EXP_LINE_BASE")
     top = cart_line_range(root / "rtl/cart/cart_slot.sv")
-    if base is None or top is None:
+    fw = constant(root / "rtl/bus/fw_flash.sv", "FW_LINE_BASE")
+    if base is None or top is None or fw is None:
         print("check_memmap: FAIL (DDR3) -- cannot read EXP_LINE_BASE /"
-              " the cart's "
-              "line mapping")
+              " firmware FW_LINE_BASE / the cart's line mapping")
         return False
     if base <= top:
         print("check_memmap: FAIL (DDR3) -- the pak's lines start at 0x%07x"
@@ -92,6 +92,18 @@ def check_ddr3(root):
           "0x%07x (%s)" % (top, base,
                            "adjacent" if gap == 0
                            else "0x%x lines clear" % gap))
+    # exp_ddr's line_idx is 22 bits: the pak occupies PAK_LINES lines
+    pak_end = base + (1 << 22) - 1
+    if fw <= pak_end:
+        print("check_memmap: FAIL (DDR3) -- firmware lines start at "
+              "0x%07x inside the pak's 0x%07x..0x%07x"
+              % (fw, base, pak_end))
+        return False
+    gap = fw - pak_end - 1
+    print("check_memmap: DDR3 pak lines end at 0x%07x, firmware starts "
+          "at 0x%07x (%s)" % (pak_end, fw,
+                               "adjacent" if gap == 0
+                               else "0x%x lines clear" % gap))
     return True
 
 

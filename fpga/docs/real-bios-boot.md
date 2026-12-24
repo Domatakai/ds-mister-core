@@ -6,26 +6,31 @@ fallback while an image is absent.
 
 ## Status
 
-Phases 1-3 are in the RTL: the BIOS ROM block, the F3 / F4 loaders, the
-per-CPU bus decode, the reset-vector start and the HLE bypass. Phase 4 (the
-256 KB firmware flash image) is not built, so real-BIOS boot is not yet
-validated on hardware. HLE boot stays the default while either image is
-absent. In simulation `tb_bios_boot` checks the top-level reset vectors and
-the HLE bypass. The BIOS ROM maps to 32 M10K blocks (262,144 block memory
-bits); the seed 4 full fit is 4,177 of 4,191 LABs, 39,077 ALMs, 38,300
-registers, `emu` setup -5.209 ns and `pll_hdmi` -0.088 ns. Seed 2 fits at
-4,182 LABs with `pll_hdmi` +0.104 ns; seed 4 misses it by 0.088 ns
-(`AREA.md`, `reports/fits.csv`).
+Phases 1-4 are in the RTL: the BIOS ROM block, the F3 / F4 loaders, the
+per-CPU bus decode, the reset-vector start and the HLE bypass, plus the
+256 KB firmware flash image in spare DDR3 and its SPI read path (F5).
+Phase 5 (status bits, acceptance) is not built, so real-BIOS boot is not
+yet validated on hardware. HLE boot stays the default while either BIOS
+image is absent. In simulation `tb_bios_boot` checks the top-level reset
+vectors and the HLE bypass, and `tb_spi` checks the firmware storage
+against a DDR3 model, and `tb_ddr_arb` checks the firmware requester.
+The BIOS ROM maps to 32 M10K blocks (262,144 block memory bits). With
+the firmware flash block the fit uses all 4,191 LABs at seed 4 (41,523
+ALMs, 39,822 registers, 4,137,856-byte rbf) and at seed 2 (41,538 ALMs,
+39,810 registers, 4,174,324 bytes). `emu` setup is -6.517 ns at seed 4
+and -6.663 ns at seed 2; `pll_hdmi` is red at both, -0.338 ns and
+-0.581 ns (`AREA.md`, `reports/fits.csv`).
 
-## Implemented so far (Phases 1-3)
+## Implemented so far (Phases 1-4)
 
 - `rtl/bus/bios_rom.sv` stores a 16 KB ARM7 image and a 16 KB ARM9 image
   (the ARM9 dump may be 4 KB or 16 KB; the ARM7 dump must be 16 KB).
   Completion flags clear on reset and on a new image's first word, and set
   when the last accepted word lands. Reads are registered.
-- `NDS.sv` rows `P5F3,BIN,Load ARM7 BIOS;` and `P5F4,BIN,Load ARM9 BIOS;`
-  are the F3 / F4 loaders; the menu version is `v,2`. Both images and both
-  *Firmware* rows (`[28]`, `[29]`) are needed for `bios_boot`.
+- `NDS.sv` rows `P5F3,BIN,Load ARM7 BIOS;`, `P5F4,BIN,Load ARM9 BIOS;`
+  and `P5F5,BIN,Load firmware;` are the F3 / F4 / F5 loaders; the menu
+  version is `v,2`. Both BIOS images and both *Firmware* rows (`[28]`,
+  `[29]`) are needed for `bios_boot`.
 - `main_bus.sv` decodes BIOS per CPU: ARM7 at `0x00000000..0x00003FFF`,
   ARM9 at `0xFFFF0000..0xFFFF3FFF`. The other CPU's window reads 0, writes
   are ignored, and an absent image keeps the NOP fill for HLE boot. ARM9
@@ -35,20 +40,37 @@ registers, `emu` setup -5.209 ns and `pll_hdmi` -0.088 ns. Seed 2 fits at
   bypassed: `hle_done = 1`, `hle_handled = 0` so an `SWI` vectors to
   `0x00000008` (ARM7) or `vbase + 8` (ARM9). Entering real-BIOS mode gets
   a frame-boundary reset so the new PC/SP is latched cleanly.
-- `spi.sv` still serves only the two user-settings blocks from
-  `fw_default.sv`; reads elsewhere return `FFh` until the firmware image
-  phase lands.
+- `rtl/bus/fw_flash.sv` stores the 256 KB firmware image (F5) in spare
+  DDR3 at lines `0x240_0000..0x240_7FFF`, past the four cart slots and the
+  32 MB pak. Four WIDE=1 words make a line; `dl_wait` pauses the HPS while
+  DDR3 takes it. `fw_ok` clears on reset and on a new image's first word,
+  and rises after the last line is written. A one-line cache serves SPI
+  reads.
+- `spi.sv` reads the 512-byte shadow first, then the loaded image, then
+  `fw_default` when no image is loaded; with no image, reads outside the
+  two settings blocks stay `FFh`. A read that waits for the image holds the
+  busy bit until the byte arrives. Writes stay volatile: uploading a changed
+  image back to the HPS is not built.
 - `tb_main_bus` checks the loader, short images, per-CPU windows, ignored
   writes and reset clearing for both ROMs. `tb_bios_boot` drives the real
   `NDS.sv` top: F3/F4 image loads, both-rows/both-images gating, boot from
   the reset vectors without a cart, and SWI vectoring with the HLE bank
-  bypassed. `tb_nds_top` still builds the top level with the new wiring.
+  bypassed. `tb_spi` drives `nds_spi` and `fw_flash` with a behavioural
+  DDR3 model: a short image leaves `fw_ok` clear, a full 256 KB image
+  serves header, firmware code and settings bytes, the image lands past the
+  cart and pak lines, shadow bytes beat the image, program/erase shadows
+  the image, and a new image start clears `fw_ok`. `tb_ddr_arb` checks
+  the third requester beside the cart and pak: ack routing, the write
+  path, busy while waiting, all three getting a turn, and no starvation
+  behind a cart burst. `tb_nds_top` still builds the top level with the
+  new wiring.
 - Area: `bios_rom` uses 32 M10K blocks (four 4096 x 16 arrays, 8 M10K
   each), 19 ALUTs and 2 flag registers. Against the DMA fix tree
   `7d0b9b9db743`, mapping adds 262,144 block memory bits, 65 ALUTs and 8
   registers; the seed 4 fit adds 32 RAM blocks, 5 LABs and 139 ALMs. The
   first map failed with `Error (276003)` while the four arrays were left as
   registers; one registered read per image pair lets Quartus infer them.
+  The Phase 4 `fw_flash` block has not been through a full Quartus fit yet.
 
 ## Target behaviour (hardware reference)
 
@@ -174,10 +196,12 @@ registers, `emu` setup -5.209 ns and `pll_hdmi` -0.088 ns. Seed 2 fits at
   and `firmware.bin` before building the loader.
 - Firmware validation: the real BIOS checks header CRCs and may reject a
   modified settings block.
-- DDR3 arbitration for firmware reads under SPI bit timing.
+- DDR3 arbitration for firmware reads under SPI bit timing: this is
+  checked only against a behavioural DDR3 model, not on hardware.
 - BIOS read timing and protection if a title or the BIOS depends on them.
-- Area: the BIOS tree fits at 4,177 of 4,191 LABs (14 spare) and 39,077
-  ALMs of 41,910 (93%) at seed 4, and at 4,182 LABs (9 spare) at seed 2.
-  The margin is small; use a reduced build if a later change needs more
-  logic.
+- Area: the firmware-flash tree uses all 4,191 LABs at both seeds (no
+  spare): 41,523 ALMs of 41,910 (99%) at seed 4 and 41,538 (99%) at
+  seed 2. `pll_hdmi` is red at both (-0.338 ns at seed 4, -0.581 ns at
+  seed 2). The margin is gone; a later change needs a cut or a reduced
+  build.
 - Copyright: dumps are user-supplied and stay out of the repository.

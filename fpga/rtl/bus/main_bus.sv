@@ -87,6 +87,13 @@ module main_bus (
 	output           bios7_ok,       // ARM7 image complete
 	output           bios9_ok,       // ARM9 image complete
 
+	// ---- firmware flash image (OSD F5 loader -> fw_flash in DDR3) ----
+	input            fw_img_ok,
+	output    [17:0] fw_img_addr,
+	input      [7:0] fw_img_data,
+	input            fw_img_valid,
+	output           fw_img_req,
+
 	// ---- ARM9 master ----
 	input     [31:0] m9_addr,
 	input     [31:0] m9_wdata,
@@ -186,6 +193,10 @@ module main_bus (
 	output    [31:0] gx_data,
 	input     [31:0] gx_rdata,
 
+	// ---- 3D alpha test controls ----
+	output reg       d3d_alpha_en,   // DISP3DCNT (0x60) bit 2
+	output reg [4:0] d3d_alpha_ref,  // ALPHA_TEST_REF (0x340) bits 4:0
+
 	// ---- palette / OAM engine read ports (M2) ----
 	input      [9:0] pal_ra_a,
 	output reg [15:0] pal_rd_a,
@@ -218,6 +229,7 @@ module main_bus (
 	output           spu_we,
 	output    [15:0] spu_addr,
 	output    [15:0] spu_wdata,
+	output     [1:0] spu_be,
 	input     [15:0] spu_rdata,
 
 	// ---- engine / system observations (M2 consumers) ----
@@ -250,6 +262,7 @@ module main_bus (
 // write enable (its own byte select) and a registered read, so they infer as
 // M10K blocks and the four read bytes are concatenated. Read-during-write
 // behaviour is unchanged: old data, as before.
+reg [12:0] disp3dcnt_a = 13'h0000;   // DISP3DCNT bits 12:0 (bit 2 live)
 reg [7:0] wram_s0 [0:8191];        // 32 KB  @0x03000000, byte 0
 reg [7:0] wram_s1 [0:8191];        //                     byte 1
 reg [7:0] wram_s2 [0:8191];        //                     byte 2
@@ -705,6 +718,9 @@ sys_io u_sys_io (
 	.recv_hit(is_ipc_pg && (io_addr == 16'h0000)),
 	.recv_rdata(sio_recv),		.touch_x(touch_x), .touch_y(touch_y), .touch_down(touch_down),
 		.mic_in(mic_in), .lang(lang),
+		.fw_img_ok(fw_img_ok), .fw_img_addr(fw_img_addr),
+		.fw_img_data(fw_img_data), .fw_img_valid(fw_img_valid),
+		.fw_img_req(fw_img_req),
 		.rtc_load(rtc_load), .rtc_host(rtc_host),
 		.irq_src9(irq_src9), .irq_src7(irq_src7),
 	.ie9(sio_ie9), .if9(sio_if9), .ime9(sio_ime9), .irq9(sio_irq9),
@@ -727,6 +743,7 @@ assign spu_acc   = (state == S_PRIV) && is_spu;
 assign spu_we    = spu_acc && m_wr;
 assign spu_addr  = io_addr;
 assign spu_wdata = beat_hi ? w_lane_hi : w_lane_lo;
+assign spu_be    = beat_hi ? be[3:2]   : be[1:0];
 
 //------------------------------------------------------------------
 // Read data for private regions
@@ -748,6 +765,8 @@ always @(*) begin
 		16'h0204: rd_word = {16'h0000, exmemcnt};
 		16'h0304: rd_word = {16'h0000, powcnt1};
 		16'h0000: rd_word = {16'h0000, dispcnt_a};
+		16'h0060: rd_word = {16'h0000, 3'b000, disp3dcnt_a};
+		16'h0340: rd_word = 32'h0000_0000;   // ALPHA_TEST_REF is W-only
 		16'h0004: rd_word = {16'h0000,
 		                     cpu9_sel ? dispstat9[15:3] : dispstat7[15:3],
 		                     cpu9_sel ? vc_match9 : vc_match7,
@@ -986,6 +1005,11 @@ always @(posedge clk) begin
 					// sys_io from this same access (sio_acc / sio_we above)
 					case (io_addr)
 					16'h0000: dispcnt_a <= w_lane_lo;
+					16'h0060: begin
+						disp3dcnt_a  <= w_lane_lo[12:0];
+						d3d_alpha_en <= w_lane_lo[2];
+					end
+					16'h0340: d3d_alpha_ref <= w_lane_lo[4:0];
 					16'h0004: begin
 						if (cpu9_sel) begin
 							dispstat9[15:7] <= w_lane_lo[15:7];
@@ -1183,6 +1207,9 @@ always @(posedge clk) begin
 		pal_we <= 0; oam_we <= 0; pal2_we <= 0; oam2_we <= 0;
 		dispcnt_a   <= 0;
 		dispcnt_b   <= 0;
+		disp3dcnt_a   <= 0;
+		d3d_alpha_en  <= 0;
+		d3d_alpha_ref <= 0;
 		rumble_lvl  <= 0;
 		mot_cnt     <= 0;
 		mot_rdata   <= 8'h00;

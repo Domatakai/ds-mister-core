@@ -344,15 +344,15 @@ export default function Dashboard() {
 
       <main className="mx-auto w-full max-w-[1180px] px-6 pb-16 pt-10 lg:px-10">
         <div className="border-b border-border pb-8">
-          <p className="label-mono text-muted-foreground">Simulator · v0.6.0-alpha</p>
+          <p className="label-mono text-muted-foreground">OSD Lab · v0.6.0-alpha</p>
           <h1 className="mt-4 text-[34px] font-medium leading-none tracking-[-0.02em] lg:text-[44px]">
             The OSD, in full.
           </h1>
           <p className="mt-4 max-w-2xl text-[15px] leading-7 text-muted-foreground">
             Every control the core exposes — cartridge, video, audio, BIOS, input,
-            emulation, cheats and diagnostics — running against a simulated video
-            output. Load any game from any region; choices persist to a local
-            profile exactly as the core persists them to the SD card.
+            system, cheats and diagnostics — in one menu. Load any game from any
+            region; choices persist to a local profile exactly as the core
+            persists them to the SD card.
           </p>
         </div>
 

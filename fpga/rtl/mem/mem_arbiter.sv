@@ -60,9 +60,12 @@ module mem_arbiter (
 	output           vram_bs_valid, // burst beats, in address order
 	output    [15:0] vram_bs_data,
 
-	// master D: SPU sample fetch (read-only, one halfword per grant)
+	// master D: SPU sample fetch / capture write (one halfword per grant)
 	input            spu_req,
+	input            spu_wr,
 	input     [24:0] spu_addr,
+	input     [15:0] spu_wdata,
+	input      [1:0] spu_be,
 	output reg       spu_ready,
 	output    [15:0] spu_rdata,
 
@@ -150,14 +153,14 @@ always @(posedge clk) begin
 			owner      <= OWN_SPU;
 			sdram_req  <= 1;
 			sdram_bst  <= 0;
-			sdram_wr   <= 0;
+			sdram_wr   <= spu_wr;
 			sdram_addr <= spu_addr;
-			sdram_wdata<= 16'd0;
-			sdram_be   <= 2'b11;
+			sdram_wdata<= spu_wdata;
+			sdram_be   <= spu_wr ? spu_be : 2'b11;
 			pending    <= 1;
 			state      <= S_BUSY;
 			last_addr  <= spu_addr;
-			last_wr    <= 1'b0;
+			last_wr    <= spu_wr;
 		end
 	end
 
@@ -185,7 +188,7 @@ always @(posedge clk) begin
 		OWN_SAVE: if (!save_req) state <= S_IDLE;
 		OWN_VRAM: if (!vram_req || vram_addr != last_addr || vram_wr != last_wr)
 		              state <= S_IDLE;
-		OWN_SPU:  if (!spu_req || spu_addr != last_addr)
+		OWN_SPU:  if (!spu_req || spu_addr != last_addr || spu_wr != last_wr)
 		              state <= S_IDLE;
 		default:  if (!bus_req  || bus_addr  != last_addr  || bus_wr  != last_wr)
 		              state <= S_IDLE;

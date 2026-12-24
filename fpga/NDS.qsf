@@ -75,6 +75,11 @@ set_global_assignment -name FITTER_AGGRESSIVE_ROUTABILITY_OPTIMIZATION Always
 # not rebuild (AREA.md, "The operand-form bench's decoder fixes").
 set_global_assignment -name PLACEMENT_EFFORT_MULTIPLIER 8.0
 
+# Placement pin for the OSD delay bit: the fitter left its chain's first
+# stage at the top and the rest at the pins, so one wire spanned the die.
+# This puts the middle stage at the centre of the device.
+set_location_assignment FF_X29_Y38_N17 -to "osd:hdmi_osd|de2"
+
 # Quartus 17.0's Verific front end aborts on the ARM9's register arrays with
 #   Internal Error: Sub-system: VRFX ... veriname_elab.cpp, Line: 836
 #   read to RAM wasn't mapped to a specific read port

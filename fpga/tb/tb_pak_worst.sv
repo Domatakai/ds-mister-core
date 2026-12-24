@@ -61,6 +61,8 @@ ddr_arb arb (
 	.c_ack(c_ack), .c_dout(c_dout), .c_busy(c_busy),
 	.e_req(d_req), .e_wr(d_wr), .e_addr(d_addr), .e_din(d_din), .e_be(d_be),
 	.e_ack(d_ack), .e_dout(d_dout), .e_busy(),
+	.f_req(1'b0), .f_wr(1'b0), .f_addr(29'd0), .f_din(64'd0), .f_be(8'd0),
+	.f_ack(), .f_dout(), .f_busy(),
 	.req(b_req), .req_wr(b_req_wr), .req_addr(b_addr), .req_din(b_din),
 	.req_be(b_be), .ack(b_ack), .busy(b_busy), .dout(b_dout)
 );

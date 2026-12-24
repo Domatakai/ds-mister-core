@@ -17,7 +17,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 FILES = ["rtl/video/vram_arbiter.sv", "rtl/bus/main_bus.sv",
-         "rtl/mem/exp_ddr.sv", "rtl/cart/cart_slot.sv"]
+         "rtl/mem/exp_ddr.sv", "rtl/cart/cart_slot.sv",
+         "rtl/bus/fw_flash.sv"]
 
 import selftest
 
@@ -70,6 +71,12 @@ d = tree_with("rtl/cart/cart_slot.sv",
               "input      [1:0]  boot_slot,", "input      [2:0]  boot_slot,")
 rc, out = run(d)
 check("a cart widened into the pak's lines is refused", rc == 1)
+
+d = tree_with("rtl/bus/fw_flash.sv",
+              "FW_LINE_BASE = 29'h240_0000", "FW_LINE_BASE = 29'h230_0000")
+rc, out = run(d)
+check("a firmware base inside the pak's lines is refused",
+      rc == 1 and "DDR3" in out)
 
 # a verdict line the bench runner can read, like the checkers print
 sys.exit(cases.finish("test_check_memmap"))

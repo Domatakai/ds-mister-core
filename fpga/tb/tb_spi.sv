@@ -3,9 +3,10 @@
 //
 // Drives SPICNT/SPIDATA the way the ARM7 does: select a device, write a byte,
 // poll the busy bit, read the received byte. Checks the three devices GBATEK
-// puts on the bus — the HLE firmware flash (ID, status, the synthesised user
+// puts on the bus — the firmware flash (ID, status, the synthesised user
 // settings with their CRC, the OSD language row and the CRC that follows
-// it, program/erase through the shadow RAM), the touchscreen (X, Y,
+// it, program/erase through the shadow RAM, and the 256 KB image loaded
+// through fw_flash's F5 stream into a DDR3 model), the touchscreen (X, Y,
 // released, microphone) and the power management device.
 //============================================================================
 `timescale 1ns/1ps
@@ -23,8 +24,26 @@ module tb_spi;
 	reg [11:0] mic_in = 12'h400;
 	reg [2:0]  lang = 3'd0;
 	wire       irq;
-	integer    li;
+	integer    li, fw_a;
 	reg [7:0]  seq [0:255];      // a continuous-read burst from the flash
+
+	// firmware image storage: F5 -> fw_flash -> DDR3
+	reg        fw_dl = 0, fw_dl_wr = 0;
+	reg [26:0] fw_dl_addr = 0;
+	reg [15:0] fw_dl_data = 0;
+	wire       fw_dl_wait, fw_ok;
+	wire [17:0] fw_addr;
+	wire [7:0] fw_data;
+	wire       fw_valid, fw_req;
+	wire        d_req, d_wr;
+	wire [28:0] d_addr;
+	wire [63:0] d_din;
+	wire  [7:0] d_be;
+	reg         d_ack = 0;
+	wire [63:0] d_dout;
+	reg  [63:0] ddr [0:32767];   // the 256 KB image: 32,768 lines
+	reg   [2:0] dly = 3'd3;
+	reg  [13:0] seen_base = 14'd0;
 
 	always #10 clk = !clk;
 
@@ -32,8 +51,45 @@ module tb_spi;
 		.clk(clk), .reset(reset),
 		.acc(acc), .we(we), .addr(addr), .wdata(wdata), .rdata(rdata),
 		.touch_x(touch_x), .touch_y(touch_y), .touch_down(touch_down),
-		.mic_in(mic_in), .lang(lang), .irq(irq)
+		.mic_in(mic_in), .lang(lang), .irq(irq),
+		.fw_img_ok(fw_ok), .fw_img_addr(fw_addr),
+		.fw_img_data(fw_data), .fw_img_valid(fw_valid),
+		.fw_img_req(fw_req)
 	);
+
+	fw_flash u_fw (
+		.clk(clk), .reset(reset),
+		.dl(fw_dl), .dl_wr(fw_dl_wr), .dl_addr(fw_dl_addr),
+		.dl_data(fw_dl_data), .dl_wait(fw_dl_wait),
+		.rd_addr(fw_addr), .rd_req(fw_req), .rd_data(fw_data),
+		.rd_valid(fw_valid), .fw_ok(fw_ok),
+		.d_req(d_req), .d_wr(d_wr), .d_addr(d_addr), .d_din(d_din),
+		.d_be(d_be), .d_ack(d_ack), .d_dout(d_dout)
+	);
+
+	// DDR3 model: one full-line read or byte-enabled write at a time, a few
+	// clocks after the request
+	assign d_dout = ddr[d_addr[14:0]];
+	integer dbi;
+	always @(posedge clk) begin
+		if (reset) begin
+			d_ack <= 1'b0; dly <= 3'd3;
+		end else if (!d_req) begin
+			d_ack <= 1'b0; dly <= 3'd3;
+		end else begin
+			seen_base <= d_addr[28:15];
+			if (!d_ack) begin
+				if (dly != 3'd0) dly <= dly - 3'd1;
+				else begin
+					d_ack <= 1'b1;
+					if (d_wr)
+						for (dbi = 0; dbi < 8; dbi = dbi + 1)
+							if (d_be[dbi])
+								ddr[d_addr[14:0]][8*dbi +: 8] <= d_din[8*dbi +: 8];
+				end
+			end
+		end
+	end
 
 	// the language code the OSD row asks for: menu order, so English is 0
 	function [7:0] exp_lang(input integer i);
@@ -45,6 +101,11 @@ module tb_spi;
 		4: exp_lang = 8'h04;   // Italian
 		default: exp_lang = 8'h05;   // Spanish
 		endcase
+	endfunction
+
+	// the synthetic 256 KB image: every byte is distinguishable
+	function [7:0] img_byte(input [17:0] a);
+		img_byte = a[7:0] ^ a[15:8] ^ {7'd0, a[17]} ^ 8'h5A;
 	endfunction
 
 	// CRC16-CCITT over the first n bytes of a `fw_seq` burst, as GBATEK
@@ -172,6 +233,20 @@ module tb_spi;
 		end
 	endtask
 
+	// one WIDE=1 word into the F5 loader, pausing while DDR3 takes a line
+	task fw_dl_word;
+		input [26:0] a;
+		input [15:0] d;
+		begin
+			@(negedge clk);
+			while (fw_dl_wait) @(negedge clk);
+			fw_dl = 1'b1; fw_dl_wr = 1'b1;
+			fw_dl_addr = a; fw_dl_data = d;
+			@(negedge clk);
+			fw_dl_wr = 1'b0; fw_dl = 1'b0;
+		end
+	endtask
+
 	initial begin
 		repeat (4) @(posedge clk);
 		reset = 0;
@@ -189,7 +264,7 @@ module tb_spi;
 			check("and is idle before a transfer", cw[7] === 1'b0);
 		end
 
-		fw_busy_probe : begin
+		begin : fw_busy_probe
 			reg [15:0] v;
 			integer n;
 			wr16(16'h01C2, 16'h009F);
@@ -423,6 +498,104 @@ module tb_spi;
 			end
 			check("SPICNT.14 raises the SPI interrupt", seen === 1'b1);
 		end
+
+		//=============================================================
+		// 8. firmware image in DDR3 (OSD F5 -> fw_flash -> SPI reads)
+		//=============================================================
+		// a short image is not complete: it must not set fw_ok and must
+		// leave the HLE defaults and erased reads in force
+		fw_dl_word(27'h00000, {img_byte(18'd1), img_byte(18'd0)});
+		fw_dl_word(27'h00002, {img_byte(18'd3), img_byte(18'd2)});
+		fw_dl_word(27'h00004, {img_byte(18'd5), img_byte(18'd4)});
+		fw_dl_word(27'h00006, {img_byte(18'd7), img_byte(18'd6)});
+		while (fw_dl_wait) @(posedge clk);
+		repeat (2) @(posedge clk);
+		check("a short firmware image does not set fw_ok", fw_ok === 1'b0);
+
+		fw_seq(18'h00000, 4);
+		check("and the flash still reads erased",
+		      seq[0] === 8'hFF && seq[1] === 8'hFF &&
+		      seq[2] === 8'hFF && seq[3] === 8'hFF);
+		fw_seq(18'h3FF64, 2);
+		check("with the synthesised settings still in force",
+		      seq[0] === 8'h01 && seq[1] === 8'hEC);
+
+		// the full 256 KB image: stream every halfword through F5
+		for (fw_a = 0; fw_a < 262144; fw_a = fw_a + 2)
+			fw_dl_word(fw_a[26:0], {img_byte(fw_a + 1), img_byte(fw_a)});
+		while (fw_dl_wait) @(posedge clk);
+		repeat (2) @(posedge clk);
+		check("the full 256 KB image sets fw_ok", fw_ok === 1'b1);
+		check("the image lands past the cart and pak lines",
+		      seen_base === 14'h0480);
+
+		fw_seq(18'h00000, 4);
+		check("the loaded image serves the header bytes",
+		      seq[0] === img_byte(18'h00000) &&
+		      seq[1] === img_byte(18'h00001) &&
+		      seq[2] === img_byte(18'h00002) &&
+		      seq[3] === img_byte(18'h00003));
+		fw_seq(18'h001FC, 4);
+		check("and the tail of the header block",
+		      seq[0] === img_byte(18'h001FC) &&
+		      seq[1] === img_byte(18'h001FD) &&
+		      seq[2] === img_byte(18'h001FE) &&
+		      seq[3] === img_byte(18'h001FF));
+		fw_seq(18'h12340, 4);
+		check("and firmware code in the middle of the map",
+		      seq[0] === img_byte(18'h12340) &&
+		      seq[1] === img_byte(18'h12341) &&
+		      seq[2] === img_byte(18'h12342) &&
+		      seq[3] === img_byte(18'h12343));
+		fw_seq(18'h3FF00, 4);
+		check("the image's user-settings block reads through SPI",
+		      seq[0] === img_byte(18'h3FF00) &&
+		      seq[1] === img_byte(18'h3FF01) &&
+		      seq[2] === img_byte(18'h3FF02) &&
+		      seq[3] === img_byte(18'h3FF03));
+
+		// the shadow written by the earlier erase/program tests comes
+		// first: 0x3FE10 holds 5Ah, the rest of that page is erased
+		fw_seq(18'h3FE10, 1);
+		check("a shadowed byte beats the image", seq[0] === 8'h5A);
+		fw_seq(18'h3FE20, 1);
+		check("an erased shadow byte reads FF, not the image",
+		      seq[0] === 8'hFF);
+
+		// a settings write on a block with no shadow yet: program 00h
+		// at 0x3FF10, then check it beats the image and the neighbour
+		// still reads the image
+		fw_reset;
+		xfer(8'h06, rx);                       // WREN
+		xfer(8'h02, rx);                       // page program
+		xfer(8'h03, rx); xfer(8'hFF, rx); xfer(8'h10, rx);
+		xfer(8'h00, rx);
+		fw_reset;
+		repeat (70) @(posedge clk);
+		fw_seq(18'h3FF10, 2);
+		check("a program write shadows the image", seq[0] === 8'h00);
+		check("and the next image byte still shows",
+		      seq[1] === img_byte(18'h3FF11));
+
+		// a page erase over the image side: the shadow goes to FF
+		fw_reset;
+		xfer(8'h06, rx);                       // WREN
+		xfer(8'hDB, rx);                       // page erase
+		xfer(8'h03, rx); xfer(8'hFF, rx); xfer(8'h00, rx);
+		fw_reset;
+		repeat (300) @(posedge clk);
+		fw_seq(18'h3FF00, 2);
+		check("a page erase shadows FF over the image",
+		      seq[0] === 8'hFF && seq[1] === 8'hFF);
+
+		// starting another image clears the loaded flag at once, so
+		// the SPI flash falls back to erased reads
+		fw_dl_word(27'h00000, 16'h0000);
+		repeat (2) @(posedge clk);
+		check("a new image start clears fw_ok", fw_ok === 1'b0);
+		fw_seq(18'h00000, 2);
+		check("and the flash falls back to erased",
+		      seq[0] === 8'hFF && seq[1] === 8'hFF);
 
 		if (errors == 0) $display("TB SPI PASS");
 		else             $display("TB SPI FAIL (%0d errors)", errors);

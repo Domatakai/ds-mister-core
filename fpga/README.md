@@ -16,22 +16,51 @@ and "working" here means the list below, with nothing implied. Every block
 named is implemented and has a testbench that exercises it; what is not there
 is written down rather than left to be discovered:
 
-- **M3, the 3D path** — the GXFIFO stream, the serialised matrix multiplier,
-  the perspective divide, triangle and quad assembly, a flat RGB555
-  rasteriser with a 256x192 W-buffer depth test, the VRAM write-back and the
-  3D layer's compositing over engine A are in and measured. Missing: fog,
-  edge marking, toon shading, the alpha test, the polygon clip that splits a
-  triangle at a view-volume edge (a triangle with a corner outside is dropped
-  whole today), and the span fill — the rasteriser walks the bounding box a
-  pixel per cycle, and a divided vertex takes about 120 clocks, so a dense
-  mesh still overruns the hardware's per-vertex budget.
+- **M2, the 2D path** — `renderer_2d` draws text BG0-3 and regular OBJ
+  with burst fetches and the pipelined OAM scan; VRAMCNT banking and the
+  four DMA channels are in. The parts of the renderer that are not built
+  are listed under M3.
+- **M3, the 3D path and the rest of 2D** — the GXFIFO stream, the
+  serialised matrix multiplier, the perspective divide, triangle and quad
+  assembly, a flat RGB555 rasteriser with a 256x192 W-buffer depth test
+  and the 3D alpha test, the VRAM write-back and the 3D layer's
+  compositing over engine A are in and measured. The alpha test latches
+  `POLYGON_ATTR` bits 20:16 at `BEGIN_VTXS` and keeps a pixel only when
+  the polygon's alpha is above `ALPHA_TEST_REF` (`DISP3DCNT` bit 2 set) or
+  above zero (bit clear). Alpha zero is wireframe: the interior is dropped
+  and the edge pixels draw with the fixed alpha 31, so a reference of 31
+  hides them too. `ALPHA_TEST_REF` is write-only and reads zero;
+  `DISP3DCNT` reads back bits 12:0 (bits 13-14 are not modelled).
+  Wireframe draws each triangle's boundary pixels, so a quad's diagonal
+  also draws; the hardware line rasteriser is not exact. Missing: affine BG
+  (`BG2`/`BG3` in mode 1),
+  bitmap BG modes (`3`-`5`), affine and bitmap OBJ, mosaic and blending;
+  fog, edge marking, toon shading, textures, lighting, matrix
+  store/restore and a deeper matrix stack; the polygon clip that splits a
+  triangle at a view-volume edge (a triangle with a corner outside is
+  dropped whole today); and the span fill — the rasteriser walks the
+  bounding box a pixel per cycle, and a divided vertex takes about 120
+  clocks, so a dense mesh still overruns the hardware's per-vertex budget.
 - **M4, sound, saves and the cartridge** — the sixteen SPU channels, the AUXSPI
   probe with the emulated chip behind it (EEPROM and FRAM read *and* write),
   the MT-32-pi MIDI link and the system I/O a firmware boot needs are in.
-  Missing: the SPU's two capture units (`0x4000508`), the two FLASH parts'
-  *upper* address space (they carry data below 64 KB — see `tb_flash_save` —
-  and read `FFh` above it), `.sav` persistence and erase, and the
-  `0x0555`/`0x0AAA` cart unlock sequence.
+  The SPU's sound-capture block (`0x4000508`..`0x400051F`) is in:
+  `SNDCAP0CNT`/`SNDCAP1CNT`, both DAD registers and the write-only LEN
+  registers. Capture 0 is clocked by channel 1's timer and capture 1 by
+  channel 3's; a unit writes PCM16 halfwords or PCM8 bytes to the DAD/LEN
+  buffer in main RAM, loops or stops (clearing bit 7), and takes its
+  source from the mixer (either side, clamped) or channel 0/2 pre-pan,
+  with the hardware addition mode and its overflow behaviour. A capture
+  pass scans the sixteen mixer outputs one per clock after a tick; one
+  pending event per unit merges ticks that arrive before the scan starts,
+  and there is no sample FIFO or fractional 20.8 mixer. Capture events
+  need `SOUNDCNT` bit 15 set. The erase
+  row runs the chip's own SPI commands: WREN plus chip erase (60h) for
+  FLASH, and WREN plus page WR of `FFh` with WIP waits for EEPROM/FRAM.
+  Missing: the two FLASH parts' *upper* address space (they carry data
+  below 64 KB — see `tb_flash_save` — and read `FFh` above it), NAND saves
+  (the OSD row exists, but the probe finds no chip), `.sav` persistence,
+  and the `0x0555`/`0x0AAA` cart unlock sequence.
 - **M5, sensors** — the microphone is Off / R3 button / Host device. Host
   device is the board's LTC2308 converter, one channel at 48 kHz, which is the
   only input path there is: the HPS has no audio capture, so a USB microphone
@@ -149,6 +178,22 @@ diagonal is drawn twice here. `tb_raster_engine` checks both: a 4x4 square
 is 16 pixels in 20 emissions, a two-quad strip is 32 in 40, and a
 three-quad strip is 48 in 60.
 
+A polygon's alpha comes from `POLYGON_ATTR` bits 20:16, kept pending until
+`BEGIN_VTXS` so a mid-polygon write cannot change it, and travels with
+each vertex into the raster FIFO. With `DISP3DCNT` bit 2 set, the fill
+drops a pixel unless the polygon's alpha is above `ALPHA_TEST_REF`
+(`0x4000340` bits 4:0, write-only); with it clear the threshold is zero.
+Alpha zero is wireframe: the interior is transparent and the edge pixels
+draw with the fixed alpha 31 GBATEK gives them, so a reference of 31
+hides them too. The edge set is each triangle's uncovered boundary pixels
+(4-neighbour), so a quad's diagonal edge also draws; the hardware line
+rasteriser is not exact. `DISP3DCNT` reads back bits 12:0; bits 13-14
+are not modelled and `ALPHA_TEST_REF` reads zero (`0x340` is W-only).
+`tb_geometry_engine` checks the latching and the per-vertex value;
+`tb_raster_engine` checks the threshold with equal alpha rejected, one
+step above accepted, the wireframe edges and the reference-31 case;
+`tb_main_bus` checks the register reads.
+
 Both CPUs are real cores. `arm9_core` (ARM946E-S) and `arm7_core`
 (ARM7TDMI) fetch, decode and execute through their own masters on that
 bus, and each has a bench that runs hand-assembled programs against a
@@ -158,15 +203,16 @@ images each boots from the active slot's cart header entry point
 *Firmware* rows set to the `.bin` options, the CPUs start from the real
 reset vectors (ARM7 `0x00000000`, ARM9 `0xFFFF0000`) and every `SWI`
 takes the architectural exception path to the BIOS vector instead of the
-HLE bank. The firmware flash image the BIOS reads is not built yet, so
-real-BIOS boot is not hardware-validated.
+HLE bank. The 256 KB firmware image is loaded with **Load firmware** (F5)
+into spare DDR3 and read through the SPI flash; writes stay volatile and
+real-BIOS boot is not hardware-validated yet.
 
 A `SWI` no longer needs a BIOS image to do anything. `swi_hle` is a small
 bank of the BIOS calls a DS game actually makes, shared by both cores:
 **Div** (`09h`), **Sqrt** (`0Dh`), **CpuSet** (`0Bh`), **CpuFastSet**
-(`0Ch`), **LZ77UnCompWram/Vram** (`11h`/`12h`), **RLUnCompWram/Vram**
-(`14h`/`15h`), **Halt** (`06h`), **IntrWait** (`04h`) and
-**VBlankIntrWait** (`05h`). Each core traps every `SWI`, sets its SVC bank
+(`0Ch`), **LZ77UnCompWram** (`11h`), **RLUnCompWram** (`14h`),
+**Halt** (`06h`), **IntrWait** (`04h`) and **VBlankIntrWait** (`05h`).
+Each core traps every `SWI`, sets its SVC bank
 up exactly as the exception would, and hands the number to the engine; the
 engine issues the reads and writes the call needs through the same bus
 master the core uses (one access in flight, address and byte enables held
@@ -174,7 +220,10 @@ with the strobe, `ack` in the cycle the bus answers), then the core writes
 back the registers GBATEK says the call returns and performs the exception
 return from `SPSR`. A number the bank does not implement still vectors to
 `08h` with `LR`/`SPSR` set, so unknown calls behave exactly as before;
-`SoftReset` and `WaitByLoop` are deliberately not in the bank.
+`SoftReset` and `WaitByLoop` are deliberately not in the bank. `12h` and
+`15h` are not the GBA VRAM variants but the DS `ReadByCallback`
+decompressors, which call back into the CPU, so they fall through to the
+vector like any unknown call.
 
 Where the hardware is the interface, the engine talks to it rather than
 faking the result: `IntrWait` writes `IME`, reads `IE`/`IF` and returns
@@ -228,12 +277,11 @@ and the ARM7 takes 1.12x the ARM9's wall-clock time on the same program
 2x because GBATEK times the DS's memory in 33.5 MHz bus units, and both
 CPUs pay the same wall-clock time for the same access — a 32-bit
 nonsequential main-RAM data access is 10 units either way, 10 ARM7 cycles
-or 20 ARM9 cycles for the same 298 ns — and melonDS scales ARM9 time, not
-ARM7 time, in its scheduler. So the shared memory path is *not* slowed for
-the ARM7, exactly as on the real board; the ARM7's disadvantage is its own
-execution rate, while the ARM9's is the bus access every fetch and every
-load used to be -- the figure above was measured before either cache was
-in, and with them an ARM9 fetch or load can stop being one.
+or 20 ARM9 cycles for the same 298 ns. So the shared memory path is *not*
+slowed for the ARM7, exactly as on the real board; the ARM7's disadvantage
+is its own execution rate, while the ARM9's is the bus access every fetch
+and every load used to be -- the figure above was measured before either
+cache was in, and with them an ARM9 fetch or load can stop being one.
 
 The peripherals the ARM7 owns are ticked by that same enable rather than by
 a timebase of their own, because on the DS they are dividers of it: GBATEK
@@ -541,9 +589,8 @@ and the core already takes the text whenever it arrives. Until then
 
 ### The console's housekeeping I/O
 
-Comparing the register coverage against melonDS and DeSmuME (their SPI,
-RTC, SPU and wifi modules) turned up three things the two emulators treat
-as mandatory and this core did not have. Two of them are now here.
+Three blocks of the console's housekeeping are mandatory for a firmware
+boot and this core did not have them. Two of them are now here.
 
 **The real-time clock** ([`nds_rtc`](rtl/bus/nds_rtc.sv)) is not a
 register file: `4000138h` is a three-wire port the ARM7 bit-bangs (data,
@@ -565,18 +612,23 @@ each byte is prepared at the end of the previous one, and the chip select
 (the hold bit) genuinely ends a command, so a sequence that forgets to
 hold it behaves as it would on hardware.
 
-* **Firmware, HLE.**  Games read the user settings that live in the wifi flash
-  at `3FE00h`/`3FF00h` — nickname, language, alarm, touch calibration,
-  language. Rather than carry the owner's 256 KB dump, those two blocks are
-  synthesised by a generated table ([`fw_default`](rtl/bus/fw_default.sv), from
+* **Firmware flash.**  Games and the real BIOS read the user settings that
+  live in the wifi flash at `3FE00h`/`3FF00h` — nickname, language, alarm,
+  touch calibration. A 512-byte RAM shadows writes to those two blocks. With
+  no image loaded, the blocks are synthesised by a generated table
+  ([`fw_default`](rtl/bus/fw_default.sv), from
   [tools/gen_fw_default.py](tools/gen_fw_default.py)) in GBATEK's layout *with
-  valid CRC16-CCITT protection*, and writes are shadowed in a 512-byte RAM. The
-  OSD **Language** row picks the language halfword and the CRC that covers it,
-  so a game's text language follows the menu.
-  RDID/RDSR/READ/FASTREAD/WREN/WRDI/PP/PW/PE/SE are the part's own commands:
-  programming only clears bits, a page erase walks the shadow a byte per clock,
-  and the write-enable latch and busy bit follow through. Reads outside the two
-  blocks return `FFh`, as an erased part does.
+  valid CRC16-CCITT protection*; the OSD **Language** row picks the language
+  halfword and the CRC that covers it, so a game's text language follows the
+  menu. With a 256 KB image loaded through **Load firmware** (F5) and stored
+  in spare DDR3 by [`fw_flash`](rtl/bus/fw_flash.sv), reads take the shadow
+  first, then the image, then the default (only with no image), so the whole
+  `00000h..3FFFFh` map is readable. Writes stay volatile: uploading a changed
+  image back to the HPS is not built. RDID/RDSR/READ/FASTREAD/WREN/WRDI/PP/PW/
+  PE/SE are the part's own commands: programming only clears bits, a page
+  erase walks the shadow a byte per clock, and the write-enable latch and
+  busy bit follow through. With no image loaded, reads outside the two blocks
+  return `FFh`, as an erased part does.
 * **Touchscreen.**  The TSC2046 command byte (start bit, channel, 8/12-bit,
   single/differential) is decoded for X, Y, both pressure channels, the
   battery sensor, the microphone and temperature. X and Y come from
@@ -596,7 +648,7 @@ the RTC's `/INT` on the SIO line, `IF.7`.
 
 ### The sixteen sound channels
 
-The third thing those emulators treat as mandatory is now here too:
+The third mandatory block is now here too:
 [`spu`](rtl/audio/spu.sv) replaces the framing stub with the real channel
 engines. Each channel is a sampler. `SOUNDxCNT`/`SAD`/`TMR`/`PNT`/`LEN`
 are a complete register file, a 16-bit counter in the 16.757 MHz half-rate
@@ -613,11 +665,10 @@ Two details there are easy to get wrong and are worth stating. **Looping
 restores the loop point's own state:** GBATEK says to set the loop start
 into the data rather than the header, because "the index and pcm16 values
 are reloaded to the values that have originally appeared at that
-location" — melonDS snapshots them (`ADPCMValLoop`/`ADPCMIndexLoop`) as
-the position passes the loop point and restores them on each loop, and
-DeSmuME does the same (`loop_pcm16b`/`loop_index`), so the loop point's
-bytes decode as ordinary nibbles on the first pass. Only a loop point of 0
-gets its header read again, since that is where the header lives. **PNT+
+location". The loop point's `pcm16` and index values are those that first
+appeared there, restored on each loop, so the loop point's bytes decode
+as ordinary nibbles on the first pass. Only a loop point of 0 gets its
+header read again, since that is where the header lives. **PNT+
 LEN below four words hangs** with the busy bit set and no sound, exactly as
 documented, and a one-shot's last sample is played before the channel goes
 silent (or holds it, with `SOUNDxCNT` bit 15).
@@ -635,23 +686,39 @@ output with goldens from [tools/gen_spu_vectors.py](tools/gen_spu_vectors.py)
 — an independent implementation of the documented decode and of this
 core's scaling chain.
 
-**Still missing against those emulators:** the SPU's sound-capture units
-(the sixteen channels themselves are implemented, see below), wifi,
-and the 3D features melonDS
-and DeSmuME give the rasterizer (textures, lighting, fog, toon shading,
-edge marking). DSi-only extras — the extended RTC command set, DSi-mode
-SPI, the 4 KB DSi flash — are out of scope while the core targets NDS.
+Capture has its real register block at `0x4000508`..`0x400051F`:
+`SNDCAP0CNT`/`SNDCAP1CNT` (both byte-writable, bits 0-3 with bit 0 gated by
+bit 7, bit 7 start/busy and clearing itself at the end of a one-shot), DAD
+`0x4000510`/`0x4000518` (bits 26:2, readable) and write-only LEN
+`0x4000514`/`0x400051C` in words (minimum one). Capture 0 samples on
+channel 1's timer tick and capture 1 on channel 3's. Each tick writes one
+PCM16 halfword or one PCM8 byte (rounded toward zero when bit 7 is clear)
+to the DAD buffer through the SPU's `mem_arbiter` master; the buffer is
+LEN*4 bytes, loops from the start or stops and clears bit 7 when one-shot.
+The source is the mixer (left/right clamped, or channel-source bit1=1:
+channel 0 for unit 0 and channel 2 for unit 1 pre-pan), with the hardware
+addition mode and its overflow quirks. Unused addresses `0x50A`..`0x50F`
+read zero. `tb_spu` checks the reset values, the masks, byte writes, PCM16
+and PCM8 writes, one-shot completion, unit 1 channel source, repeat
+wrapping and the master-enable gate, plus the unused addresses.
 
-| Subsystem | melonDS / DeSmuME | this core |
-|---|---|---|
-| ARM9/ARM7, CP15, bus, DMA, timers, IPC, maths, IRQ, HALT | yes | yes |
-| RTC (`4000138h`) | yes | **yes** (no alarm `/INT`) |
-| SPI: firmware, touchscreen, power | yes | **yes** (firmware HLE, no dump) |
-| AUXSPI cartridge saves | yes | yes (chip + probe; no save controller yet) |
-| 2D engines A/B, VRAM banking | yes | yes |
-| 3D geometry/raster | yes | flat-shaded, untextured |
-| SPU channels | yes | **yes** (no capture units) |
-| Wifi, DSi extras | yes | no |
+**Still missing:** wifi, NAND saves, the rest of the 2D renderer (affine BG,
+bitmap BG modes, affine/bitmap OBJ, mosaic, blending), and the 3D
+features (textures, lighting, fog, toon shading, edge marking, polygon
+clip, span fill). DSi-only extras —
+the extended RTC command set, DSi-mode SPI, the 4 KB DSi flash — are out
+of scope while the core targets NDS.
+
+| Subsystem | this core |
+|---|---|
+| ARM9/ARM7, CP15, bus, DMA, timers, IPC, maths, IRQ, HALT | yes |
+| RTC (`4000138h`) | **yes** (no alarm `/INT`) |
+| SPI: firmware, touchscreen, power | **yes** (HLE default, F5 image in DDR3) |
+| AUXSPI cartridge saves | yes (chip, probe, erase row; no `.sav` write-back) |
+| 2D engines A/B, VRAM banking | text BGs and regular OBJ; affine/bitmap, mosaic, blending in M3 |
+| 3D geometry/raster | flat-shaded, untextured, alpha test |
+| SPU channels | **yes** (capture to main RAM) |
+| Wifi, DSi extras | no |
 
 The fetch is a **read burst**, not a request per pixel, and that is what
 made the layer fit its scanline. `sdram_ctrl` takes `rd_bst` + length +
@@ -740,8 +807,8 @@ read, a sprite wider than 8 pixels is addressed as one contiguous row
 instead of GBATEK's 1D tile order (a pre-existing simplification, now a
 single address function, `shw_addr`, that the row burst follows), a line
 with more than ~30 sprites will still overrun, the fill is one pixel per
-cycle versus the hardware's 15-cycle polygon budget, and depth/fog/edge
-marking and the alpha test are not implemented.
+cycle versus the hardware's 15-cycle polygon budget, and fog/edge marking
+are not implemented; the alpha test is in.
 
 ### VRAM addressing
 
@@ -901,6 +968,13 @@ does:
   limit (83,984 against 83,820). Sharing the one port instead leaves the
   array uninferred. `AREA.md` records all four attempts and their numbers; the
   write direction is the open item, not a working feature.
+- **The erase row uses the chip's real command path.** It takes the chip
+  over briefly while the probe is idle: FLASH gets WREN then chip erase
+  (60h) and waits for WIP; EEPROM and FRAM have no erase command, so WREN
+  plus WR (02h) of `FFh` writes the capacity, page by page with WIP waits
+  for EEPROM and one streaming transaction for FRAM. `tb_cart_slot`
+  checks the 64 KB FLASH erase, the EEPROM 8 KB boundary and the 32 KB
+  FRAM stream.
 - **A download fills the lowest empty slot**, or overwrites in rotation
   once all four are full, and the new game boots straight away as before.
 - **The slot list survives a core reset** (it is in the cart, not in the
@@ -1038,6 +1112,9 @@ fpga/
     bus/bios_rom.sv           16 KB ARM7 and 16 KB ARM9 BIOS storage,
                               F3 / F4 loader writes, completion flags and a
                               registered read port            [SIM-VERIFIED]
+    bus/fw_flash.sv           256 KB firmware flash image in DDR3 (F5 loader),
+                              one-line cache read port for the SPI flash
+                                                          [SIM-VERIFIED]
     bus/dma_engine.sv         4 GBATEK DMA channels: immediate/vblank/
                               hblank, repeat, IRQ, paced on the ARM7's clock
                               enable (a response cannot be lost to the gate)
@@ -1136,9 +1213,9 @@ fpga/
   tb/tb_exp_ddr.sv        the 32 MB pak's DDR3 shim: lines, lanes,
                           byte enables, held-request beats, the line
                           cache and its prefetch            [SIM-VERIFIED]
-  tb/tb_ddr_arb.sv        the cart and the pak sharing DDR3: ack routing,
-                          busy while waiting, writes, reset, no
-                          starvation                        [SIM-VERIFIED]
+  tb/tb_ddr_arb.sv        the cart, pak and firmware requester sharing
+                          DDR3: ack routing, busy while waiting, writes,
+                          reset, no starvation             [SIM-VERIFIED]
   tb/tb_pak_worst.sv      the pak's worst case behind a cart that never
                           stops asking                      [SIM-VERIFIED]
   tb/tb_cheat_engine.sv   file parse + types + guard    [SIM-VERIFIED]
@@ -1788,10 +1865,13 @@ records, 01:14:57 in the release run through `build.bat`, on 5:39:59
 and 3:52:27 of CPU (`NUM_PARALLEL_PROCESSORS ALL` is set). A
 build with the ten macros above and `PLACEMENT_EFFORT_MULTIPLIER 8.0` at
 seed 4, the seed `NDS.qsf` holds, fits: the last full compile of this
-tree reports **4,177 of 4,191 LABs**, 39,077 ALMs, `emu` setup -5.209,
-hold +0.249 and a 4,110,312-byte `NDS.rbf`, with no fitter or assembler
-error. The 2026-11-09 release run of the same settings
-recorded 4,138 LABs, a 3,783,032-byte `NDS.rbf`, 18 fitter warnings,
+tree reports **4,188 of 4,191 LABs**, 39,943 ALMs, `emu` setup -5.328,
+hold +0.250 and a 4,142,076-byte `NDS.rbf`, with no fitter or assembler
+error; `pll_hdmi` misses by 0.194 ns. The seed 2 confirmation uses
+4,183 LABs, 39,970 ALMs and misses `pll_hdmi` by 0.483 ns. The
+2026-11-09 release run of the
+same settings recorded 4,138 LABs, a 3,783,032-byte `NDS.rbf`, 18 fitter
+warnings,
 setup -8.325 and `pll_hdmi` closing at +0.022; a clean rebuild of that
 commit fitted at 4,157 and left `pll_hdmi` 0.515 ns short.
 
@@ -2006,17 +2086,19 @@ real BIOS: set **Firmware → ARM7 BIOS → bios7.bin** and **ARM9 BIOS →
 bios9.bin**, then use **Load ARM7 BIOS** (F3) and **Load ARM9 BIOS**
 (F4) to load a 16 KB `bios7.bin` and a 4 KB or 16 KB `bios9.bin` (HLE
 boots without them). Once both images are complete the core resets into
-the BIOS vectors and bypasses the SWI HLE bank. The BIOS ROM block costs
-32 M10K blocks (262,144 block memory bits). The full core fits at 4,177 of
-4,191 LABs and 39,077 ALMs at seed 4 (4,182 LABs at seed 2); `pll_hdmi`
-misses by 0.088 ns at seed 4 and passes at seed 2 (`AREA.md`,
-`reports/fits.csv`). The BIOS still reads the 256 KB firmware flash
-through SPI, which is not built
-yet, so real-BIOS boot is not expected to reach a game or the settings
-screen on hardware until that phase lands. With a USB-Blaster attached,
-`jtag.cdf` (generated
-at compile time) can push the SOF straight to the board without an SD
-round-trip.
+the BIOS vectors and bypasses the SWI HLE bank; the 256 KB firmware image
+(F5) lives in spare DDR3 and the SPI flash serves it across
+`00000h..3FFFFh`, with writes remaining volatile. The BIOS ROM block costs
+32 M10K blocks (262,144 block memory bits). With the firmware storage
+block the fit uses 4,188 of 4,191 LABs at seed 4 and 4,183 at seed 2:
+39,943 ALMs, 38,078 registers and a 4,142,076-byte `NDS.rbf` at seed
+4, and 39,970 ALMs, 38,051 registers and 4,156,568 bytes at seed 2.
+Both seeds miss `pll_hdmi` (-0.194 ns at seed 4 and -0.483 ns at seed
+2) and `emu` remains red; `AREA.md` records the tree and the
+seed-policy exception. Real-BIOS boot is not hardware-validated yet.
+With a USB-Blaster attached, `jtag.cdf` (generated at compile time) can
+push the SOF straight to the board without
+an SD round-trip.
 
 ### First hardware bring-up — what "working" looks like today
 
@@ -2465,7 +2547,7 @@ python tools/check_memmap.py
 # the guards test themselves: each one is handed a broken map and must
 # refuse it, or it has not been shown to catch anything
 python tools/test_check_memmap.py
-# test_check_memmap: PASS (6 cases)
+# test_check_memmap: PASS (7 cases)
 python tools/test_check_docs.py
 # test_check_docs: PASS (25 cases)
 python tools/test_check_benches.py
@@ -2669,11 +2751,12 @@ vvp /tmp/tb_rtc
 
 # 24. SPI bus — the firmware flash (ID, status, the synthesised user
 #     settings with their CRC16 in every OSD language, program/erase
-#     through the shadow RAM), the TSC2046 touchscreen (X, Y, released,
+#     through the shadow RAM, and the 256 KB image loaded via fw_flash
+#     into a DDR3 model), the TSC2046 touchscreen (X, Y, released,
 #     microphone) and the power management device, all through
 #     SPICNT/SPIDATA
 iverilog -g2012 -o /tmp/tb_spi tb/tb_spi.sv \
-         rtl/bus/spi.sv rtl/bus/fw_default.sv
+         rtl/bus/spi.sv rtl/bus/fw_default.sv rtl/bus/fw_flash.sv
 vvp /tmp/tb_spi
 # TB SPI PASS
 
@@ -3140,7 +3223,7 @@ this core added:
 | **Screens** | screen layout **Vertical / Horizontal / Top only / Bottom only** (the DS's own arrangement is the default), rotation 0-270, swap screens, aspect, **Backlight Dim / Low / Medium / High / Brightest** (the panel gain the DS's backlight steps map to), scanlines, refresh rate Native 59.82 / 59.95 / 60.00, video output HDMI 256x384 / CRT 240p side by side / CRT 240p single / CRT 31 kHz, video filter Off / Soft / Smooth / Sharp, **LCD colour** Original / DS LCD / Vivid / Warm / Cool / Grayscale |
 | **Sound** | master volume, **Sound output Stereo / Mono / Headphones** (the DS Settings wording), SPU sync, I²S latency 1 / 2 / 4 frames, audio filter Off / Warm / Bright / Bass, stereo width Off / Soft / Strong |
 | **Touch & Pad** | stylus cursor Off / D-pad / Left stick / Pointer (USB or Bluetooth mouse, trackpad, pen tablet), **Touchpad stylus Off / Absolute** (a DualShock 4 or DualSense touchpad, or any light gun, in MiSTer's Light Gun mode), stylus tap L2 / R2 / L3 / R3, **Lid close Ignore / L2+R2 / L3+R3**, **Microphone Off / Button / Host device** (Host device samples the board ADC at 48 kHz; the mic has to be wired to the ADC pins), rumble pak, **motion pak Off / On** (slot-2 Motion Pack on the sticks), face + shoulder swaps, pad profile |
-| **Firmware** | **ARM7 BIOS HLE / bios7.bin**, **ARM9 BIOS HLE / bios9.bin**, **Firmware HLE / firmware.bin** (row only: no flash image storage yet), **Language English / Japanese / French / German / Italian / Spanish**, **Auto-start Manual / Auto**, **RTC source Internal / Host**, region, **Load ARM7 BIOS** (F3) and **Load ARM9 BIOS** (F4) file loaders |
+| **Firmware** | **ARM7 BIOS HLE / bios7.bin**, **ARM9 BIOS HLE / bios9.bin**, **Firmware HLE / firmware.bin** (row only: the OSD status bit is not wired yet), **Language English / Japanese / French / German / Italian / Spanish**, **Auto-start Manual / Auto**, **RTC source Internal / Host**, region, **Load ARM7 BIOS** (F3), **Load ARM9 BIOS** (F4) and **Load firmware** (F5) file loaders |
 | **System** | core speed 100 / 150 / 200 / Max %, CPU overclock Normal / ARM7 ×2 / ARM7 ×4, **auto overclock On / Off** (per game — see below), frameskip, auto frameskip, rewind buffer, **input replay Off / Record / Play**. A `Diagnostics` header row follows with FPS, frame graph, bus LEDs, log level and **Disable all cheats** |
 | **MIDI** | MT-32-pi link, MIDI volume 0–100% for the return path, internal demo stream, Pi LCD on screen, LCD size 1x / 2x, corner Top left / Top right / Bottom left / Bottom right, synth MT-32 / SoundFont, SoundFont bank 0-7 |
 
@@ -3312,9 +3395,9 @@ diagnostics overlay only — NTSC-U, NTSC-J and PAL carts all boot.
 | # | Scope | State | Left |
 |---|-------|-------|------|
 | M1 | Skeleton, boot, HLE BIOS, main RAM, input + DDR3 cart paths | **complete** | — |
-| M2 | 2D engines A/B, VRAM banking, DMA | **complete** | — |
-| M3 | GXFIFO → serialised multiplier → triangle setup → flat rasteriser → VRAM write-back → 3D layer composited by engine A; both 2D engines' fetches in bursts and the OAM scan pipelined so a line fits its period | **working** | Fog, edge marking, toon shading, alpha test, polygon clip, span fill |
-| M4 | Sixteen SPU channels (PCM8/PCM16/ADPCM, loops, pan, master volume, 48 kHz mix); AUXSPI save probe over an emulated EEPROM/FRAM/FLASH chip; MT-32-pi MIDI and its return mix; timers, IPC, maths, per-CPU IRQ banks, HALT, RTC and the three-device SPI bus | **working** | SPU capture units, `.sav` persistence and erase, cart unlock sequence, FLASH above its 64 KB backed window |
+| M2 | 2D engines A/B (text BGs and regular OBJ, both engines' fetches in bursts and the OAM scan pipelined so a line fits its period), VRAM banking, DMA | **complete** | — |
+| M3 | GXFIFO → serialised multiplier → triangle setup → flat rasteriser → VRAM write-back → 3D layer composited by engine A; the rest of the 2D renderer (affine BG, bitmap BG modes, affine/bitmap OBJ, mosaic, blending) | **working** | Affine BG, bitmap BG modes, affine/bitmap OBJ, mosaic, blending, fog, edge marking, toon shading, textures, lighting, matrix store/restore, polygon clip, span fill |
+| M4 | Sixteen SPU channels (PCM8/PCM16/ADPCM, loops, pan, master volume, 48 kHz mix) and sound capture to RAM (PCM16/PCM8, mixer or channel source, addition, DAD/LEN/CNT); AUXSPI save probe over an emulated EEPROM/FRAM/FLASH chip with the erase row on the chip's SPI erase/write commands; MT-32-pi MIDI and its return mix; timers, IPC, maths, per-CPU IRQ banks, HALT, RTC and the three-device SPI bus | **working** | `.sav` persistence, NAND saves, cart unlock sequence, FLASH above its 64 KB backed window |
 | M5 | Microphone Off / R3 button / board ADC (LTC2308 at 48 kHz through the touchscreen's AUX channel) and the SPI touchscreen; slot-2 rumble pak (open-bus pattern, pad motors); the lid chord on `EXTKEYIN` | **working** | DS-to-DS wireless |
 | M6 | Cheat engine (Action Replay, matching entries walked one per clock), the DS-native menu, profiles, the video/audio filter rows, the input replay log and its status strip | **partial** | Save states, rewind |
 

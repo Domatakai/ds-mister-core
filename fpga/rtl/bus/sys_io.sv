@@ -53,6 +53,13 @@ module sys_io (
 	// OSD "Language" row -> the firmware user settings on the SPI flash
 	input      [2:0]   lang,
 
+	// firmware flash image in DDR3 (fw_flash) -> SPI flash reads
+	input              fw_img_ok,
+	output     [17:0]  fw_img_addr,
+	input      [7:0]   fw_img_data,
+	input              fw_img_valid,
+	output             fw_img_req,
+
 	// OSD "RTC source": the HPS calendar instead of the free-running divider
 	input              rtc_load,
 	input      [55:0]  rtc_host,   // {weekday, year, month, day, hour, min, sec}
@@ -175,7 +182,10 @@ module sys_io (
 		.acc(acc && hit_spi && !cpu9), .we(we),
 		.addr(addr), .wdata(wdata), .rdata(spi_rd),
 		.touch_x(touch_x), .touch_y(touch_y), .touch_down(touch_down),
-		.mic_in(mic_in), .lang(lang), .irq(spi_irq)
+		.mic_in(mic_in), .lang(lang), .irq(spi_irq),
+		.fw_img_ok(fw_img_ok), .fw_img_addr(fw_img_addr),
+		.fw_img_data(fw_img_data), .fw_img_valid(fw_img_valid),
+		.fw_img_req(fw_img_req)
 	);
 
 	//------------------------------------------------------------------

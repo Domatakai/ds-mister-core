@@ -16,16 +16,20 @@
 // plus a 12-bit result), so it is generated a bit at a time; the flash and the
 // power device answer whole bytes.
 //
-// **Firmware flash — HLE.**  Games reach the DS firmware here for the user
-// settings that follow the cartridge (nickname, alarm, touch calibration,
-// language). Rather than carry the owner's 256 KB dump, the two
-// user-settings blocks at 0x3FE00/0x3FF00 are synthesised by `fw_default`
-// (GBATEK's layout, with valid CRC16s) and writes are shadowed in a 512-byte
-// RAM. `lang` — the OSD "Language" row — selects the language halfword and the
-// CRC that protects it, which is how a game's text language is chosen. Reads
-// anywhere else return FFh, as an erased part does, and the command
-// set is the part's: RDID, RDSR, READ, FASTREAD, WREN, WRDI, PP, PW, PE, SE,
-// DP, RDP. Erases walk the shadow a byte per clock, so the WIP bit is real.
+// **Firmware flash.**  Games and the real BIOS reach the DS firmware here for
+// the user settings that follow the cartridge (nickname, alarm, touch
+// calibration, language) and, with an image loaded, the whole 256 KB map.
+// A 512-byte RAM shadows writes to the two user-settings blocks at
+// 0x3FE00/0x3FF00; without a loaded image, those blocks are synthesised by
+// `fw_default` (GBATEK's layout, with valid CRC16s). Reads check the shadow
+// first, then the loaded firmware image from `fw_flash`, then `fw_default`
+// when no image is loaded. `lang` — the OSD "Language" row — selects the
+// language halfword and the CRC that protects it in the default image, which
+// is how a game's text language is chosen without a dump. Reads anywhere
+// else return FFh when no image is loaded, as an erased part does, and the
+// command set is the part's: RDID, RDSR, READ, FASTREAD, WREN, WRDI, PP, PW,
+// PE, SE, DP, RDP. Erases walk the shadow a byte per clock, so the WIP bit is
+// real; writes stay volatile and are not uploaded back to the HPS.
 //
 // **Touchscreen — TSC2046.**  Command byte MSB first: start bit 7, channel
 // 4-6, 8/12-bit, single/differential. X/Y come from input_mapper's stylus
@@ -53,6 +57,13 @@ module nds_spi (
 
 	// OSD "Language" row: the language the synthesised settings report
 	input      [2:0]  lang,
+
+	// Firmware image loaded in DDR3 by fw_flash (OSD F5 loader)
+	input             fw_img_ok,
+	output     [17:0] fw_img_addr,
+	input      [7:0]  fw_img_data,
+	input             fw_img_valid,
+	output            fw_img_req,
 
 	// stylus / microphone state
 	input      [8:0]  touch_x,
@@ -105,6 +116,9 @@ module nds_spi (
 	reg          eras_go   = 1'b0;
 	reg  [6:0]   prog_wait = 7'd0;
 
+	assign fw_img_addr = fw_ptr;
+	assign fw_img_req  = (fw_mode == FW_READ) && (fw_phase == FW_DATA);
+
 	wire [8:0]  fw_idx    = fw_ptr[8:0];
 	wire        fw_inwin  = (fw_ptr[17:9] == 9'h1FF);   // 3FE00h..3FFFFh
 	wire [7:0]  fw_default_d;
@@ -128,8 +142,13 @@ module nds_spi (
 
 	fw_default u_fwdef (.addr(fw_idx_d), .lang(lang), .d(fw_default_d));
 
-	wire [7:0] fw_byte = !fw_inwin_d ? 8'hFF :
-	                     fw_ram_q[8] ? fw_ram_q[7:0] : fw_default_d;
+	// Read precedence: shadowed byte, then the loaded image, then the
+	// synthesised defaults (only inside the settings window), else FFh.
+	wire       fw_shadow  = fw_inwin_d && fw_ram_q[8];
+	wire       fw_use_img = fw_img_ok && !fw_shadow;
+	wire [7:0] fw_byte = fw_shadow  ? fw_ram_q[7:0] :
+	                     fw_use_img ? fw_img_data :
+	                     fw_inwin_d ? fw_default_d : 8'hFF;
 
 	wire [7:0] fw_status = {6'd0, fw_wel, fw_wip};
 
@@ -241,6 +260,14 @@ module nds_spi (
 	reg        start_pend = 1'b0;
 	reg [7:0]  pend_byte = 8'h00;
 	reg        ts_cmd  = 1'b1;   // the byte just received was a TSC command
+	reg        rep_wait = 1'b0;  // reply waits for the firmware image byte
+
+	// A firmware read whose byte is not in the shadow or the default image
+	// has to wait for the DDR3-backed image to produce it; the SPI transfer
+	// stays busy until the reply is loaded.
+	wire fw_img_wait = (dev == D_FW) && (fw_phase == FW_DATA) &&
+	                   (fw_mode == FW_READ) && !fw_dummy && fw_use_img;
+	wire reply_ready = !fw_img_wait || fw_img_valid;
 
 	// Hand one received byte to the selected device.
 	//
@@ -352,7 +379,7 @@ module nds_spi (
 			data <= 8'h00;
 			dev <= D_FW; busy <= 1'b0; nbits <= 4'd0; bitcnt <= 4'd0;
 			tx <= 16'h0000; rx <= 8'h00; irq_r <= 1'b0;
-			prep <= 1'b0; prep_d <= 1'b0;
+			prep <= 1'b0; prep_d <= 1'b0; rep_wait <= 1'b0;
 			start_pend <= 1'b0; pend_byte <= 8'h00; ts_cmd <= 1'b0;
 			fw_ptr <= 18'd0; fw_mode <= FW_NONE; fw_phase <= FW_CMD;
 			fw_abytes <= 3'd0; fw_idpos <= 2'd0;
@@ -373,6 +400,7 @@ module nds_spi (
 						fw_phase <= FW_CMD; fw_mode <= FW_NONE;
 						fw_abytes <= 3'd0; fw_dummy <= 1'b0; fw_idpos <= 2'd0;
 						pm_first <= 1'b1; pm_index <= 4'd0;
+						rep_wait <= 1'b0;
 						tx <= 16'h0000;
 					end
 					// changing device releases the chip select: that device's
@@ -382,11 +410,12 @@ module nds_spi (
 						fw_abytes <= 3'd0; fw_dummy <= 1'b0; fw_idpos <= 2'd0;
 						pm_index <= 4'd0;
 						pm_first <= 1'b1;
+						rep_wait <= 1'b0;
 						tx       <= 16'h0000;
 					end
 				end
 				if (hit_data && !busy && cnt[15]) begin
-					if (prep || prep_d) begin
+					if (prep || prep_d || rep_wait) begin
 						// the device reply for this byte is still being
 						// prepared: start as soon as it lands
 						start_pend <= 1'b1;
@@ -427,13 +456,15 @@ module nds_spi (
 						fw_phase <= FW_CMD; fw_mode <= FW_NONE;
 						fw_abytes <= 3'd0; fw_dummy <= 1'b0; fw_idpos <= 2'd0;
 						pm_first <= 1'b1; pm_index <= 4'd0;
+						rep_wait <= 1'b0;
 					end
 				end else
 					nbits <= nbits - 4'd1;
 		end else begin
 			irq_r <= 1'b0;
 			prep  <= 1'b0;
-			if (prep_d) begin
+			if (prep_d || rep_wait) begin
+				if (reply_ready) begin
 					case (dev)
 					D_FW:    tx <= {fw_reply(fw_phase, fw_mode, fw_idpos,
 					                         fw_dummy, fw_byte, fw_status), 8'h00};
@@ -441,16 +472,19 @@ module nds_spi (
 					default: if (ts_cmd)
 						tx <= {1'b0, ts_word, 3'b000};
 					endcase
-				end else if (start_pend) begin
-					start_pend <= 1'b0;
-					busy   <= 1'b1;
-					nbits  <= cnt[10] ? 4'd15 : 4'd7;
-					bitcnt <= 4'd0;
-					rx     <= 8'h00;
-					rxm    <= 8'h00;
-					mosi   <= pend_byte;
-				end
+					rep_wait <= 1'b0;
+				end else
+					rep_wait <= 1'b1;
+			end else if (start_pend) begin
+				start_pend <= 1'b0;
+				busy   <= 1'b1;
+				nbits  <= cnt[10] ? 4'd15 : 4'd7;
+				bitcnt <= 4'd0;
+				rx     <= 8'h00;
+				rxm    <= 8'h00;
+				mosi   <= pend_byte;
 			end
+		end
 
 			prep_d <= prep;     // the reply moves with the registered shadow read
 			fw_cur <= fw_byte;
@@ -486,7 +520,7 @@ module nds_spi (
 		rdata = 16'h0000;
 		if (hit_cnt) begin
 			rdata[1:0]   = cnt[1:0];
-			rdata[7]     = busy;
+			rdata[7]     = busy | start_pend | rep_wait;
 			rdata[9:8]   = cnt[9:8];
 			rdata[10]    = cnt[10];
 			rdata[11]    = cnt[11];

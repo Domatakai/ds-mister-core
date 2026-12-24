@@ -358,8 +358,14 @@ reg [4:0]  pbi = 5'd0;         // palette-bank fill index
 reg [5:0]  fill_i = 6'd0;      // backdrop-fill quad index
 reg [15:0] map_e = 16'd0;      // map entry of the column being composited
 // Map row: one burst covers a 32-entry half-row, two cover a 64-wide map,
-// so a layer's whole map line costs one or two grants instead of 32.
-reg [15:0] map_row [0:63];
+// so a layer's whole map line costs one or two grants instead of 32. The
+// row is one block RAM per reader (current column, next, two ahead): the
+// three map entries are read at the same time, so three copies keep the
+// read ports registered instead of three 64:1 multiplexers in logic.
+reg [15:0] map_row0 [0:63];
+reg [15:0] map_row1 [0:63];
+reg [15:0] map_row2 [0:63];
+reg [15:0] map_q0 = 16'd0, map_q1 = 16'd0, map_q2 = 16'd0;
 reg [6:0]  map_wr = 7'd0;      // write index while a map burst streams
 reg        map_half = 1'b0;    // 0/1 = which 32-entry half is in flight
 // latched copy of the current layer's BGxCNT and scroll registers
@@ -407,6 +413,8 @@ reg [1:0]  ostep = 2'd0;       // draw path: 0 ATTR0, 1 ATTR1, 2 ATTR2
 reg [8:0]  sc_n   = 9'd0;      // attributes the scan has issued (2/entry)
 reg [15:0] sc_a0  = 16'd0;     // ATTR0 of the entry whose ATTR1 is arriving
 reg [6:0]  hit_idx [0:31];     // entries that passed the y/height test
+reg [6:0]  hit_q = 7'd0;       // registered read port
+reg [4:0]  hit_raddr = 5'd0;
 reg [5:0]  hit_n  = 6'd0;
 reg [5:0]  hit_rd = 6'd0;
 reg [15:0] o_a0 = 16'd0, o_a1 = 16'd0;
@@ -419,8 +427,13 @@ reg [5:0]  shw = 6'd0;         // halfword within the sprite row
 reg [1:0]  spx = 2'd0;         // pixel within the sprite halfword
 reg [15:0] sdata = 16'd0;      // current sprite halfword
 // a sprite row is fetched as one burst (w/4 or w/2 halfwords, up to 16 for
-// a 64-wide 4bpp sprite) instead of one round trip per halfword
+// a 64-wide 4bpp sprite) instead of one round trip per halfword. The row
+// buffer is one block RAM: the burst writes it sequentially and the render
+// reads the next halfword one pixel ahead, so the read port has a full
+// pixel time to return it.
 reg [15:0] sbuf [0:31];        // a 64-wide 8bpp row is 32 halfwords
+reg [15:0] sbuf_q = 16'd0;     // registered read port
+wire [4:0] sbuf_raddr = (fstate == S_SPIXC) ? (shw[4:0] + 5'd1) : 5'd0;
 reg  [5:0] swr = 6'd0;         // write index while the row burst streams
 reg [4:0]  spbi = 5'd0;        // OBJ palette-bank fill index
 // 3D merge pass: the line is fetched as D3_CHUNK-halfword bursts and each
@@ -525,12 +538,12 @@ wire [2:0]  vrow    = map_e[11] ? (3'd7 - y_in) : y_in;      // vflip
 wire [23:0] tile_addr = trow_addr(map_e, vrow);
 // the next column is prefetched during this column's composite, so its
 // address is built from its map entry directly out of the row buffer
-wire [15:0] map_e_n = map_row[mcol_n];
+wire [15:0] map_e_n = map_q1;
 wire [2:0]  vrow_n  = map_e_n[11] ? (3'd7 - y_in) : y_in;
 wire [23:0] tile_addr_n = trow_addr(map_e_n, vrow_n);
 // the fetch is raised on the cycle that advances the column, so the row it
 // asks for is the one two columns along
-wire [15:0] map_e_n2 = map_row[mcol_n2];
+wire [15:0] map_e_n2 = map_q2;
 wire [2:0]  vrow_n2  = map_e_n2[11] ? (3'd7 - y_in) : y_in;
 wire [23:0] tile_addr_n2 = trow_addr(map_e_n2, vrow_n2);
 
@@ -729,6 +742,11 @@ always @(posedge clk) begin
 	// the display reads the front bank while the composite writes the
 	// back one -- but this is the order the RAM inferencer needs to see)
 	disp_q <= lbuf[{disp_bank, px[7:2]}];
+	sbuf_q <= sbuf[sbuf_raddr];
+	hit_q <= hit_idx[hit_raddr];
+	map_q0 <= map_row0[mcol];
+	map_q1 <= map_row1[mcol_n];
+	map_q2 <= map_row2[mcol_n2];
 
 	// the display copy's write port: idle unless a site below drives it
 	lb_we <= 1'b0;
@@ -836,8 +854,10 @@ always @(posedge clk) begin
 
 	S_MAP_WAIT: begin
 		if (v_bs_valid) begin
-			map_row[map_wr] <= v_bs_data;
-			map_wr          <= map_wr + 7'd1;
+			map_row0[map_wr[5:0]] <= v_bs_data;
+			map_row1[map_wr[5:0]] <= v_bs_data;
+			map_row2[map_wr[5:0]] <= v_bs_data;
+			map_wr               <= map_wr + 7'd1;
 		end
 		if (v_ready) begin
 			v_req <= 1'b0;
@@ -855,7 +875,7 @@ always @(posedge clk) begin
 
 	S_COL: begin
 		// the map entry for this column is already in the row buffer
-		map_e  <= map_row[mcol];
+		map_e  <= map_q0;
 		hw_i   <= 2'd0;
 		pxi    <= 2'd0;
 		fstate <= S_TILE_REQ;
@@ -1006,7 +1026,8 @@ always @(posedge clk) begin
 				// ATTR1 is here: test it against the ATTR0 latched
 				// two clocks ago and record the entry if it shows
 				if (sc_hit && hit_n < 6'd32) begin
-					hit_idx[hit_n] <= ev_ent;
+					hit_idx[hit_n[4:0]] <= ev_ent;
+					if (hit_n == 6'd0) os_idx <= ev_ent;
 					hit_n <= hit_n + 6'd1;
 				end
 			end else sc_a0 <= oam_data;      // ATTR0 of ev_ent
@@ -1020,10 +1041,10 @@ always @(posedge clk) begin
 			// hit, in OAM order
 			if (hit_n == 6'd0) fstate <= S_DONE;
 			else begin
-				hit_rd <= 6'd0;
-				os_idx <= hit_idx[0];
-				ostep  <= 2'd0;
-				fstate <= S_OAM_REQ;
+				hit_rd    <= 6'd0;
+				hit_raddr <= 5'd1;   // prefetch the second hit while the first draws
+				ostep     <= 2'd0;
+				fstate    <= S_OAM_REQ;
 			end
 		end
 	end
@@ -1087,10 +1108,11 @@ always @(posedge clk) begin
 		// the scan decided which entries show on this line; walk the list
 		if (hit_rd + 6'd1 == hit_n) fstate <= S_DONE;
 		else begin
-			hit_rd <= hit_rd + 6'd1;
-			os_idx <= hit_idx[hit_rd + 6'd1];
-			ostep  <= 2'd0;
-			fstate <= S_OAM_REQ;
+			hit_rd    <= hit_rd + 6'd1;
+			os_idx    <= hit_q;
+			hit_raddr <= hit_rd[4:0] + 5'd2;
+			ostep     <= 2'd0;
+			fstate    <= S_OAM_REQ;
 		end
 	end
 
@@ -1105,12 +1127,12 @@ always @(posedge clk) begin
 	S_SHW_WAIT: begin
 		if (v_bs_valid) begin
 			sbuf[swr[4:0]] <= v_bs_data;
+			if (swr == 6'd0) sdata <= v_bs_data;
 			swr <= swr + 6'd1;
 		end
 		if (v_ready) begin
 			v_req      <= 1'b0;
 			swr        <= 6'd0;
-			sdata      <= sbuf[0];
 			spx        <= 2'd0;
 			spal_ready <= 1'b0;
 			fstate     <= S_SPIXC;
@@ -1136,7 +1158,7 @@ always @(posedge clk) begin
 					end else begin
 						// next halfword is already in the row buffer
 						shw    <= shw + 6'd1;
-						sdata  <= sbuf[shw[4:0] + 5'd1];
+						sdata  <= sbuf_q;
 						fstate <= S_SPIXC;
 					end
 				end else begin
@@ -1157,7 +1179,7 @@ always @(posedge clk) begin
 				end else begin
 					// next halfword is already in the row buffer
 					shw    <= shw + 6'd1;
-					sdata  <= sbuf[shw[4:0] + 5'd1];
+					sdata  <= sbuf_q;
 					fstate <= S_SPIXC;
 				end
 			end else begin

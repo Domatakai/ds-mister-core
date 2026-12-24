@@ -73,6 +73,8 @@ main_bus dut (
 	.bios7_wr(1'b0), .bios9_wr(1'b0),
 	.bios_dl_addr(16'd0), .bios_dl_data(16'd0),
 	.bios7_ok(), .bios9_ok(),
+	.fw_img_ok(1'b0), .fw_img_addr(), .fw_img_data(8'd0),
+	.fw_img_valid(1'b0), .fw_img_req(),
 	.m9_addr(m9_addr), .m9_wdata(m9_wdata), .m9_be(m9_be),
 	.m9_rd(m9_rd), .m9_wr(m9_wr), .m9_ready(m9_ready),
 	.m9_rdata(m9_rdata),

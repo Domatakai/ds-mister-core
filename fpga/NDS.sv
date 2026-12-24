@@ -127,7 +127,7 @@ assign BUTTONS   = 0;
 // menu names games from their own headers. Further extensions would be
 // packed three characters each ("NDSBIN"), with no separator.
 //------------------------------------------------------------------
-localparam [21359:0] CONF_STR = {   // 2670 string bytes, the 6-char `BUILD_DATE
+localparam [21543:0] CONF_STR = {   // 2693 string bytes, the 6-char `BUILD_DATE
                                     // (sys/build_id.tcl: %y%m%d) included
                                     // (tools/confstr_len.py checks the width)
 "NDS MiSTer Test;;",
@@ -184,6 +184,7 @@ localparam [21359:0] CONF_STR = {   // 2670 string bytes, the 6-char `BUILD_DATE
 "P5O[91],RTC source,Internal,Host;",
 "P5F3,BIN,Load ARM7 BIOS;",
 "P5F4,BIN,Load ARM9 BIOS;",
+"P5F5,BIN,Load firmware;",
 "-;",
 "P6,System;",
 "P6O[41:40],Core speed,100%,150%,200%,Max;",
@@ -247,7 +248,7 @@ wire         sd_buff_wr;
 wire   [0:0] sd_ack;
 wire   [0:0] img_mounted;
 wire  [63:0] img_size;
-wire         ioctl_wait;   // cart slot backpressure -> HPS
+wire         ioctl_wait;   // cart slot or firmware loader backpressure -> HPS
 wire  [31:0] ioctl_file_ext; // extension of the file being downloaded
 wire  [15:0] stick0;       // left analog stick (stylus cursor mode)
 wire  [15:0] stick1;       // right analog stick (the motion pak's Z axis)
@@ -273,6 +274,21 @@ wire        cheat_dl = ioctl_download & (ioctl_index[5:0] == 6'd2);
 wire        bios7_dl = ioctl_download & (ioctl_index[5:0] == 6'd3);
 wire        bios9_dl = ioctl_download & (ioctl_index[5:0] == 6'd4);
 wire        bios7_ok, bios9_ok;
+
+// F5 loads the 256 KB firmware flash image: ioctl_index 5, WIDE=1 words,
+// stored in spare DDR3 by rtl/bus/fw_flash.sv and read through the SPI
+// flash in rtl/bus/spi.sv.
+wire        fw_dl = ioctl_download & (ioctl_index[5:0] == 6'd5);
+wire        fw_dl_wait, fw_ok;
+wire [17:0] fw_img_addr;
+wire  [7:0] fw_img_data;
+wire        fw_img_valid, fw_img_req;
+wire        fw_ddr_req, fw_ddr_wr, fw_ddr_ack;
+wire [28:0] fw_ddr_addr;
+wire [63:0] fw_ddr_din, fw_ddr_dout;
+wire  [7:0] fw_ddr_be;
+wire        cart_ioctl_wait;
+assign ioctl_wait = cart_ioctl_wait | fw_dl_wait;
 
 wire        f2_wr;
 wire  [7:0] f2_dout;
@@ -892,7 +908,10 @@ wire        arb_rd_done, arb_wr_done;
 wire [15:0] arb_rdata;
 // SPU sample-fetch master (fourth, lowest priority)
 wire        spu_mem_req, spu_mem_ready;
+wire        spu_mem_wr;
 wire [24:0] spu_mem_addr;
+wire [15:0] spu_mem_wdata;
+wire  [1:0] spu_mem_be;
 wire [15:0] spu_mem_rdata;
 // read-burst channel from the VRAM master (3D frame fetch) to the controller
 wire        v2a_bst, arb_bst, arb_bst_done, arb_bs_valid;
@@ -929,7 +948,10 @@ mem_arbiter mem_arbiter (
 	.vram_bs_valid(arb_bs_valid),
 	.vram_bs_data(arb_bs_data),
 	.spu_req(spu_mem_req),
+	.spu_wr(spu_mem_wr),
 	.spu_addr(spu_mem_addr),
+	.spu_wdata(spu_mem_wdata),
+	.spu_be(spu_mem_be),
 	.spu_ready(spu_mem_ready),
 	.spu_rdata(spu_mem_rdata),
 	.sdram_req(arb_req),
@@ -1009,7 +1031,7 @@ cart_slot cart_slot (
 	.ioctl_dout(ioctl_dout),
 	.ioctl_wr(ioctl_wr),
 	.ioctl_index(ioctl_index),
-	.ioctl_wait(ioctl_wait),
+	.ioctl_wait(cart_ioctl_wait),
 	.ddr_burstcnt(),
 	.ddr_addr(cart_ddr_addr),
 	.ddr_din(cart_ddr_din),
@@ -1052,7 +1074,34 @@ cart_slot cart_slot (
 );
 
 //------------------------------------------------------------------
-// DDR3: the cart ROM and a 32 MB expansion pak share the one port
+// Firmware flash image (F5): 256 KB in spare DDR3, past the cart slots
+// and the pak; nds_spi reads it for the SPI flash window.
+//------------------------------------------------------------------
+fw_flash fw_flash (
+	.clk(clk_sys),
+	.reset(reset),
+	.dl(fw_dl),
+	.dl_wr(ioctl_wr),
+	.dl_addr(ioctl_addr),
+	.dl_data(ioctl_dout),
+	.dl_wait(fw_dl_wait),
+	.rd_addr(fw_img_addr),
+	.rd_req(fw_img_req),
+	.rd_data(fw_img_data),
+	.rd_valid(fw_img_valid),
+	.fw_ok(fw_ok),
+	.d_req(fw_ddr_req),
+	.d_wr(fw_ddr_wr),
+	.d_addr(fw_ddr_addr),
+	.d_din(fw_ddr_din),
+	.d_be(fw_ddr_be),
+	.d_ack(fw_ddr_ack),
+	.d_dout(fw_ddr_dout)
+);
+
+//------------------------------------------------------------------
+// DDR3: the cart ROM, a 32 MB expansion pak and the firmware image
+// share the one port
 //------------------------------------------------------------------
 wire        ddr_req, ddr_req_wr, ddr_ack, ddr_busy;
 wire [28:0] ddr_req_addr;
@@ -1104,6 +1153,14 @@ ddr_arb ddr_arb (
 	.e_ack(exp_ddr_ack),
 	.e_dout(exp_ddr_dout),
 	.e_busy(exp_ddr_busy),
+	.f_req(fw_ddr_req),
+	.f_wr(fw_ddr_wr),
+	.f_addr(fw_ddr_addr),
+	.f_din(fw_ddr_din),
+	.f_be(fw_ddr_be),
+	.f_ack(fw_ddr_ack),
+	.f_dout(fw_ddr_dout),
+	.f_busy(),
 	.req(ddr_req),
 	.req_wr(ddr_req_wr),
 	.req_addr(ddr_req_addr),
@@ -1256,7 +1313,10 @@ wire [31:0] gx_data, gx_rdata;
 wire        gx_vtx_valid;
 wire signed [31:0] gx_vtx_x, gx_vtx_y, gx_vtx_z;
 wire [14:0] gx_vtx_color;
+wire  [4:0] gx_vtx_alpha;
 wire  [1:0] gx_vtx_poly;
+wire        d3d_alpha_en;
+wire  [4:0] d3d_alpha_ref;
 wire        gx_vtx_first;
 wire        gx_vtx_clip;
 
@@ -1267,6 +1327,7 @@ wire [15:0] px3_addr, px3_rgb555;
 // SPU register window (0x04000400..0x0400051F from the ARM7)
 wire        spu_reg_acc, spu_reg_we;
 wire [15:0] spu_reg_addr, spu_reg_wdata, spu_reg_rdata;
+wire  [1:0] spu_reg_be;
 
 // CPU clock enables. Declared up here because the ARM7-domain peripherals
 // below take them: the timers count `ce7`, and the DMA advances on it. On the
@@ -1364,6 +1425,11 @@ main_bus main_bus (
 	.bios_dl_data(ioctl_dout),
 	.bios7_ok(bios7_ok),
 	.bios9_ok(bios9_ok),
+	.fw_img_ok(fw_ok),
+	.fw_img_addr(fw_img_addr),
+	.fw_img_data(fw_img_data),
+	.fw_img_valid(fw_img_valid),
+	.fw_img_req(fw_img_req),
 	.m9_addr(m9_addr),
 	.m9_wdata(m9_wdata),
 	.m9_be(m9_be),
@@ -1461,6 +1527,9 @@ main_bus main_bus (
 	.spu_we(spu_reg_we),
 	.spu_addr(spu_reg_addr),
 	.spu_wdata(spu_reg_wdata),
+	.spu_be(spu_reg_be),
+	.d3d_alpha_en(d3d_alpha_en),
+	.d3d_alpha_ref(d3d_alpha_ref),
 	.spu_rdata(spu_reg_rdata),
 	.dispcnt_a(dispcnt_a),
 	.dispcnt_b(dispcnt_b),
@@ -1493,6 +1562,7 @@ geometry_engine geometry_engine (
 	.vtx_z(gx_vtx_z),
 	.vtx_clip(gx_vtx_clip),
 	.vtx_color(gx_vtx_color),
+	.vtx_alpha(gx_vtx_alpha),
 	.vtx_poly(gx_vtx_poly),
 	.vtx_first(gx_vtx_first)
 );
@@ -1507,6 +1577,9 @@ raster_engine raster_engine (
 	.vtx_z(gx_vtx_z),
 	.vtx_clip(gx_vtx_clip),
 	.vtx_color(gx_vtx_color),
+	.vtx_alpha(gx_vtx_alpha),
+	.alpha_en(d3d_alpha_en),
+	.alpha_ref(d3d_alpha_ref),
 	.vtx_poly(gx_vtx_poly),
 	.vtx_first(gx_vtx_first),
 	.px_valid(px3_valid),
@@ -1523,6 +1596,7 @@ raster_engine raster_engine (
 	assign gx_vtx_y      = 32'sd0;
 	assign gx_vtx_z      = 32'sd0;
 	assign gx_vtx_color  = 15'd0;
+	assign gx_vtx_alpha  = 5'd31;
 	assign gx_vtx_poly   = 2'd0;
 	assign gx_vtx_first  = 1'b0;
 	assign gx_vtx_clip   = 1'b0;
@@ -1909,11 +1983,15 @@ spu spu (
 	.reset(reset),
 	.reg_acc(spu_reg_acc),
 	.reg_we(spu_reg_we),
+	.reg_be(spu_reg_be),
 	.reg_addr(spu_reg_addr),
 	.reg_wdata(spu_reg_wdata),
 	.reg_rdata(spu_reg_rdata),
 	.mem_req(spu_mem_req),
+	.mem_wr(spu_mem_wr),
 	.mem_addr(spu_mem_addr),
+	.mem_wdata(spu_mem_wdata),
+	.mem_be(spu_mem_be),
 	.mem_ready(spu_mem_ready),
 	.mem_rdata(spu_mem_rdata),
 	.volume(volume),
@@ -1929,7 +2007,10 @@ spu spu (
 	assign spu_tick     = 1'b0;
 	assign spu_reg_rdata= 16'd0;
 	assign spu_mem_req  = 1'b0;
+	assign spu_mem_wr   = 1'b0;
 	assign spu_mem_addr = 25'd0;
+	assign spu_mem_wdata= 16'd0;
+	assign spu_mem_be   = 2'b11;
 `endif
 
 wire [15:0] spu_f_l, spu_f_r;

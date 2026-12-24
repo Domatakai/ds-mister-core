@@ -69,6 +69,8 @@ module tb_sys_clk;
 		.recv_hit(1'b0), .recv_rdata(recv_rdata),
 		.touch_x(9'd0), .touch_y(8'd0), .touch_down(1'b0), .mic_in(12'h400),
 		.lang(3'd0),
+		.fw_img_ok(1'b0), .fw_img_addr(), .fw_img_data(8'd0),
+		.fw_img_valid(1'b0), .fw_img_req(),
 		.irq_src9(32'd0), .irq_src7(32'd0),
 		.ie9(ie9), .if9(if9), .ime9(ime9), .irq9(irq9),
 		.ie7(ie7), .if7(if7), .ime7(ime7), .irq7(irq7),

@@ -197,10 +197,9 @@ export default function Landing() {
                 NDS MiSTer Test is a Nintendo DS core for the MiSTer FPGA
                 platform. NTSC-U, NTSC-J and PAL carts all boot with no region
                 lock, held at the console&apos;s native 59.826 Hz with sub-frame
-                input latency and zero dropped frames. The accuracy bar is set by{" "}
-                <span className="text-foreground">melonDS</span> and{" "}
-                <span className="text-foreground">DeSmuME</span>; the OSD menu
-                carries over everything their front-ends offer.
+                input latency and zero dropped frames. Every subsystem is built
+                to the hardware, and one OSD menu gathers every control in one
+                place.
               </p>
             </Reveal>
             <Reveal delay={0.18}>
@@ -272,9 +271,9 @@ export default function Landing() {
             <SectionHead
               index="01"
               title="Parity"
-              lede="The reference is feature parity, not a subset. Every subsystem the two
-              established DS emulators expose — their accuracy quirks, their front-end
-              controls — is accounted for in the core's design and tracked here."
+              lede="The reference is the hardware, not a subset. Every subsystem is
+              accounted for in the core's design and tracked here, from the CPUs to
+              the OSD."
             />
           </Reveal>
           <Reveal delay={0.06}>
@@ -282,14 +281,8 @@ export default function Landing() {
               <table className="w-full min-w-[720px] border-collapse text-left">
                 <thead>
                   <tr className="border-b border-border">
-                    <th className="label-mono w-[46%] py-3 pr-4 font-normal text-muted-foreground">
+                    <th className="label-mono w-[70%] py-3 pr-4 font-normal text-muted-foreground">
                       Subsystem
-                    </th>
-                    <th className="label-mono w-[12%] py-3 pr-4 font-normal text-muted-foreground">
-                      melonDS
-                    </th>
-                    <th className="label-mono w-[12%] py-3 pr-4 font-normal text-muted-foreground">
-                      DeSmuME
                     </th>
                     <th className="label-mono w-[30%] py-3 font-normal text-muted-foreground">
                       NDS MiSTer Test
@@ -301,7 +294,7 @@ export default function Landing() {
                     <Fragment key={group.group}>
                       <tr>
                         <td
-                          colSpan={4}
+                          colSpan={2}
                           className="label-mono border-b border-border bg-muted/50 px-0 py-2.5 text-muted-foreground"
                         >
                           {group.group}
@@ -313,12 +306,6 @@ export default function Landing() {
                           className="border-b border-border/60 transition-colors hover:bg-muted/40"
                         >
                           <td className="py-3.5 pr-4 text-[14px] leading-6">{row.name}</td>
-                          <td className="py-3.5 pr-4 text-[13px] text-muted-foreground">
-                            {row.melonDS}
-                          </td>
-                          <td className="py-3.5 pr-4 text-[13px] text-muted-foreground">
-                            {row.DeSmuME}
-                          </td>
                           <td className="py-3.5">
                             <span
                               className={`inline-block border px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.14em] ${statusStyle(
@@ -337,8 +324,7 @@ export default function Landing() {
             </div>
           </Reveal>
           <p className="mt-6 font-mono text-[11px] leading-5 tracking-[0.06em] text-muted-foreground">
-            ● parity · ◐ partial · ○ planned. References: melonDS 0.10.x,
-            DeSmuME 0.9.13.
+            Status follows the core&apos;s milestone table.
           </p>
         </div>
       </section>
@@ -350,9 +336,9 @@ export default function Landing() {
             <SectionHead
               index="02"
               title="The OSD"
-              lede="Emulator front-ends carry a hundred checkboxes the hardware never had.
-              The core absorbs them into one OSD: nine groups, drawn over video output,
-              navigated with a controller, saved as a profile per game."
+              lede="The DS has a hundred settings that the hardware never put in one
+              place. The core gathers them into one OSD: ten groups, drawn over video
+              output, navigated with a controller, saved as a profile per game."
             />
           </Reveal>
 
@@ -396,11 +382,10 @@ export default function Landing() {
                   <p className="mt-3 text-[13.5px] leading-7 text-muted-foreground">
                     Each menu group writes to a per-game profile stored beside the
                     ROM. Load a game and the core restores its rotation,
-                    brightness and volume before the first frame — the same
-                    muscle memory <span className="font-mono text-foreground">melonDS</span> users
-                    already have. Profiles are plain files: copy them between your
-                    own MiSTer and a public machine, or lock one down so an
-                    exhibition cabinet never drifts from its setup.
+                    brightness and volume before the first frame. Profiles are
+                    plain files: copy them between your own MiSTer and a public
+                    machine, or lock one down so an exhibition cabinet never
+                    drifts from its setup.
                   </p>
                 </div>
               </div>
@@ -449,10 +434,9 @@ export default function Landing() {
               <div className="border-l-2 border-border pl-6">
                 <p className="label-mono text-muted-foreground">On the HPS</p>
                 <p className="mt-3 text-[14px] leading-7 text-muted-foreground">
-                  The ARM Linux side handles what emulators do in their front-ends:
-                  the file browser, save read/write, cheat tables, settings profiles
-                  and the OSD itself — reachable over SSH, scriptable like the rest
-                  of MiSTer.
+                  The ARM Linux side handles the file browser, save read/write,
+                  cheat tables, settings profiles and the OSD itself — reachable
+                  over SSH, scriptable like the rest of MiSTer.
                 </p>
               </div>
               <div className="border-l-2 border-border pl-6">
@@ -583,8 +567,8 @@ cp bios7.bin bios9.bin /media/fat/BIOS/   # optional`}
               Every menu you'll use is already built.
             </h2>
             <p className="mx-auto mt-6 max-w-xl text-[15px] leading-7 text-muted-foreground">
-              Walk the complete OSD — cartridge, video, audio, BIOS, input,
-              emulation, cheats, diagnostics — before a single gate is synthesized.
+              Walk the complete OSD — cartridge, video, audio, MIDI, BIOS, input,
+              system, cheats, diagnostics — before a single gate is synthesized.
             </p>
             <div className="mt-10">
               <Link
@@ -608,8 +592,6 @@ cp bios7.bin bios9.bin /media/fat/BIOS/   # optional`}
             {[
               ["Source archive", "/nds-mister-public.tgz"],
               ["MiSTer docs", "https://mister-devel.github.io/MkDocs_MiSTer/"],
-              ["melonDS", "https://melonds.kuribo64.net/"],
-              ["DeSmuME wiki", "http://wiki.desmume.org/"],
               ["MiSTer forum", "https://misterfpga.org/"],
             ].map(([label, href]) => (
               <a
@@ -627,8 +609,8 @@ cp bios7.bin bios9.bin /media/fat/BIOS/   # optional`}
         <div className="border-t border-border">
           <p className="mx-auto w-full max-w-[1180px] px-6 py-6 font-mono text-[10.5px] leading-5 tracking-[0.04em] text-muted-foreground/70 lg:px-10">
             Nintendo, Nintendo DS and the DS logo are trademarks of Nintendo Co.,
-            Ltd. melonDS and DeSmuME are trademarks of their respective authors.
-            NDS MiSTer Test is unaffiliated and runs no copyrighted ROM images.
+            Ltd. NDS MiSTer Test is unaffiliated and runs no copyrighted ROM
+            images.
           </p>
         </div>
       </footer>

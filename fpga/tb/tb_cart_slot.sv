@@ -398,6 +398,43 @@ initial begin
 	check("the probe classifies slot 0's chip as FLASH 512K",
 	      slot_save_det[3:0] === 4'd3);
 
+	// --- erase row: the OSD action runs the chip's real command path.
+	//     Slot 0 is FLASH 512K: WREN then chip erase (60h) clears its 64 KB
+	//     backed window; the small EEPROM below has no erase command, so it
+	//     takes WREN + page WR (02h) of FFh with WIP waits.
+	dut.u_chip.mem[0]     = 8'h11;
+	dut.u_chip.mem[1234]  = 8'h22;
+	dut.u_chip.mem[32767] = 8'h33;
+	dut.u_chip.mem[65535] = 8'h44;
+	@(negedge clk); erase_save = 1;
+	@(negedge clk); erase_save = 0;
+	repeat (66000) @(posedge clk);
+	check("erase row clears the FLASH window to FF",
+	      dut.u_chip.mem[0] === 8'hFF && dut.u_chip.mem[1234] === 8'hFF &&
+	      dut.u_chip.mem[32767] === 8'hFF && dut.u_chip.mem[65535] === 8'hFF);
+	save_type = 3'd2;               // EEPROM 8K
+	wait_det(2'd0, 3'd2);
+	dut.u_chip.mem[8191] = 8'hAA;
+	dut.u_chip.mem[8192] = 8'h55;
+	@(negedge clk); erase_save = 1;
+	@(negedge clk); erase_save = 0;
+	repeat (170000) @(posedge clk);
+	check("erase row stops at the 8 KB EEPROM end",
+	      dut.u_chip.mem[8191] === 8'hFF && dut.u_chip.mem[8192] === 8'h55);
+	save_type = 3'd5;               // FRAM: one streaming FFh write
+	wait_det(2'd0, 3'd5);
+	dut.u_chip.mem[0]     = 8'h11;
+	dut.u_chip.mem[32767] = 8'h22;
+	dut.u_chip.mem[32768] = 8'h66;
+	@(negedge clk); erase_save = 1;
+	@(negedge clk); erase_save = 0;
+	repeat (100000) @(posedge clk);
+	check("erase row streams the 32 KB FRAM to FF",
+	      dut.u_chip.mem[0] === 8'hFF && dut.u_chip.mem[32767] === 8'hFF &&
+	      dut.u_chip.mem[32768] === 8'h66);
+	save_type = 3'd3;               // back to FLASH 512K for the next loads
+	wait_det(2'd0, 3'd3);
+
 	set_title("SECOND GAME ");
 	set_code("AZEP");
 	seen_wr = 0;

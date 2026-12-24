@@ -24,8 +24,11 @@
 //
 // What is not here yet (later M3 slices):
 //   * MTX_STORE / MTX_RESTORE, NORMAL / TEXCOORD, lighting, texture
-//     parameters, POLYGON_ATTR and the box/pos/vec tests. They are decoded
-//     and skipped — never mis-parsed — until their execution lands.
+//     parameters and the box/pos/vec tests. They are decoded and skipped —
+//     never mis-parsed — until their execution lands. POLYGON_ATTR is
+//     decoded for its alpha field only (bits 16-20): the value is latched at
+//     BEGIN_VTXS, as GBATEK requires, and carried to the rasteriser; the
+//     other bits wait for their own M3 slices.
 //   * Perspective divide and near/far clipping: vertices are mapped through
 //     the viewport orthographically (w is carried, not divided). That is
 //     exact for 2D-style submissions and the first 3D bring-up tests; the
@@ -70,8 +73,10 @@ module geometry_engine (
 	output reg signed [31:0] vtx_y,
 	output reg signed [31:0] vtx_z,   // W in 12.3, for the W-buffer
 	output reg        vtx_clip,       // outside the view volume: drop it
-	output reg  [14:0] vtx_color,
+		output reg [14:0] vtx_color,
+	output reg  [4:0] vtx_alpha, // POLYGON_ATTR bits 16-20, latched per list
 	output reg  [1:0] vtx_poly,  // polygon mode
+
 	output reg        vtx_first  // the first vertex since BEGIN_VTXS
 );
 
@@ -178,6 +183,8 @@ reg  [3:0] sp = 0;                 // matrix stack level
 reg  [1:0] mtx_mode = 2'b00;       // 0 = projection, others = modelview
 
 reg [14:0] cur_color = 15'h7FFF;
+reg  [4:0] cur_alpha = 5'd31;   // polygon alpha in use (0 = wireframe)
+reg  [4:0] poly_alpha = 5'd31;  // written by POLYGON_ATTR, applied at BEGIN_VTXS
 reg  [1:0] prim = 2'b00;
 reg  [7:0] vp_x1 = 8'd0, vp_y1 = 8'd0, vp_x2 = 8'd255, vp_y2 = 8'd191;
 
@@ -468,6 +475,7 @@ always @(posedge clk) begin
 		vtx_y     <= 32'd0;
 		vtx_z     <= 32'd0;
 		vtx_color <= 15'd0;
+		vtx_alpha <= 5'd31;
 		vtx_poly  <= 2'b00;
 		vtx_first <= 1'b0;
 		list_due  <= 1'b0;
@@ -584,6 +592,7 @@ always @(posedge clk) begin
 			vtx_z     <= vwin ? {16'd0, w_depth} : 32'sd32767;
 			vtx_clip  <= !vwin;
 			vtx_color <= cur_color;
+			vtx_alpha <= cur_alpha;
 			vtx_poly  <= prim;
 			// the list flag rides with the first vertex of the list only,
 			// so the raster can drop any window left over from the last one
@@ -677,6 +686,8 @@ always @(posedge clk) begin
 		sp        <= 4'd0;
 		mtx_mode  <= 2'b00;
 		cur_color <= 15'h7FFF;
+		cur_alpha <= 5'd31;
+		poly_alpha <= 5'd31;
 		prim      <= 2'b00;
 		vp_x1     <= 8'd0;
 		vp_y1     <= 8'd0;
@@ -786,6 +797,8 @@ always @(posedge clk) begin
 
 			C_COLOR: cur_color <= params[0][14:0];
 
+			C_POLY_ATTR: poly_alpha <= params[0][20:16];
+
 			C_VIEWPORT: begin
 				vp_x1 <= params[0][7:0];
 				vp_y1 <= params[0][15:8];
@@ -793,7 +806,10 @@ always @(posedge clk) begin
 				vp_y2 <= params[0][31:24];
 			end
 
-			C_BEGIN_VTXS: prim <= params[0][1:0];   // list_begin marks the list
+			C_BEGIN_VTXS: begin
+				prim      <= params[0][1:0];   // list_begin marks the list
+				cur_alpha <= poly_alpha;      // POLYGON_ATTR applies at BEGIN_VTXS
+			end
 
 			C_VTX_16: begin
 				vx <= $signed(params[0][15:0]);
@@ -887,7 +903,7 @@ always @(posedge clk) begin
 end
 
 wire _unused = &{1'b0, C_NOP, C_NORMAL, C_TEXCOORD,
-                 C_END_VTXS, C_POLY_ATTR, C_TEXIMG,
+                 C_END_VTXS, C_TEXIMG,
                  C_PLTT_BASE, C_DIF_AMB, C_SPE_EMI, C_LIGHT_VEC, C_LIGHT_COL,
                  C_SHININESS, C_SWAPBUF, C_BOX_TEST, C_POS_TEST, C_VEC_TEST,
                  C_MTX_STORE, C_MTX_REST, need, czr};

@@ -28,6 +28,13 @@
 //   400040Ch  SOUNDxLEN  (32-bit, bits 21:0) length, in words
 //   4000500h  SOUNDCNT   (bits 0-6 master volume, bit 15 master enable)
 //   4000504h  SOUNDBIAS  (stored and read back; see the note below)
+//   4000508h  SNDCAP0CNT (byte, bit 7 start/busy, bits 0-3 control)
+//   4000509h  SNDCAP1CNT (byte, same bits; 0x508 read returns both)
+//   4000510h  SNDCAP0DAD  (word-aligned destination address, bits 26:2)
+//   4000514h  SNDCAP0LEN  (write-only length in words, min 1)
+//   4000518h  SNDCAP1DAD
+//   400051Ch  SNDCAP1LEN
+//   0x50A..0x50F are unused; reads there return zero.
 //
 // Playback length is GBATEK's: one-shot plays PNT+LEN words; in loop mode
 // the first PNT words run once and the following LEN words repeat forever.
@@ -92,12 +99,23 @@
 // still playing is the usual case — drops a word that is parked or in flight
 // for it, and the new playback cannot begin by replaying the old one's buffer.
 //
-// Not modelled: sound capture (4000508h..), the SOUNDCNT output-source
-// routing bits (8-13, stored and read back only), PSG duty/noise, the
-// sound-bias offset (SOUNDBIAS is stored; the MiSTer audio path takes signed
-// samples), DSi sound extensions, and the hardware mixer's own 1.048 MHz
-// rate — this core mixes at 48 kHz, the rate the audio path runs at, while
-// the channel counters keep the hardware's half-rate timing.
+// Sound capture writes the captured samples to main RAM through the same
+// mem_arbiter master as the sample fetches: SNDCAP0CNT/1CNT select the
+// source (left/right mixer or channel 0/2, with the ch(a)+ch(b) addition
+// bits, the both-negative bug and the 16-bit overflow bug), PCM16 or PCM8,
+// loop or one-shot; SNDCAPxDAD is the word-aligned start address and
+// SNDCAPxLEN the buffer length in words (min 1). Unit 0 is clocked by
+// channel 1's TMR reload and unit 1 by channel 3's TMR reload; each tick
+// writes one PCM16 halfword or one PCM8 byte, and a one-shot clears bit 7
+// when its buffer ends. The DAD register reads back what was written; LEN
+// is write-only. Not modelled: the capture write FIFO's exact bus timing
+// (samples are written one halfword/byte at a time), the 24-bit mixer
+// precision, the SOUNDCNT output-source routing bits (8-13, stored and
+// read back only), PSG duty/noise, the sound-bias offset (SOUNDBIAS is
+// stored; the MiSTer audio path takes signed samples), DSi sound
+// extensions, and the hardware mixer's own 1.048 MHz rate — this core
+// mixes at 48 kHz, the rate the audio path runs at, while the channel
+// counters keep the hardware's half-rate timing.
 //============================================================================
 module spu (
 	input             clk,
@@ -106,13 +124,18 @@ module spu (
 	// ---- ARM7 register window (halfword beats, decoded by main_bus) ----
 	input             reg_acc,
 	input             reg_we,
+	input      [1:0]  reg_be,    // byte enables for this halfword beat
 	input      [15:0] reg_addr,
 	input      [15:0] reg_wdata,
 	output reg [15:0] reg_rdata,
 
-	// ---- sample fetch master -> mem_arbiter (main RAM, 16-bit words) ----
+	// ---- sample fetch / capture write master -> mem_arbiter ----
+	// (main RAM, 16-bit halfwords; mem_wr selects the direction)
 	output reg        mem_req,
+	output reg        mem_wr,
 	output reg [24:0] mem_addr,
+	output reg [15:0] mem_wdata,
+	output reg  [1:0] mem_be,
 	input             mem_ready,
 	input      [15:0] mem_rdata,
 
@@ -244,6 +267,21 @@ reg signed [16:0] c_r [0:15];  // scaled contribution, right
 // global registers
 reg [15:0] snd_cnt  = 16'h0000;  // SOUNDCNT
 reg [15:0] snd_bias = 16'h0000;  // SOUNDBIAS
+// sound capture registers and state (GBATEK DS Sound Capture)
+reg  [7:0] cap0_cnt  = 8'h00;   // bit 7 start/busy, bits 3:0 control
+reg  [7:0] cap1_cnt  = 8'h00;
+reg [24:0] cap0_dadw = 25'd0;   // SNDCAP0DAD bits 26:2
+reg [24:0] cap1_dadw = 25'd0;
+reg [15:0] cap0_len  = 16'd0;   // SNDCAPxLEN, words
+reg [15:0] cap1_len  = 16'd0;
+reg [15:0] cap0_tc   = 16'd0;   // capture timer, counts half-rate ticks
+reg [15:0] cap1_tc   = 16'd0;
+reg [17:0] cap0_pos  = 18'd0;   // byte offset in the buffer
+reg [17:0] cap1_pos  = 18'd0;
+reg        cap0_evt  = 1'b0;    // sample tick waiting for the capture pass
+reg        cap1_evt  = 1'b0;
+// pre-pan channel output for channels 0..3 (capture source ch0/ch2)
+reg signed [15:0] c_mono [0:3];
 // raised by the mixer on the tick that latches a mix; the channel block uses
 // it to silence a one-shot that has just played its last sample
 reg        mx_took  = 1'b0;
@@ -268,6 +306,11 @@ reg  [2:0] mx_st = MX_IDLE;
 wire        is_chan = (reg_addr[15:9] == 7'd2) && !reg_addr[8];
 wire        is_scnt = (reg_addr[15:0] == 16'h0500);
 wire        is_sbia = (reg_addr[15:0] == 16'h0504);
+wire        is_capcnt = (reg_addr[15:0] == 16'h0508);
+wire        is_cap0dl = (reg_addr[15:0] == 16'h0510);
+wire        is_cap0dh = (reg_addr[15:0] == 16'h0512);
+wire        is_cap1dl = (reg_addr[15:0] == 16'h0518);
+wire        is_cap1dh = (reg_addr[15:0] == 16'h051A);
 wire [3:0]  wr_ch   = reg_addr[7:4];
 wire [2:0]  wr_hw   = reg_addr[3:1];
 wire        wr_en   = reg_acc && reg_we;
@@ -513,6 +556,59 @@ wire fc_kill_now = fc_kill || (wr_en && is_chan && (fc_st == FC_WAIT) &&
 // software register writes (with key-on/key-off), the service write-back
 // and the fetch hand-off.
 //------------------------------------------------------------------
+// capture pass: scan the sixteen mixer contributions for one sample, then
+// write the captured halfword/byte through the shared memory master
+localparam CS_IDLE = 3'd0, CS_SCAN = 3'd1, CS_CALC = 3'd2,
+           CS_WR0  = 3'd3, CS_WR1  = 3'd4;
+reg  [2:0] cs_st = CS_IDLE;
+reg        cs_issued = 1'b0;
+reg        cs_take0 = 1'b0, cs_take1 = 1'b0;
+reg  [4:0] cs_idx = 5'd0;
+reg signed [21:0] cs_suml = 22'sd0, cs_sumr = 22'sd0;
+reg [15:0] cs_val0 = 16'd0, cs_val1 = 16'd0;
+
+wire [17:0] cap0_bytes = (cap0_len == 16'd0) ? 18'd4 : {cap0_len, 2'b00};
+wire [17:0] cap1_bytes = (cap1_len == 16'd0) ? 18'd4 : {cap1_len, 2'b00};
+wire [21:0] cap0_ba = {cap0_dadw[19:0], 2'b00} + {4'd0, cap0_pos};
+wire [21:0] cap1_ba = {cap1_dadw[19:0], 2'b00} + {4'd0, cap1_pos};
+
+function signed [15:0] clamp16;
+	input signed [21:0] v;
+	begin
+		if (v > 22'sd32767)       clamp16 = 16'sd32767;
+		else if (v < -22'sd32768) clamp16 = -16'sd32768;
+		else                      clamp16 = v[15:0];
+	end
+endfunction
+
+// PCM8 capture: drop the low byte, rounding negative samples toward zero
+// when bit 7 is set (MAME nds_sound)
+function [7:0] to_pcm8;
+	input signed [15:0] v;
+	reg signed [16:0] t;
+	begin
+		if ((v < 0) && v[7]) t = v + 17'sd256;
+		else                 t = v;
+		t = t >>> 8;
+		to_pcm8 = t[7:0];
+	end
+endfunction
+
+// channel-source capture: ch(a) plain (both-negative bug) or ch(a)+ch(b)
+// with the 16-bit overflow bug (GBATEK)
+wire signed [15:0] chs0_a = c_mono[0];
+wire signed [15:0] chs0_b = c_mono[1];
+wire signed [15:0] chs1_a = c_mono[2];
+wire signed [15:0] chs1_b = c_mono[3];
+wire signed [15:0] chs0_raw = (cap0_cnt[0] && cap0_cnt[7])
+	? (chs0_a + chs0_b)
+	: ((chs0_a < 0 && chs0_b < 0) ? -16'sd32768 : chs0_a);
+wire signed [15:0] chs1_raw = (cap1_cnt[0] && cap1_cnt[7])
+	? (chs1_a + chs1_b)
+	: ((chs1_a < 0 && chs1_b < 0) ? -16'sd32768 : chs1_a);
+wire signed [15:0] cap0_raw = cap0_cnt[1] ? chs0_raw : clamp16(cs_suml);
+wire signed [15:0] cap1_raw = cap1_cnt[1] ? chs1_raw : clamp16(cs_sumr);
+
 integer k;
 always @(posedge clk) begin
 
@@ -527,6 +623,19 @@ always @(posedge clk) begin
 					c_tc[k] <= c_tc[k] + 16'd1;
 				end
 			end
+		end
+		// capture 0 follows channel 1's TMR reload; capture 1 channel 3's
+		if (cap0_cnt[7]) begin
+			if (cap0_tc == 16'hFFFF) begin
+				cap0_tc <= c_tmr[1];
+				if (snd_cnt[15]) cap0_evt <= 1'b1;
+			end else cap0_tc <= cap0_tc + 16'd1;
+		end
+		if (cap1_cnt[7]) begin
+			if (cap1_tc == 16'hFFFF) begin
+				cap1_tc <= c_tmr[3];
+				if (snd_cnt[15]) cap1_evt <= 1'b1;
+			end else cap1_tc <= cap1_tc + 16'd1;
 		end
 	end
 
@@ -565,6 +674,7 @@ always @(posedge clk) begin
 					c_l   [wr_ch] <= 17'sd0;
 					c_r   [wr_ch] <= 17'sd0;
 					c_zf  [wr_ch] <= 1'b0;
+					if (wr_ch < 4'd4) c_mono[wr_ch[1:0]] <= 16'sd0;
 				end else begin
 					// stop: hold keeps the position and the last sample
 					c_evt [wr_ch] <= 1'b0;
@@ -577,6 +687,7 @@ always @(posedge clk) begin
 						c_need[wr_ch] <= 1'b0;
 						c_l   [wr_ch] <= 17'sd0;
 						c_r   [wr_ch] <= 17'sd0;
+						if (wr_ch < 4'd4) c_mono[wr_ch[1:0]] <= 16'sd0;
 					end
 				end
 			end
@@ -592,7 +703,31 @@ always @(posedge clk) begin
 			snd_cnt <= reg_wdata;
 		end else if (is_sbia) begin
 			snd_bias <= reg_wdata;
-		end
+		end else if (is_capcnt) begin
+			if (reg_be[0]) begin
+				if (reg_wdata[7] && !cap0_cnt[7]) begin
+					cap0_tc  <= c_tmr[1];
+					cap0_pos <= 18'd0;
+					cap0_evt <= 1'b0;
+				end
+				cap0_cnt <= {reg_wdata[7], 3'b000, reg_wdata[3:1],
+				             reg_wdata[0] & reg_wdata[7]};
+			end
+			if (reg_be[1]) begin
+				if (reg_wdata[15] && !cap1_cnt[7]) begin
+					cap1_tc  <= c_tmr[3];
+					cap1_pos <= 18'd0;
+					cap1_evt <= 1'b0;
+				end
+				cap1_cnt <= {reg_wdata[15], 3'b000, reg_wdata[11:9],
+				             reg_wdata[8] & reg_wdata[15]};
+			end
+		end else if (is_cap0dl) cap0_dadw[13:0]  <= reg_wdata[15:2];
+		else if (is_cap0dh)      cap0_dadw[24:14] <= reg_wdata[10:0];
+		else if (reg_addr[15:0] == 16'h0514) cap0_len <= reg_wdata;
+		else if (is_cap1dl)      cap1_dadw[13:0]  <= reg_wdata[15:2];
+		else if (is_cap1dh)      cap1_dadw[24:14] <= reg_wdata[10:0];
+		else if (reg_addr[15:0] == 16'h051C) cap1_len <= reg_wdata;
 	end
 
 	// ---- fetch hand-off ----
@@ -607,14 +742,17 @@ always @(posedge clk) begin
 		end
 	end
 
-	// ---- fetch master ----
+	// ---- fetch master (capture writes take the port when idle) ----
 	mem_req <= 1'b0;
 	case (fc_st)
 	FC_IDLE: begin
-		if (fc_any) begin
+		if (fc_any && !((cs_st == CS_WR0) || (cs_st == CS_WR1))) begin
 			fc_ch    <= fc_pick;
 			fc_ptr   <= fc_pick + 4'd1;
 			mem_addr <= {3'd0, 1'b1, fc_byte[21:1]};
+			mem_wr   <= 1'b0;
+			mem_be   <= 2'b11;
+			mem_wdata<= 16'd0;
 			mem_req  <= 1'b1;
 			fc_st    <= FC_WAIT;
 		end
@@ -779,10 +917,12 @@ always @(posedge clk) begin
 		if (d_prod) begin
 			c_l[sv_ch] <= sv_panlml[16:0];
 			c_r[sv_ch] <= sv_panrml[16:0];
+			if (sv_ch < 4'd4) c_mono[sv_ch[1:0]] <= $signed(sc_chv[15:0]);
 		end
 		if (d_sil) begin
 			c_l[sv_ch] <= 17'sd0;
 			c_r[sv_ch] <= 17'sd0;
+			if (sv_ch < 4'd4) c_mono[sv_ch[1:0]] <= 16'sd0;
 		end
 		c_pos [sv_ch] <= d_pos;
 		c_rem [sv_ch] <= d_rem;
@@ -813,15 +953,126 @@ always @(posedge clk) begin
 			if (c_zf[k]) begin
 				c_l[k]  <= 17'sd0;
 				c_r[k]  <= 17'sd0;
+				if (k < 4) c_mono[k] <= 16'sd0;
 				c_zf[k] <= 1'b0;
 			end
 		end
 	end
 
+	// ---- capture pass and write master ----
+	case (cs_st)
+	CS_IDLE: begin
+		if ((cap0_evt && cap0_cnt[7]) || (cap1_evt && cap1_cnt[7])) begin
+			cs_take0 <= cap0_evt && cap0_cnt[7];
+			cs_take1 <= cap1_evt && cap1_cnt[7];
+			if (cap0_evt) cap0_evt <= 1'b0;
+			if (cap1_evt) cap1_evt <= 1'b0;
+			cs_idx  <= 5'd0;
+			cs_suml <= 22'sd0;
+			cs_sumr <= 22'sd0;
+			cs_st   <= CS_SCAN;
+		end
+	end
+	CS_SCAN: begin
+		cs_suml <= cs_suml + {{5{c_l[cs_idx[3:0]][16]}}, c_l[cs_idx[3:0]]};
+		cs_sumr <= cs_sumr + {{5{c_r[cs_idx[3:0]][16]}}, c_r[cs_idx[3:0]]};
+		if (cs_idx == 5'd15) cs_st <= CS_CALC;
+		else cs_idx <= cs_idx + 5'd1;
+	end
+	CS_CALC: begin
+		if (cs_take0) begin
+			if (cap0_cnt[3]) cs_val0 <= {to_pcm8(cap0_raw), to_pcm8(cap0_raw)};
+			else             cs_val0 <= cap0_raw;
+		end
+		if (cs_take1) begin
+			if (cap1_cnt[3]) cs_val1 <= {to_pcm8(cap1_raw), to_pcm8(cap1_raw)};
+			else             cs_val1 <= cap1_raw;
+		end
+		cs_st <= cs_take0 ? CS_WR0 : (cs_take1 ? CS_WR1 : CS_IDLE);
+	end
+	CS_WR0: begin
+		if (!cs_issued) begin
+			if (fc_st == FC_IDLE) begin
+				mem_req   <= 1'b1;
+				mem_wr    <= 1'b1;
+				mem_addr  <= {3'd0, 1'b1, cap0_ba[21:1]};
+				mem_wdata <= cs_val0;
+				mem_be    <= cap0_cnt[3] ? (cap0_ba[0] ? 2'b10 : 2'b01)
+				                         : 2'b11;
+				cs_issued <= 1'b1;
+			end
+		end else begin
+			mem_req <= 1'b1;
+			if (mem_ready) begin
+			mem_req   <= 1'b0;
+			mem_wr    <= 1'b0;
+			cs_issued <= 1'b0;
+			if (cap0_cnt[3]) begin
+				if ((cap0_pos + 18'd1) >= cap0_bytes) begin
+					cap0_pos <= 18'd0;
+					if (cap0_cnt[2]) cap0_cnt[7] <= 1'b0;
+				end else cap0_pos <= cap0_pos + 18'd1;
+			end else begin
+				if ((cap0_pos + 18'd2) >= cap0_bytes) begin
+					cap0_pos <= 18'd0;
+					if (cap0_cnt[2]) cap0_cnt[7] <= 1'b0;
+				end else cap0_pos <= cap0_pos + 18'd2;
+			end
+			cs_st <= cs_take1 ? CS_WR1 : CS_IDLE;
+			end
+		end
+	end
+	CS_WR1: begin
+		if (!cs_issued) begin
+			if (fc_st == FC_IDLE) begin
+				mem_req   <= 1'b1;
+				mem_wr    <= 1'b1;
+				mem_addr  <= {3'd0, 1'b1, cap1_ba[21:1]};
+				mem_wdata <= cs_val1;
+				mem_be    <= cap1_cnt[3] ? (cap1_ba[0] ? 2'b10 : 2'b01)
+				                         : 2'b11;
+				cs_issued <= 1'b1;
+			end
+		end else begin
+			mem_req <= 1'b1;
+			if (mem_ready) begin
+			mem_req   <= 1'b0;
+			mem_wr    <= 1'b0;
+			cs_issued <= 1'b0;
+			if (cap1_cnt[3]) begin
+				if ((cap1_pos + 18'd1) >= cap1_bytes) begin
+					cap1_pos <= 18'd0;
+					if (cap1_cnt[2]) cap1_cnt[7] <= 1'b0;
+				end else cap1_pos <= cap1_pos + 18'd1;
+			end else begin
+				if ((cap1_pos + 18'd2) >= cap1_bytes) begin
+					cap1_pos <= 18'd0;
+					if (cap1_cnt[2]) cap1_cnt[7] <= 1'b0;
+				end else cap1_pos <= cap1_pos + 18'd2;
+			end
+			cs_st <= CS_IDLE;
+			end
+		end
+	end
+	default: cs_st <= CS_IDLE;
+	endcase
+
 	// ---- reset last, so it overrides everything above ----
 	if (reset) begin
 		snd_cnt  <= 16'h0000;
 		snd_bias <= 16'h0000;
+		cap0_cnt <= 8'h00; cap1_cnt <= 8'h00;
+		cap0_dadw <= 25'd0; cap1_dadw <= 25'd0;
+		cap0_len <= 16'd0; cap1_len <= 16'd0;
+		cap0_tc  <= 16'd0; cap1_tc  <= 16'd0;
+		cap0_pos <= 18'd0; cap1_pos <= 18'd0;
+		cap0_evt <= 1'b0; cap1_evt <= 1'b0;
+		cs_st <= CS_IDLE; cs_issued <= 1'b0;
+		cs_take0 <= 1'b0; cs_take1 <= 1'b0; cs_idx <= 5'd0;
+		cs_suml <= 22'sd0; cs_sumr <= 22'sd0;
+		cs_val0 <= 16'd0; cs_val1 <= 16'd0;
+		c_mono[0] <= 16'sd0; c_mono[1] <= 16'sd0;
+		c_mono[2] <= 16'sd0; c_mono[3] <= 16'sd0;
 		sv_st    <= SV_IDLE;
 		sv_ch    <= 4'd0;
 		sv_ptr   <= 4'd0;
@@ -852,7 +1103,10 @@ always @(posedge clk) begin
 		fc_dunit <= 3'd0;
 		fc_kill  <= 1'b0;
 		mem_req  <= 1'b0;
+		mem_wr   <= 1'b0;
 		mem_addr <= 25'd0;
+		mem_wdata<= 16'd0;
+		mem_be   <= 2'b11;
 		for (k = 0; k < 16; k = k + 1) begin
 			c_cnt[k]  <= 32'h0000_0000;
 			c_sad[k]  <= 27'd0;
@@ -996,6 +1250,11 @@ always @(*) begin
 		endcase
 	end else if (is_scnt) reg_rdata = snd_cnt;
 	else if (is_sbia)     reg_rdata = snd_bias;
+	else if (is_capcnt)   reg_rdata = {cap1_cnt, cap0_cnt};
+	else if (is_cap0dl)   reg_rdata = {cap0_dadw[13:0], 2'b00};
+	else if (is_cap0dh)   reg_rdata = {5'd0, cap0_dadw[24:14]};
+	else if (is_cap1dl)   reg_rdata = {cap1_dadw[13:0], 2'b00};
+	else if (is_cap1dh)   reg_rdata = {5'd0, cap1_dadw[24:14]};
 end
 
 wire _unused = &{1'b0, mix_mode, srv_uix, snd_bias, 1'b0};

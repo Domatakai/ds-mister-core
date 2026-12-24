@@ -17,7 +17,8 @@
 //   2.  PCM8 and PCM16 playback in order with the documented sign handling
 //   3.  volume multiplier, volume divider, panning, master volume, master
 //       enable and the OSD volume, plus two and sixteen channels summing
-//       and the output clamping instead of wrapping
+//       and the output clamping instead of wrapping; capture units 0/1,
+//       PCM16/PCM8, channel source, repeat, one-shot and master-enable gate
 //   4.  one-shot end (the final sample plays, then silence, busy clears),
 //       hold, the short-length hang, and a key-off in mid-air
 //   5.  PCM8 looping, and an ADPCM loop whose point (4*PNT) is in the data:
@@ -46,14 +47,18 @@ module tb_spu;
 	// ---- register window ----
 	reg        racc = 0;
 	reg        rwe = 0;
+	reg  [1:0] rbe = 2'b11;
 	reg [15:0] raddr = 0;
 	reg [15:0] rwdata = 0;
 	wire [15:0] rdata;
 
-	// ---- sample fetch master ----
+	// ---- sample fetch / capture write master ----
 	reg  [15:0] mem [0:4095];
 	wire        mreq;
+	wire        mwr;
 	wire [24:0] maddr;
+	wire [15:0] mwdata;
+	wire  [1:0] mbe;
 	reg         mready = 0;
 	reg  [15:0] mrdata = 0;
 	reg  [15:0] mstall = 0;   // extra clocks before the model answers
@@ -66,9 +71,10 @@ module tb_spu;
 
 	spu dut (
 		.clk(clk), .reset(reset),
-		.reg_acc(racc), .reg_we(rwe),
+		.reg_acc(racc), .reg_we(rwe), .reg_be(rbe),
 		.reg_addr(raddr), .reg_wdata(rwdata), .reg_rdata(rdata),
-		.mem_req(mreq), .mem_addr(maddr),
+		.mem_req(mreq), .mem_wr(mwr), .mem_addr(maddr),
+		.mem_wdata(mwdata), .mem_be(mbe),
 		.mem_ready(mready), .mem_rdata(mrdata),
 		.volume(volume), .mix_mode(mix_mode),
 		.sample_tick(tick), .audio_l(al), .audio_r(ar)
@@ -94,7 +100,13 @@ module tb_spu;
 		end else if (mhold < mstall) begin
 			mhold <= mhold + 16'd1;
 		end else if (mlat == 3'd3) begin
-			mrdata <= mem[maddr[11:0]];
+			if (mwr) begin
+				mem[maddr[11:0]] <=
+				  { mbe[1] ? mwdata[15:8] : mem[maddr[11:0]][15:8],
+				    mbe[0] ? mwdata[7:0]  : mem[maddr[11:0]][7:0] };
+			end else begin
+				mrdata <= mem[maddr[11:0]];
+			end
 			mready <= 1'b1;
 			mlat   <= 3'd0;
 		end else begin
@@ -172,9 +184,23 @@ module tb_spu;
 		input        we;
 		begin
 			@(posedge clk); #1;
-			raddr = a; rwdata = d; racc = 1'b1; rwe = we;
+			raddr = a; rwdata = d; racc = 1'b1; rwe = we; rbe = 2'b11;
 			@(posedge clk); #1;
 			racc = 1'b0; rwe = 1'b0;
+			@(posedge clk); #1;
+		end
+	endtask
+
+	// a halfword beat with explicit byte enables (an 8-bit register write)
+	task wrbe;
+		input [15:0] a;
+		input [15:0] d;
+		input  [1:0] be;
+		begin
+			@(posedge clk); #1;
+			raddr = a; rwdata = d; racc = 1'b1; rwe = 1'b1; rbe = be;
+			@(posedge clk); #1;
+			racc = 1'b0; rwe = 1'b0; rbe = 2'b11;
 			@(posedge clk); #1;
 		end
 	endtask
@@ -421,7 +447,33 @@ module tb_spu;
 		rd(16'h0504, v16);
 		check("SOUNDBIAS round-trip", v16 === 16'h0200);
 		rd(16'h0508, v16);
-		check("the capture window reads zero", v16 === 16'd0);
+		check("capture: control reads zero after reset", v16 === 16'd0);
+		rd(16'h050A, v16);
+		check("capture: 0x50A is unused and reads zero", v16 === 16'd0);
+		rd(16'h050C, v16);
+		check("capture: 0x50C is unused and reads zero", v16 === 16'd0);
+		rd(16'h050E, v16);
+		check("capture: 0x50E is unused and reads zero", v16 === 16'd0);
+		wr(16'h0508, 16'hFFFF);
+		rd(16'h0508, v16);
+		check("capture: control masks bits 4-6", v16 === 16'h8F8F);
+		wr(16'h0508, 16'h0001);
+		rd(16'h0508, v16);
+		check("capture: bit 0 clears when bit 7 is clear", v16 === 16'd0);
+		wrbe(16'h0508, 16'h0084, 2'b01);
+		rd(16'h0508, v16);
+		check("capture: a byte write touches one control byte",
+		      v16 === 16'h0084);
+		wr(16'h0508, 16'h0000);
+		wr32(16'h0510, 32'h0200_1237);
+		rd32(16'h0510, v32);
+		check("SNDCAP0DAD is stored word-aligned", v32 === 32'h0200_1234);
+		wr32(16'h0518, 32'h02FF_FFF7);
+		rd32(16'h0518, v32);
+		check("SNDCAP1DAD masks to bits 26:2", v32 === 32'h02FF_FFF4);
+		wr(16'h0514, 16'h1234);
+		rd(16'h0514, v16);
+		check("SNDCAP0LEN is write-only", v16 === 16'd0);
 
 		// ---------------- 2. PCM8 playback ----------------
 		cap_clr();
@@ -458,7 +510,108 @@ module tb_spu;
 		     32'h0200_0070, 16'hFC00, 16'd0, 22'd4);
 		wait_clk(12000);   // mid-playback: the constant buffer ends at ~32768
 		check_lr("unity volume and centre pan", 16'd8000, 16'd8000);
+
+		// sound capture writes to main RAM on the channel 1 timer: both
+		// units one-shot PCM16, one-word buffers (two samples each).
+		// Unit 0 gets the left mix (8192 pre-master), unit 1 the right.
+		wr(ca(4'd1, 4'h8), 16'hFC00);        // capture 0 clock: 16.4 kHz
+		wr(ca(4'd3, 4'h8), 16'hFC00);        // capture 1 clock: 16.4 kHz
+		wr32(16'h0510, 32'h0200_0800);
+		wr32(16'h0518, 32'h0200_0A00);
+		wr(16'h0514, 16'h0001);
+		wr(16'h051C, 16'h0001);
+		wr(16'h0508, 16'h8484);
+		wait_clk(10000);
+		rd(16'h0508, v16);
+		check("capture: one-shot clears both busy bits", v16 === 16'h0404);
+		rd32(16'h0510, v32);
+		check("capture: DAD0 reads back its start address",
+		      v32 === 32'h0200_0800);
+		rd32(16'h0518, v32);
+		check("capture: DAD1 reads back its start address",
+		      v32 === 32'h0200_0A00);
+		check("capture: unit 0 wrote the left mix to RAM",
+		      mem[12'h400] === 16'h2000 && mem[12'h401] === 16'h2000);
+		check("capture: unit 1 wrote the right mix to RAM",
+		      mem[12'h500] === 16'h2000 && mem[12'h501] === 16'h2000);
+
+		// PCM8 capture: four bytes into a one-word buffer, one per tick.
+		wr(ca(4'd1, 4'h8), 16'hFE00);        // faster capture clock
+		wr32(16'h0510, 32'h0200_0810);
+		wr(16'h0514, 16'h0001);
+		wr(16'h0508, 16'h008C);              // PCM8, one-shot, mixer L
+		wait_clk(10000);
+		rd(16'h0508, v16);
+		check("capture: PCM8 one-shot clears its busy bit",
+		      v16 === 16'h000C);
+		check("capture: PCM8 wrote four rounded bytes",
+		      mem[12'h408] === 16'h2020 && mem[12'h409] === 16'h2020);
+
+		// channel-source capture: unit 0 takes channel 0's pre-pan output
+		wr(ca(4'd1, 4'h8), 16'hFC00);
+		wr32(16'h0510, 32'h0200_0820);
+		wr(16'h0514, 16'h0001);
+		wr(16'h0508, 16'h0086);              // PCM16, one-shot, ch0 source
+		wait_clk(10000);
+		rd(16'h0508, v16);
+		check("capture: channel source one-shot completes",
+		      v16 === 16'h0006);
+		check("capture: channel source wrote ch0's sample",
+		      mem[12'h410] === 16'h4000 && mem[12'h411] === 16'h4000);
 		stop(4'd0); settle();
+
+		// unit 1 channel source: channel 2 pre-pan into DAD1
+		wr(ca(4'd3, 4'h8), 16'hFC00);
+		play(4'd2, cnt_v(2'd0, 2'd2, 1'b0, 7'd127, 2'd0, 7'd64),
+		     32'h0200_0070, 16'hFC00, 16'd0, 22'd4);
+		wait_clk(3000);
+		wr32(16'h0518, 32'h0200_0A10);
+		wr(16'h051C, 16'h0001);
+		wr(16'h0508, 16'h8600);              // CAP1: PCM16, one-shot, ch2
+		wait_clk(10000);
+		rd(16'h0508, v16);
+		check("capture: unit 1 channel source clears its busy bit",
+		      v16 === 16'h0600);
+		check("capture: unit 1 wrote channel 2's sample",
+		      mem[12'h508] === 16'h4000 && mem[12'h509] === 16'h4000);
+		wr(16'h0508, 16'h0000);
+		stop(4'd2); settle();
+
+		// repeat capture: a one-word buffer wraps and keeps bit 7 set;
+		// the word after the buffer stays untouched
+		wr(ca(4'd1, 4'h8), 16'hFC00);
+		mem[12'h512] = 16'hDEAD;
+		wr32(16'h0510, 32'h0200_0A20);
+		wr(16'h0514, 16'h0001);
+		wr(16'h0508, 16'h0080);              // PCM16, repeat, mixer L
+		play(4'd0, cnt_v(2'd0, 2'd2, 1'b0, 7'd127, 2'd0, 7'd64),
+		     32'h0200_0070, 16'hFC00, 16'd0, 22'd4);
+		wait_clk(25000);
+		rd(16'h0508, v16);
+		check("capture: repeat keeps busy set", v16 === 16'h0080);
+		check("capture: repeat wraps inside its buffer",
+		      mem[12'h510] === 16'h2000 && mem[12'h511] === 16'h2000 &&
+		      mem[12'h512] === 16'hDEAD);
+		wr(16'h0508, 16'h0000);
+		stop(4'd0); settle();
+
+		// capture event needs SOUNDCNT bit 15: with master off the
+		// unit stays busy and writes nothing
+		master(7'd127, 1'b0);
+		mem[12'h518] = 16'hDEAD; mem[12'h519] = 16'hDEAD;
+		wr32(16'h0510, 32'h0200_0A30);
+		wr(16'h0514, 16'h0001);
+		wr(16'h0508, 16'h0084);              // PCM16, one-shot, mixer L
+		play(4'd0, cnt_v(2'd0, 2'd2, 1'b0, 7'd127, 2'd0, 7'd64),
+		     32'h0200_0070, 16'hFC00, 16'd0, 22'd4);
+		wait_clk(10000);
+		rd(16'h0508, v16);
+		check("capture: master enable off keeps the unit busy",
+		      v16 === 16'h0084);
+		check("capture: master enable off writes nothing",
+		      mem[12'h518] === 16'hDEAD && mem[12'h519] === 16'hDEAD);
+		wr(16'h0508, 16'h0000);
+		stop(4'd0); master(7'd127, 1'b1); settle();
 
 		cap_clr();
 		play(4'd0, cnt_v(2'd0, 2'd2, 1'b0, 7'd64, 2'd0, 7'd64),

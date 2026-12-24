@@ -58,6 +58,10 @@ reg signed [31:0] vtx_x = 0;
 reg signed [31:0] vtx_y = 0;
 reg signed [31:0] vtx_z = 0;
 reg  [14:0] vtx_color = 15'h7FFF;
+reg   [4:0] vtx_alpha = 5'd31;
+reg         alpha_en = 0;
+reg   [4:0] alpha_ref = 0;
+reg signed [15:0] prior_depth = 16'sh7FFF;
 reg   [1:0] vtx_poly = 2'd0;
 reg         vtx_first = 0;
 reg         vtx_clip = 0;
@@ -81,6 +85,9 @@ raster_engine dut (
 	.vtx_z(vtx_z),
 	.vtx_clip(vtx_clip),
 	.vtx_color(vtx_color),
+	.vtx_alpha(vtx_alpha),
+	.alpha_en(alpha_en),
+	.alpha_ref(alpha_ref),
 	.vtx_poly(vtx_poly),
 	.vtx_first(vtx_first),
 	.frame(frame),
@@ -171,7 +178,9 @@ task vert(input integer x, input integer y, input [14:0] col, input [1:0] mode);
 endtask
 
 // the same with a depth in 4.12: smaller is nearer, as the W-buffer reads it
-task vertz(input integer x, input integer y, input integer z,
+	reg [4:0] next_alpha = 5'd31;   // polygon alpha the next vertex carries
+
+	task vertz(input integer x, input integer y, input integer z,
            input [14:0] col, input [1:0] mode);
 	begin
 		@(negedge clk);
@@ -180,6 +189,7 @@ task vertz(input integer x, input integer y, input integer z,
 		vtx_y     = y * 4096;
 		vtx_z     = z * 4096;
 		vtx_color = col;
+		vtx_alpha = next_alpha;
 		vtx_poly  = mode;
 		@(negedge clk);
 		vtx_valid = 0;
@@ -198,6 +208,7 @@ task vertd(input integer x, input integer y, input integer wd,
 		vtx_y     = y * 4096;
 		vtx_z     = wd;
 		vtx_color = col;
+		vtx_alpha = next_alpha;
 		vtx_poly  = mode;
 		vtx_clip  = clip;
 		@(negedge clk);
@@ -800,6 +811,75 @@ initial begin
 	settle();
 	$display("  queued across the clear: %0d pixels", cap_n);
 	check(cap_n == 10, "a triangle queued during the clear draws after it");
+
+	// ---- 21b: the alpha test and wireframe -----------------------------
+	// polygon alpha rides with the polygon; a pixel draws only when alpha is
+	// above the threshold (zero when disabled, ALPHA_TEST_REF when enabled).
+	// Alpha 0 is wireframe: interior dropped, edge pixels drawn at alpha 31.
+	clear_capture();
+	next_alpha = 5'd0;
+	alpha_en = 1'b0;
+	begin_list;
+	vertz(150, 150, 0, 15'h7FFF, 2'd1);
+	vertz(150, 158, 0, 15'h7FFF, 2'd1);
+	vertz(158, 158, 0, 15'h7FFF, 2'd1);
+	vertz(158, 150, 0, 15'h7FFF, 2'd1);
+	settle();
+	check(cap_n > 0, "wireframe draws its edges");
+	check(cap_n < 72, "wireframe drops the interior pixels");
+	check(dut.wbuf[152*256+151] == 16'sh7FFF,
+	      "an interior wireframe pixel leaves the depth alone");
+	check(dut.wbuf[150*256+150] != 16'sh7FFF,
+	      "a wireframe edge pixel writes the depth");
+
+	clear_capture();
+	prior_depth = dut.wbuf[150*256+150];
+	alpha_en = 1'b1;
+	alpha_ref = 5'd31;
+	begin_list;
+	vertz(150, 150, 0, 15'h7FFF, 2'd1);
+	vertz(150, 158, 0, 15'h7FFF, 2'd1);
+	vertz(158, 158, 0, 15'h7FFF, 2'd1);
+	vertz(158, 150, 0, 15'h7FFF, 2'd1);
+	settle();
+	check(cap_n == 0, "reference 31 hides wireframe edges");
+	check(dut.wbuf[150*256+150] == prior_depth,
+	      "a rejected pixel leaves the depth alone");
+
+	clear_capture();
+	alpha_ref = 5'd30;
+	begin_list;
+	vertz(150, 150, 0, 15'h7FFF, 2'd1);
+	vertz(150, 158, 0, 15'h7FFF, 2'd1);
+	vertz(158, 158, 0, 15'h7FFF, 2'd1);
+	vertz(158, 150, 0, 15'h7FFF, 2'd1);
+	settle();
+	check(cap_n > 0, "wireframe edges pass a reference below 31");
+
+	clear_capture();
+	next_alpha = 5'd16;
+	alpha_en = 1'b1;
+	alpha_ref = 5'd16;
+	begin_list;
+	vertz(150, 150, 0, 15'h7FFF, 2'd1);
+	vertz(150, 154, 0, 15'h7FFF, 2'd1);
+	vertz(154, 154, 0, 15'h7FFF, 2'd1);
+	vertz(154, 150, 0, 15'h7FFF, 2'd1);
+	settle();
+	check(cap_n == 0, "alpha equal to the reference is rejected");
+
+	clear_capture();
+	alpha_ref = 5'd15;
+	begin_list;
+	vertz(150, 150, 0, 15'h7FFF, 2'd1);
+	vertz(150, 154, 0, 15'h7FFF, 2'd1);
+	vertz(154, 154, 0, 15'h7FFF, 2'd1);
+	vertz(154, 150, 0, 15'h7FFF, 2'd1);
+	settle();
+	check(cap_n == 20, "alpha above the reference draws the quad");
+	check(distinct() == 16, "the accepted quad covers 16 pixels");
+	alpha_en = 1'b0;
+	next_alpha = 5'd31;
 
 	// ---- 22: a screen of small triangles, and what each one costs -----
 	// This is the case a 1/S divide per triangle has to earn: small

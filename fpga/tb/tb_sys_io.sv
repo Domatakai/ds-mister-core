@@ -44,6 +44,8 @@ module tb_sys_io;
 		.cpu9(cpu9), .addr(addr), .acc(acc), .we(we),
 		.wdata(wdata), .wdata32(wdata32), .rdata(rdata),
 		.recv_hit(recv_hit), .recv_rdata(recv_rdata),
+		.fw_img_ok(1'b0), .fw_img_addr(), .fw_img_data(8'd0),
+		.fw_img_valid(1'b0), .fw_img_req(),
 		.irq_src9(irq_src9), .irq_src7(irq_src7),
 		.ie9(ie9), .if9(if9), .ime9(ime9), .irq9(irq9),
 		.ie7(ie7), .if7(if7), .ime7(ime7), .irq7(irq7),

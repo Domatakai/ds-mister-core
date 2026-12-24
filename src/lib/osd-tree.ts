@@ -235,6 +235,7 @@ export const OSD_ROOT: OsdSubmenu = {
         },
         { id: "bios.load7", kind: "action", label: "Load ARM7 BIOS" },
         { id: "bios.load9", kind: "action", label: "Load ARM9 BIOS" },
+        { id: "bios.loadfw", kind: "action", label: "Load firmware" },
       ],
     },
     {

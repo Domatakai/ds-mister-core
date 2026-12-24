@@ -72,6 +72,7 @@ wire [31:0] gx_rdata;
 wire        vtx_valid;
 wire signed [31:0] vtx_x, vtx_y, vtx_z;
 wire [14:0] vtx_color;
+wire  [4:0] vtx_alpha;
 wire  [1:0] vtx_poly;
 wire        vtx_first;
 wire        vtx_clip;
@@ -89,6 +90,7 @@ geometry_engine geometry_engine (
 	.vtx_z(vtx_z),
 	.vtx_clip(vtx_clip),
 	.vtx_color(vtx_color),
+	.vtx_alpha(vtx_alpha),
 	.vtx_poly(vtx_poly),
 	.vtx_first(vtx_first)
 );
@@ -111,6 +113,9 @@ raster_engine raster_engine (
 	.vtx_z(vtx_z),
 	.vtx_clip(vtx_clip),
 	.vtx_color(vtx_color),
+	.vtx_alpha(vtx_alpha),
+	.alpha_en(1'b0),
+	.alpha_ref(5'd0),
 	.vtx_poly(vtx_poly),
 	.vtx_first(vtx_first),
 	.px_valid(px_valid),
@@ -241,7 +246,10 @@ mem_arbiter mem_arbiter (
 	.vram_bs_data(vm_bs_data),
 	// the SPU's sample-fetch master is not exercised in this bench
 	.spu_req(1'b0),
+	.spu_wr(1'b0),
 	.spu_addr(25'd0),
+	.spu_wdata(16'd0),
+	.spu_be(2'b11),
 	.spu_ready(),
 	.spu_rdata(),
 	.sdram_req(ms_req),

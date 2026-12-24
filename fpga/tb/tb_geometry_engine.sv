@@ -32,6 +32,7 @@ wire        vtx_valid;
 wire signed [31:0] vtx_x, vtx_y, vtx_z;
 wire        vtx_clip;
 wire [14:0] vtx_color;
+wire  [4:0] vtx_alpha;
 wire  [1:0] vtx_poly;
 wire        vtx_first;
 
@@ -42,6 +43,7 @@ integer lat;
 reg     exp_first = 0;   // the list flag the next vertex must carry
 reg     exp_clip = 0;    // the view-volume flag the next vertex must carry
 reg     z_on = 0;       // when set, vtx() also checks the emitted depth
+reg  [4:0] exp_alpha = 5'd31;  // the alpha the next vertex must carry
 reg signed [31:0] exp_z = 0;
 
 geometry_engine dut (
@@ -57,6 +59,7 @@ geometry_engine dut (
 	.vtx_z(vtx_z),
 	.vtx_clip(vtx_clip),
 	.vtx_color(vtx_color),
+	.vtx_alpha(vtx_alpha),
 	.vtx_poly(vtx_poly),
 	.vtx_first(vtx_first)
 );
@@ -140,6 +143,7 @@ task vtx(input signed [31:0] ex, input signed [31:0] ey, input [1:0] ep, input [
 			check(vtx_y == ey, "vtx_y mismatch");
 			if (vtx_poly  != ep) fail("vtx_poly mismatch");
 			if (vtx_color != ec) fail("vtx_color mismatch");
+			if (vtx_alpha !== exp_alpha) fail("vtx_alpha mismatch");
 			if (vtx_first !== exp_first) fail("vtx_first mismatch");
 			if (vtx_clip  !== exp_clip)  fail("vtx_clip mismatch");
 			if (z_on && vtx_z !== exp_z) begin
@@ -458,8 +462,27 @@ initial begin
 	check(vtx_clip == 1'b0, "and it is inside the view volume");
 	@(negedge clk);
 
-	// 20 — FIFO drains: everything queued has been consumed
-	stat(s);
+	// 27 — POLYGON_ATTR alpha is latched at BEGIN_VTXS and rides per vertex
+	op(8'h29); wr(32'h000A_0000);            // POLYGON_ATTR alpha 10
+	op(8'h40); wr(32'h0000_0000);            // BEGIN_VTXS triangles
+	op(8'h25); wr(32'h0000_0000);
+	exp_first = 1;
+	exp_clip  = 0;
+	exp_alpha = 5'd10;
+	vtx(32'h0007_F800, 32'h0005_F800, 2'd0, 15'h001F);
+	// a write to POLYGON_ATTR waits for the next BEGIN_VTXS
+	op(8'h29); wr(32'h0014_0000);            // alpha 20, pending
+	op(8'h25); wr(32'h0000_0000);
+	exp_first = 0;
+	exp_alpha = 5'd10;
+	vtx(32'h0007_F800, 32'h0005_F800, 2'd0, 15'h001F);
+	op(8'h40); wr(32'h0000_0000);            // BEGIN_VTXS applies alpha 20
+	op(8'h25); wr(32'h0000_0000);
+	exp_first = 1;
+	exp_alpha = 5'd20;
+	vtx(32'h0007_F800, 32'h0005_F800, 2'd0, 15'h001F);
+
+	// 20 — FIFO drains: everything queued has been consumed	stat(s);
 	check(s[24] == 1'b1, "FIFO empty at end");
 	check(s[0] == 1'b0, "engine idle at end");
 

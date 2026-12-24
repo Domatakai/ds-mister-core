@@ -176,6 +176,8 @@ main_bus dut (
 	.bios7_wr(bios7_wr), .bios9_wr(bios9_wr),
 	.bios_dl_addr(bios_dl_addr), .bios_dl_data(bios_dl_data),
 	.bios7_ok(bios7_ok), .bios9_ok(bios9_ok),
+	.fw_img_ok(1'b0), .fw_img_addr(), .fw_img_data(8'd0),
+	.fw_img_valid(1'b0), .fw_img_req(),
 	.m9_addr(m9_addr), .m9_wdata(m9_wdata), .m9_be(m9_be),
 	.m9_rd(m9_rd), .m9_wr(m9_wr), .m9_ready(m9_ready), .m9_rdata(m9_rdata),
 	.m7_addr(m7_addr), .m7_wdata(m7_wdata), .m7_be(m7_be),
@@ -1104,6 +1106,19 @@ initial begin
 	m7_write(32'h0200_0180, 32'h0BAD_F00D, 4'hF);
 	repeat (4) @(posedge clk);
 	check("a second ARM7 write snoops again", snoop_n === 1);
+
+	//--------------------------------------------------------------
+	// DISP3DCNT and ALPHA_TEST_REF decode
+	//--------------------------------------------------------------
+	m7_write(32'h0400_0060, 32'h0000_1004, 4'hF);
+	m7_read(32'h0400_0060, r1);
+	check("DISP3DCNT reads back its written value", r1 === 32'h0000_1004);
+	check("DISP3DCNT bit 2 enables the alpha test",
+	      dut.d3d_alpha_en === 1'b1);
+	m7_write(32'h0400_0340, 32'h0000_0015, 4'hF);
+	m7_read(32'h0400_0340, r1);
+	check("ALPHA_TEST_REF is write-only",
+	      r1 === 32'h0000_0000 && dut.d3d_alpha_ref === 5'd21);
 
 	//--------------------------------------------------------------
 	// BIOS images: loader, per-CPU decode, read-only, reset

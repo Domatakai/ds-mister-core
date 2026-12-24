@@ -19,8 +19,6 @@ export type Status = "Complete" | "In progress" | "Next" | "Planned";
 
 export interface ParityRow {
   name: string;
-  melonDS: Mark;
-  DeSmuME: Mark;
   status: Status;
   /** What in the core backs this badge. */
   evidence: string;
@@ -50,23 +48,17 @@ export const PARITY: ParityGroup[] = [
     rows: [
       {
         name: "ARM946E-S + ARM7TDMI interpretation",
-        melonDS: "●",
-        DeSmuME: "●",
         status: "Complete",
         evidence: "rtl/cpu/arm9_core.sv, arm7_core.sv; tb_arm9, tb_arm7",
         milestone: "M1",
       },
       {
         name: "Cycle-approximate bus, DMA & waitstates",
-        melonDS: "●",
-        DeSmuME: "◐",
         status: "In progress",
         evidence: "main_bus/mem_arbiter/sdram_ctrl benched; ARM9 TCM and caches are in; burst fill, write burst and DMA edge cases still out",
       },
       {
         name: "Main memory slots & VRAM bank mapping",
-        melonDS: "●",
-        DeSmuME: "●",
         status: "Complete",
         evidence: "cart_slot.sv, vram_arbiter.sv; tb_cart_slot, tb_vram_arbiter",
         milestone: "M2",
@@ -78,37 +70,27 @@ export const PARITY: ParityGroup[] = [
     rows: [
       {
         name: "2D engines A/B — text, affine, extended",
-        melonDS: "●",
-        DeSmuME: "●",
         status: "In progress",
-        evidence: "renderer_2d.sv draws text BGs and regular OBJ; affine BGs, bitmap BG modes, affine/bitmap OBJ, mosaic and blending are M3",
+        evidence: "renderer_2d.sv draws text BGs and regular OBJ (M2, complete); affine BG, bitmap BG modes, affine/bitmap OBJ, mosaic and blending are M3 gaps",
       },
       {
         name: "3D geometry + rasterizer, toon & fog",
-        melonDS: "●",
-        DeSmuME: "◐",
         status: "In progress",
-        evidence: "raster_engine.sv: flat RGB555 with W-buffer depth test and frame clear; fog, edge marking, toon and alpha not modelled",
+        evidence: "raster_engine.sv: flat RGB555 with W-buffer depth test, frame clear and alpha test (POLYGON_ATTR alpha latched at BEGIN_VTXS, tested against write-only ALPHA_TEST_REF when DISP3DCNT bit 2 is set; alpha 0 is wireframe with edge pixels at fixed alpha 31, approximated by uncovered triangle boundary so a quad diagonal draws; DISP3DCNT stores bits 12:0, bits 13-14 not modelled); fog, edge marking, toon, textures, lighting, matrix store/restore, polygon clip and span fill not modelled",
         milestone: "M3",
       },
       {
         name: "Capture unit, blending, mosaic",
-        melonDS: "●",
-        DeSmuME: "●",
         status: "In progress",
-        evidence: "engine_a.sv: affine BGs, OBJ windows, mosaic and blending are M3; SPU capture reads zero",
+        evidence: "engine_a.sv/renderer_2d.sv: 2D capture, affine BGs, OBJ windows, mosaic and blending remain M3 gaps",
       },
       {
         name: "Locked frame pacing, no dropped frames",
-        melonDS: "◐",
-        DeSmuME: "◐",
         status: "Complete",
         evidence: "tb_video_timing; the frameskip rows exist but are not wired (NDS.sv `_unused`)",
       },
       {
         name: "Rotation, screen swap, per-game aspect",
-        melonDS: "●",
-        DeSmuME: "●",
         status: "Complete",
         evidence: "screen_composer.sv; tb_composer. Layout, rotation and swap are wired; the Aspect ratio row (status[12:10]) is unwired and aspect follows the video mode",
       },
@@ -119,24 +101,18 @@ export const PARITY: ParityGroup[] = [
     rows: [
       {
         name: "SPU — ADPCM & PCM, 16 channels",
-        melonDS: "●",
-        DeSmuME: "●",
         status: "In progress",
-        evidence: "spu.sv, tb_spu (49 checks); capture units at 0x4000508 not modelled",
+        evidence: "spu.sv, tb_spu; capture units clocked by channel 1/3 TMR write PCM16/PCM8 to RAM (mixer or channel source, addition), DAD readable and LEN write-only, unused 0x50A..0x50F read zero; one pending event per unit and no FIFO or fractional 20.8 mixer; capture events need SOUNDCNT bit 15; tb_spu covers PCM16/PCM8, both units, channel source, repeat wrapping and the master-enable gate",
         milestone: "M4",
       },
       {
         name: "Touch, lid, keypad, rumble pak",
-        melonDS: "●",
-        DeSmuME: "●",
         status: "Complete",
         evidence: "input_mapper.sv; tb_input_mapper (KEYINPUT, swaps, lid chord), tb_main_bus (EXTKEYIN hinge, hinge IRQ 22, rumble latch)",
         milestone: "M5",
       },
       {
         name: "Microphone capture",
-        melonDS: "●",
-        DeSmuME: "◐",
         status: "In progress",
         evidence: "input_mapper.sv Off / R3 / board ADC; tb_input_mapper, tb_mic_adc (LTC2308 at 48 kHz). No HPS audio capture on the platform",
         milestone: "M5",
@@ -148,39 +124,29 @@ export const PARITY: ParityGroup[] = [
     rows: [
       {
         name: "Region-free boot — NTSC-U, NTSC-J, PAL carts",
-        melonDS: "●",
-        DeSmuME: "●",
         status: "Complete",
         evidence: "cart_slot.sv is region-free; tb_cart_slot, tb_boot_menu",
         milestone: "M1",
       },
       {
         name: "Save types — EEPROM, FLASH, FRAM, NAND",
-        melonDS: "●",
-        DeSmuME: "●",
         status: "In progress",
-        evidence: "tb_save_probe classifies EEPROM, FLASH and FRAM; NAND answers open bus and reports no chip, so the OSD row seeds it; tb_flash_save covers the 64 KB window; .sav write-back and FLASH above it are M4",
+        evidence: "tb_save_probe classifies EEPROM, FLASH and FRAM; NAND answers open bus and reports no chip (not modelled), so the OSD row seeds it; tb_flash_save covers the 64 KB window; the erase row uses the chip's SPI commands (FLASH WREN + chip erase, EEPROM page WR FFh with WIP waits, FRAM one streaming WR FFh; tb_cart_slot checks 64 KB FLASH, EEPROM 8 KB boundary and 32 KB FRAM); .sav write-back and FLASH above the 64 KB window are M4",
         milestone: "M4",
       },
       {
         name: "Slot-2 — GBA carts, DLDI, RTC",
-        melonDS: "●",
-        DeSmuME: "◐",
         status: "Planned",
         evidence: "Only RAM paks, rumble and the motion pak decode; no GBA cart path",
       },
       {
         name: "HLE BIOS and user-supplied BIOS boot",
-        melonDS: "●",
-        DeSmuME: "●",
         status: "In progress",
-        evidence: "swi_hle.sv is nine calls; no BIOS image path exists (NDS.sv rows [28]/[29] are unwired)",
+        evidence: "swi_hle.sv is nine calls (11h/14h only; 12h/15h ReadByCallback fall through); F3/F4 load 16 KB BIOS images into rtl/bus/bios_rom.sv and boot from the reset vectors with HLE bypassed; F5 loads the 256 KB firmware read-only into DDR3; Phase 5 status bits and hardware validation are still out",
         milestone: "M1",
       },
       {
         name: "Save states to SD card",
-        melonDS: "●",
-        DeSmuME: "●",
         status: "Planned",
         evidence: "No save-state hardware or row exists; the OSD's Rewind buffer row (status[46:45]) is unwired",
         milestone: "M6",
@@ -192,24 +158,18 @@ export const PARITY: ParityGroup[] = [
     rows: [
       {
         name: "Local DS-to-DS wireless play",
-        melonDS: "◐",
-        DeSmuME: "○",
         status: "Planned",
         evidence: "Nothing in rtl/ touches RF",
         milestone: "M5",
       },
       {
         name: "Cheat engine with per-game lists",
-        melonDS: "●",
-        DeSmuME: "●",
         status: "Complete",
         evidence: "cheat_engine.sv (GBATEK table, 32 codes, matching entries walked one per clock); tb_cheat_engine; F2 .CHT load, per-game pairing is a Main change",
         milestone: "M6",
       },
       {
         name: "Soft reset & sleep handling",
-        melonDS: "●",
-        DeSmuME: "●",
         status: "Complete",
         evidence: "HALTCNT halt in both cores, soft reset is the OSD T[127] trigger, lid chord drives EXTKEYIN and blacks the screens; no full sleep state machine",
       },
@@ -227,7 +187,7 @@ export function statusOf(id: string): Status {
 
 const ROADMAP_COPY: [string, string, string][] = [
   ["M1", "Skeleton & boot", "ARM7/ARM9, IPC, HLE BIOS, main RAM, region-free boot from SD."],
-  ["M2", "2D pipeline", "Engines A/B, VRAM banking, DMA, HDMI output with rotation."],
+  ["M2", "2D pipeline", "Text-mode engines A/B, VRAM banking, DMA, HDMI output with rotation."],
   [
     "M3",
     "3D pipeline",

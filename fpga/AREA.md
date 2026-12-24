@@ -7397,7 +7397,7 @@ retiming, P and D on. The seed 2 copy changes only `SEED`.
 
 | tree `23f202a0f6b5` | LABs | ALMs | regs | `emu` setup | TNS | hold | `pll_hdmi` | rbf |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
-| both bank writes captured | 4,177 | 39,077 | 38,300 | -5.209 | -35,366.224 | +0.249 | -0.088 | 4,110,312 |
+| both bank writes captured, BIOS tree | 4,177 | 39,077 | 38,300 | -5.209 | -35,366.224 | +0.249 | -0.088 | 4,110,312 |
 | nds-bios-s2 | 4,182 | 39,077 | 38,241 | -5.322 | -39,242.899 | +0.251 | +0.104 | 4,092,920 |
 
 Against the DMA fix tree `7d0b9b9db743` at seed 4, mapping moves as
@@ -7451,3 +7451,255 @@ shipped row stands as the seed-policy exception: the release seed misses
 by 0.088 ns. Worst hold is +0.249 ns on `emu` at seed 4 and +0.203 ns on
 `pll_hdmi` at seed 2 (`emu` +0.251). The seed 4 flow takes 51:49 and seed
 2 takes 46:00.
+
+### The firmware flash tree: 4,191 of 4,191 LABs (2026-12-21)
+
+The working tree after the 256 KB firmware flash image (fingerprint
+`491a57bb1805`) adds `rtl/bus/fw_flash.sv`, the F5 loader, the SPI image
+read path and the third requester in `ddr_arb`. Both fits ran the full
+flow -- map, fit, TimeQuest and bitstream -- in the scratch copies
+`nds-fw-s4` and `nds-fw-s2`, and both rows are in `fits.csv`. `NDS.qsf`
+stays at SEED 4, TDS off, effort 8.0, `ALL` processors, retiming, P and
+D on. The seed 2 copy changes only `SEED`.
+
+| tree `491a57bb1805` | LABs | ALMs | regs | `emu` setup | TNS | hold | `pll_hdmi` | rbf |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| both bank writes captured, firmware tree | 4,191 | 41,523 | 39,822 | -6.517 | -23,687.312 | +0.245 | -0.338 | 4,137,856 |
+| nds-fw-s2 | 4,191 | 41,538 | 39,810 | -6.663 | -27,370.081 | +0.248 | -0.581 | 4,174,324 |
+
+Against the BIOS tree `23f202a0f6b5` at seed 4, mapping moves as
+follows: ALMs needed 38,879 -> 39,096 (+217), combinational ALUTs
+56,444 -> 56,686 (+242), dedicated logic registers 35,844 -> 36,076
+(+232); block memory bits stay at 2,907,467 and DSP blocks at 66. The
+`fw_flash` entity is 47 ALUTs and 227 registers; `ddr_arb` grows from
+100 to 124 ALUTs and from 4 to 6 registers, and `nds_spi` from 410 to
+426 ALUTs as its `fw_default` table falls from 36 to 25.
+
+At fit, both seeds use 4,191 of 4,191 LABs (none spare), 375 of 553
+RAM blocks and 2,907,467 block memory bits. Seed 4 uses 41,523 ALMs
+(99%), 39,822 registers and writes a 4,137,856-byte rbf; it takes
+48:50. Seed 2 uses 41,538 ALMs (99%), 39,810 registers and writes a
+4,174,324-byte rbf; it takes 50:14.
+
+Setup slack per clock, in ns:
+
+| clock | BIOS, seed 4 | fw, seed 4 | fw, seed 2 |
+|---|---:|---:|---:|
+| `emu` | -5.209 | -6.517 | -6.663 |
+| `pll_hdmi` | -0.088 | -0.338 | -0.581 |
+| `h2f_user0_clk` | +3.584 | +2.677 | +3.166 |
+| `FPGA_CLK1_50` | +6.659 | +7.379 | +7.073 |
+| `FPGA_CLK2_50` | +11.437 | +9.844 | +8.491 |
+| `pll_audio` | +14.789 | +14.337 | +14.380 |
+| `FPGA_CLK3_50` | +18.802 | +17.785 | +18.700 |
+
+Hold slack per clock, in ns:
+
+| clock | fw, seed 4 | fw, seed 2 |
+|---|---:|---:|
+| `emu` | +0.245 | +0.248 |
+| `pll_hdmi` | +0.260 | +0.262 |
+| `pll_audio` | +0.419 | +0.361 |
+| `FPGA_CLK1_50` | +0.272 | +0.279 |
+| `FPGA_CLK2_50` | +0.362 | +0.314 |
+| `h2f_user0_clk` | +0.337 | +0.411 |
+| `FPGA_CLK3_50` | +0.465 | +0.457 |
+
+`emu` setup is red at both seeds, -6.517 at seed 4 and -6.663 at
+seed 2; TNS is -23,687.312 and -27,370.081. `pll_hdmi` is red at both
+seeds: -0.338 with TNS -1.288 at seed 4, and -0.581 with TNS -13.400
+at seed 2. Worst hold is +0.245 ns on `emu` at seed 4 and +0.248 ns on
+`emu` at seed 2. The release therefore stands as the seed-policy
+exception, now red at both seeds: it fits with no spare LABs and misses
+`pll_hdmi` by 0.338 ns at the release seed. The bitstream grows by
+27,544 bytes at seed 4 against the BIOS tree.
+
+### The OSD pin and the ascal rungs (2026-12-22)
+
+The seed-4 worst path had been `osd:hdmi_osd|de1` ->
+`osd:hdmi_osd|de2`: 0 logic levels, 5.747 ns of 6.344 ns data
+delay in one interconnect hop, skew -0.538 ns. A 27-bit vector
+pipeline in `osd.v` gave the same netlist (identical figures at
+both seeds), so that change and its bench marker were reverted.
+
+One QSF pin, `FF_X29_Y38_N17`, on a middle stage of that delay
+chain removes the path. The pin-only fits (`nds-ff-s2`,
+`nds-ff-s4`, tree `629f6f15f542`) ran on the vector `osd.v` tree
+with the pin on `rdout2[24]`. The pin was then moved to
+`osd:hdmi_osd|de2`, the old RTL name of the same stage, and the
+ascal section of `docs/ladder.patch` was applied to `ascal.vhd`
+(`o_ce2` port, `o_hcpt_nx`/`o_vcpt_nx`, split `o_pev`, VSCAL on
+`o_ce2`, `p_*` output stage), with `scaler_out2` wired to `o_ce2`
+in `sys_top.v`. The other ladder items (4-processor QSF, `osd.v`
+compare cut, OSD input registers) were not applied. The rung fits
+(`nds-asc-s2`, `nds-asc-s4`, tree `02174914edc7`) ran on that
+tree. All four fits ran the full flow in scratch copies at SEED 4
+or SEED 2, TDS off, effort 8.0, `ALL` processors, retiming, P and
+D on; rows `nds-pin-s2`, `nds-pin-s4`, `nds-rung-s2`, `nds-rung-s4`
+are in `fits.csv`.
+
+| fit | LABs | ALMs | regs | `emu` setup | TNS | hold | worst hold | `pll_hdmi` | rbf |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| nds-pin-s4 | 4,147 | 37,965 | 35,936 | -4.762 | -34,665.190 | +0.249 | +0.249 | -0.220 | 4,087,640 |
+| nds-pin-s2 | 4,141 | 37,939 | 35,882 | -5.524 | -40,761.924 | +0.246 | +0.246 | -0.001 | 4,111,136 |
+| nds-rung-s4 | 4,190 | 40,315 | 37,430 | -5.141 | -41,753.846 | +0.253 | +0.253 | -0.469 | 4,166,144 |
+| nds-rung-s2 | 4,189 | 40,280 | 37,353 | -7.454 | -56,049.190 | +0.247 | +0.214 | -0.433 | 4,128,676 |
+
+The pin-only fits remove the OSD path at both seeds. `pll_hdmi`
+TNS is -0.610 at seed 4 (worst path `ascal:ascal|o_acpt4[3]` ->
+`ascal:ascal|o_shift[116]`, -0.220 ns) and -0.001 at seed 2
+(`ascal:ascal|o_vcpt_pre3[3]` -> `ascal:ascal|o_fload[0]`).
+Against the same tree before the pin (seed 4: 4,138 LABs,
+`pll_hdmi` -0.350; seed 2: 4,148 LABs, -0.299), the pin adds 9
+LABs at seed 4 and saves 7 at seed 2, and cuts the `pll_hdmi` miss
+at both seeds.
+
+The rungs make timing worse at both seeds and fill the device:
+4,190 of 4,191 LABs at seed 4 (1 free) and 4,189 at seed 2 (2
+free), against 4,147 and 4,141 for pin only. ALMs rise 37,965 ->
+40,315 at seed 4 and 37,939 -> 40,280 at seed 2; registers rise
+35,936 -> 37,430 and 35,882 -> 37,353. `pll_hdmi` falls to -0.469
+ns at seed 4 (TNS -0.469, one failing endpoint
+`ascal:ascal|o_poly_lum[7]_OTERM11`, worst source
+`ascal:ascal|o_vpix_inner[1].r[3]`) and to -0.433 ns at seed 2
+(TNS -5.759, `ascal:ascal|o_vsv[0]` -> `ascal:ascal|o_ivsize[8]`).
+`emu` setup also regresses: -4.762 -> -5.141 at seed 4 and -5.524
+-> -7.454 at seed 2. Hold passes at all clocks at both seeds; the
+worst hold is +0.214 ns on `pll_hdmi` at seed 2. Seed 4 takes 46:27
+(pin) and 49:16 (rung); seed 2 takes 46:24 and 46:58. The rbf grows
+by 78,504 bytes at seed 4 and 17,540 bytes at seed 2.
+
+The ascal rungs were then reverted; `ascal.vhd`, `sys_top.v`,
+`osd.v` and `check_osd_align.py` match HEAD. `NDS.qsf` keeps the
+pin on `osd:hdmi_osd|de2`. The fits of that reverted tree follow.
+
+### The reverted tree with the pin on `osd:hdmi_osd|de2` (2026-12-23)
+
+After the rungs were reverted, the tree was fitted at both seeds in
+scratch copies `nds-cur-s4` and `nds-cur-s2` (tree `9fe7988a766d`),
+full flow, SEED 4 or SEED 2, TDS off, effort 8.0, `ALL` processors,
+retiming, P and D on. The rows `nds-de2-s4` and `nds-de2-s2` are in
+`fits.csv`.
+
+| fit | LABs | ALMs | regs | `emu` setup | TNS | hold | worst hold | `pll_hdmi` | rbf |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| nds-de2-s4 | 4,147 | 37,965 | 35,936 | -4.762 | -34,665.190 | +0.249 | +0.249 | -0.220 | 4,087,640 |
+| nds-de2-s2 | 4,141 | 37,939 | 35,882 | -5.524 | -40,761.924 | +0.246 | +0.246 | -0.001 | 4,111,136 |
+
+The figures match the pin-only rows `nds-pin-s4` and `nds-pin-s2`
+in every column. The vector `osd.v` change was a no-op, and the pin
+on `de2` is on the same middle stage as the pin on `rdout2[24]`
+under the vector RTL, so the netlist is the same. The tree
+fingerprint differs because `osd.v` and the pin name differ.
+
+Seed 4 uses 4,147 of 4,191 LABs (44 free), 37,965 ALMs (91%),
+35,936 registers and a 4,087,640-byte rbf, in 47:05. Seed 2 uses
+4,141 LABs (50 free), 37,939 ALMs (91%), 35,882 registers and a
+4,111,136-byte rbf, in 45:17. Worst `pll_hdmi` paths: seed 4
+`ascal:ascal|o_acpt4[3]` -> `ascal:ascal|o_shift[116]` at -0.220 ns
+(TNS -0.610); seed 2 `ascal:ascal|o_vcpt_pre3[3]` ->
+`ascal:ascal|o_fload[0]` at -0.001 ns (TNS -0.001). `emu` setup is
+red at both seeds (-4.762 and -5.524); hold passes at all clocks,
+worst +0.249 ns at seed 4 and +0.246 at seed 2.
+
+### M4 workarounds: erase row, capture registers, alpha test (2026-12-24)
+
+The tree after the three M4 workarounds was fitted at both seeds from
+scratch copies `nds-m4-s4` and `nds-m4-s2` (tree `15d73ee825da`), full
+flow, SEED 4 or SEED 2, TDS off, effort 8.0, `ALL` processors, retiming,
+P and D on. The rows `nds-m4-s4` and `nds-m4-s2` are in `fits.csv`.
+
+| fit | LABs | ALMs | regs | `emu` setup | TNS | hold | worst hold | `pll_hdmi` | rbf |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| nds-m4-s4 | 4,152 | 38,106 | 36,104 | -4.940 | -36,340.387 | +0.246 | +0.246 | +0.110 | 4,112,012 |
+| nds-m4-s2 | 4,101 | 37,987 | 36,073 | -4.345 | -33,129.139 | +0.250 | +0.250 | +0.129 | 4,087,692 |
+
+Seed 4 uses 4,152 of 4,191 LABs (39 free), 38,106 ALMs (91%), 36,104
+registers and a 4,112,012-byte rbf, in 57:43. Seed 2 uses 4,101 LABs
+(90 free), 37,987 ALMs (91%), 36,073 registers and a 4,087,692-byte
+rbf, in 50:07. `pll_hdmi` passes at both seeds (+0.110 ns and +0.129
+ns), while `emu` setup is still red (-4.940 and -4.345); hold passes at
+all clocks with worst +0.246 ns at seed 4 and +0.250 at seed 2. Against
+`nds-de2-s4` and `nds-de2-s2` the workarounds add 141 and 48 ALMs and
+168 and 191 registers; seed 4 adds 5 LABs and seed 2 frees 40.
+
+### Strict 1:1 rewrite: SPU capture, alpha wireframe, real erase (2026-12-24)
+
+The working tree after the strict capture, alpha/wireframe and SPI erase
+rewrites (tree `0ae86a4d799c`) was fitted at both seeds from scratch
+copies `nds-strict2-s4` and `nds-strict2-s2`. Both ran the full flow --
+map, fit, TimeQuest and bitstream -- with SEED 4 or SEED 2, TDS off,
+effort 8.0, `ALL` processors, retiming, P and D on. The rows
+`nds-strict-s4` and `nds-strict-s2` are in `fits.csv`.
+
+| fit | LABs | ALMs | regs | `emu` setup | TNS | hold | worst hold | `pll_hdmi` | rbf |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| both bank writes captured | 4,188 | 39,943 | 38,078 | -5.328 | -24,071.976 | +0.250 | +0.250 | -0.194 | 4,142,076 |
+| nds-strict-s2 | 4,183 | 39,970 | 38,051 | -5.988 | -25,621.176 | +0.249 | +0.249 | -0.483 | 4,156,568 |
+
+Seed 4 uses 4,188 of 4,191 LABs (3 free), 39,943 ALMs (95%), 38,078
+registers, 61,354 combinational ALUTs and a 4,142,076-byte rbf, in
+48:20. Seed 2 uses 4,183 LABs (8 free), 39,970 ALMs (95%), 38,051
+registers, 61,356 combinational ALUTs and a 4,156,568-byte rbf, in
+47:44. Both keep 66 DSP blocks and 2,910,955 block memory bits.
+
+Setup slack per clock, in ns:
+
+| clock | strict, seed 4 | strict, seed 2 |
+|---|---:|---:|
+| `emu` | -5.328 | -5.988 |
+| `pll_hdmi` | -0.194 | -0.483 |
+| `h2f_user0_clk` | +3.275 | +3.043 |
+| `FPGA_CLK1_50` | +6.403 | +6.710 |
+| `FPGA_CLK2_50` | +7.130 | +10.308 |
+| `pll_audio` | +13.578 | +12.267 |
+| `FPGA_CLK3_50` | +18.889 | +17.693 |
+
+Hold slack per clock, in ns:
+
+| clock | strict, seed 4 | strict, seed 2 |
+|---|---:|---:|
+| `emu` | +0.250 | +0.249 |
+| `pll_hdmi` | +0.262 | +0.268 |
+| `pll_audio` | +0.263 | +0.263 |
+| `FPGA_CLK1_50` | +0.404 | +0.366 |
+| `FPGA_CLK2_50` | +0.308 | +0.344 |
+| `h2f_user0_clk` | +0.414 | +0.415 |
+| `FPGA_CLK3_50` | +0.464 | +0.505 |
+
+Against the M4 workarounds tree `15d73ee825da` at seed 4, mapping moves
+as follows: ALMs needed 37,991 -> 37,878 (-113), combinational ALUTs
+55,381 -> 55,522 (+141), registers 34,177 -> 34,222 (+45); block memory
+bits stay at 2,910,955 and DSP blocks at 66. The logic is confined to
+`cart_slot` and `main_bus`: `cart_slot` 1,382 -> 1,429 ALUTs and
+1,698 -> 1,730 registers; `main_bus` 4,356 -> 4,372 ALUTs and
+2,649 -> 2,662 registers; `arm9_core` is 17,231 -> 17,241 ALUTs with
+8,158 registers unchanged, `arm7_core` 8,784 -> 8,782 and `engine_a`
+8,334 -> 8,323.
+
+At fit the shift is larger: ALMs 38,106 -> 39,943 (+1,837), registers
+36,104 -> 38,078 (+1,974), LABs 4,152 -> 4,188 (+36) and
+combinational ALUTs 56,631 -> 61,354 (+4,723). Physical synthesis did
+far more retiming: 13,085 retimed-register actions against 973 at M4,
+100 register duplicates against 14, and an estimated 4,156 ps slack
+improvement against 2,397 ps. Most of it lands in `arm9_core` (fit
+ALMs 12,859.7 -> 14,647.9, ALUTs 17,968 -> 22,356, registers
+8,962 -> 10,519), with smaller growth in `cart_slot` (1,434 -> 1,708
+ALUTs, 1,682 -> 1,716 registers), `arm7_core` (2,337 -> 2,667
+registers) and `main_bus` (4,365 -> 4,384 ALUTs, 2,960 -> 2,961
+registers).
+
+Both seeds fit the device but miss `pll_hdmi`: seed 4 at -0.194 ns
+(TNS -1.675, 22 failing endpoints in 100 paths) and seed 2 at -0.483
+(TNS -1.096, 3 in 100). `emu` setup is red at both (-5.328 and
+-5.988). Hold passes at all clocks with worst +0.250 ns at seed 4 and
++0.249 at seed 2, both on `emu`. Worst `pll_hdmi` paths: seed 4
+`ascal:ascal|o_hcpt[2]` -> `ascal:ascal|o_vcpt_pre[8]` (skew -0.476,
+data 6.250); seed 2 `ascal:ascal|o_vcpt_pre3[7]` ->
+`ascal:ascal|o_fload[1]` (skew -0.472, data 6.543). The release
+therefore stands as the seed-policy exception: the shipped seed 4 row
+misses `pll_hdmi` and the seed 2 confirmation misses it too.
+
+The label `both bank writes captured` moves to the seed 4 row here;
+the firmware tree row is `both bank writes captured, firmware tree`.
+

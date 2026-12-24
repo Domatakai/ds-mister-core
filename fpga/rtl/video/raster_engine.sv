@@ -50,10 +50,20 @@
 // Pacing the geometry engine (and span fill) is the throughput slice.
 //
 // What is not here yet (later M3 slices):
-//   * Toon shading, edge marking, fog and alpha test — every covered pixel
-//     is written opaque, and the blend unit that would turn per-vertex
-//     alpha into a real alpha test is later work.
+//   * Toon shading, edge marking, fog and blending — every covered pixel is
+//     written opaque; the alpha test is in (below), using the polygon alpha
+//     from POLYGON_ATTR and the ALPHA_TEST_REF / DISP3DCNT bit 2 controls.
 //   * Fog, edge marking and toon shading over more than a flat colour.
+//
+// Alpha test: each vertex carries the polygon's 5-bit alpha from the
+// geometry engine (POLYGON_ATTR bits 16-20, latched at BEGIN_VTXS). A
+// covered pixel is drawn only when alpha is greater than the threshold:
+// ALPHA_TEST_REF when DISP3DCNT bit 2 is set, or zero otherwise. Alpha 0
+// is wireframe: the interior is transparent and only the edge pixels draw,
+// with the fixed alpha 31 GBATEK gives them, so a reference of 31 hides
+// even wireframes and a reference below 31 never hides their edges. The
+// test happens before the depth write, so a rejected pixel leaves the
+// depth buffer alone.
 //
 // Frame clear: `frame` is the core's frame-start pulse. One pulse starts a
 // sweep that writes the far value into all 49,152 depth entries, one entry a
@@ -77,6 +87,9 @@ module raster_engine (
 	input signed [31:0] vtx_z,     // W in 12.3, smaller is nearer
 	input            vtx_clip,     // outside the view volume
 	input     [14:0] vtx_color,
+	input      [4:0] vtx_alpha,     // polygon alpha from POLYGON_ATTR
+	input            alpha_en,      // DISP3DCNT bit 2
+	input      [4:0] alpha_ref,     // ALPHA_TEST_REF
 	input      [1:0] vtx_poly,
 	input            vtx_first,    // first vertex since BEGIN_VTXS
 
@@ -102,12 +115,13 @@ localparam [1:0] P_TRIANGLES = 2'd0,
                  P_QSTRIP    = 2'd3;
 
 //------------------------------------------------------------------
-// Vertex queue — {clip(1), first(1), poly(2), colour(15), z(32), y(32), x(32)}
+// Vertex queue — {alpha(5), clip(1), first(1), poly(2), colour(15),
+//                 z(32), y(32), x(32)}
 //------------------------------------------------------------------
-localparam VF_CLIP = 114, VF_FIRST = 113, VF_POLY = 112, VF_COL = 96,
-           VF_Z = 64, VF_Y = 32, VF_X = 0;
+localparam VF_ALPHA = 115, VF_CLIP = 114, VF_FIRST = 113, VF_POLY = 112,
+           VF_COL = 96, VF_Z = 64, VF_Y = 32, VF_X = 0;
 
-reg [114:0] vfifo [0:3];
+reg [119:0] vfifo [0:3];
 reg  [1:0] vf_wr = 2'd0;
 reg  [1:0] vf_rd = 2'd0;
 reg  [2:0] vf_cnt = 3'd0;
@@ -118,7 +132,7 @@ wire       vf_empty = (vf_cnt == 3'd0);
 wire       vf_full  = (vf_cnt == 3'd4);
 wire       vf_push  = vtx_valid && !vf_full;
 wire       vf_pop   = (state == S_IDLE) && !vf_empty;
-wire [114:0] vf_head = vfifo[vf_rd];
+wire [119:0] vf_head = vfifo[vf_rd];
 
 // triangle vertices, integer screen coordinates
 reg signed [15:0] ax = 0, ay = 0;
@@ -132,8 +146,9 @@ reg         aclip = 1'b0, bclip = 1'b0, cclip = 1'b0;
 // and their depths in W 12.3, straight from the geometry engine
 reg signed [31:0] az = 0, bz = 0, cz = 0;
 
-reg  [15:0] vertex_count = 0;
+reg [15:0] vertex_count = 0;
 reg  [15:0] cur_rgb = 16'h7FFF;
+reg   [4:0] cur_alpha = 5'd31;
 
 // the four corners of the quad being assembled, and what the fill does
 // when the current triangle is done: 0 to idle, 1 to draw the second
@@ -149,6 +164,7 @@ reg         q_strip = 1'b0;
 // a mode change restarts assembly, so a stale window never forms a triangle
 wire [1:0]  q_poly  = vf_head[VF_POLY:VF_POLY-1];
 wire [14:0] q_col   = vf_head[VF_COL+14:VF_COL];
+wire  [4:0] q_alpha = vf_head[VF_ALPHA+4:VF_ALPHA];
 wire        q_first = vf_head[VF_FIRST];
 wire        q_clip  = vf_head[VF_CLIP];
 // the first vertex of a list restarts assembly, so a partial strip can
@@ -347,6 +363,40 @@ end
 wire signed [15:0] wdepth = wdda[19:4];
 wire               wpass  = (wdepth <= wbuf[paddr]);
 
+// wireframe edges: a covered pixel is on the edge when any of its four
+// neighbours is outside the triangle. The edge functions are linear, so a
+// one-pixel shift is one add on each of the three terms.
+wire  [4:0]        alpha_thr = alpha_en ? alpha_ref : 5'd0;
+wire               wire_poly = (cur_alpha == 5'd0);
+wire  [4:0]        eff_alpha = wire_poly ? 5'd31 : cur_alpha;
+wire               apass     = (eff_alpha > alpha_thr);
+wire               posarea   = (area > 32'sd0);
+function cov_edges;
+	input signed [27:0] f0, f1, f2;
+	begin
+		if (posarea) cov_edges = (f0 >= 0) && (f1 >= 0) && (f2 >= 0);
+		else         cov_edges = (f0 <= 0) && (f1 <= 0) && (f2 <= 0);
+	end
+endfunction
+wire signed [27:0] e0_xp = e0 - ($signed(edge_ab_y) <<< 1);
+wire signed [27:0] e1_xp = e1 - ($signed(edge_bc_y) <<< 1);
+wire signed [27:0] e2_xp = e2 - ($signed(edge_ca_y) <<< 1);
+wire signed [27:0] e0_xm = e0 + ($signed(edge_ab_y) <<< 1);
+wire signed [27:0] e1_xm = e1 + ($signed(edge_bc_y) <<< 1);
+wire signed [27:0] e2_xm = e2 + ($signed(edge_ca_y) <<< 1);
+wire signed [27:0] e0_yp = e0 + ($signed(edge_ab_x) <<< 1);
+wire signed [27:0] e1_yp = e1 + ($signed(edge_bc_x) <<< 1);
+wire signed [27:0] e2_yp = e2 + ($signed(edge_ca_x) <<< 1);
+wire signed [27:0] e0_ym = e0 - ($signed(edge_ab_x) <<< 1);
+wire signed [27:0] e1_ym = e1 - ($signed(edge_bc_x) <<< 1);
+wire signed [27:0] e2_ym = e2 - ($signed(edge_ca_x) <<< 1);
+wire nxp = cov_edges(e0_xp, e1_xp, e2_xp);
+wire nxm = cov_edges(e0_xm, e1_xm, e2_xm);
+wire nyp = cov_edges(e0_yp, e1_yp, e2_yp);
+wire nym = cov_edges(e0_ym, e1_ym, e2_ym);
+wire edge_px = covered && !(nxp && nxm && nyp && nym);
+wire draw_px = wire_poly ? edge_px : covered;
+
 // one step per pixel; a row wrap returns to the row start plus one step
 // down, and the fill takes this branch in both S_FILL and S_EMIT
 wire               wwrap  = (px >= bbox_x1);
@@ -397,6 +447,7 @@ always @(posedge clk) begin
 		clr_req      <= 1'b0;
 		vertex_count <= 16'd0;
 		cur_rgb      <= 16'h7FFF;
+		cur_alpha    <= 5'd31;
 		px_valid     <= 1'b0;
 		px_addr      <= 16'd0;
 		px_rgb555    <= 16'd0;
@@ -426,8 +477,8 @@ always @(posedge clk) begin
 		if (frame) clr_req <= 1'b1;
 
 		if (vf_push) begin
-			vfifo[vf_wr] <= {vtx_clip, vtx_first, vtx_poly, vtx_color,
-			                vtx_z, vtx_y, vtx_x};
+			vfifo[vf_wr] <= {vtx_alpha, vtx_clip, vtx_first, vtx_poly,
+			                vtx_color, vtx_z, vtx_y, vtx_x};
 			vf_wr        <= vf_wr + 2'd1;
 		end
 
@@ -448,6 +499,7 @@ always @(posedge clk) begin
 			end else if (!vf_empty) begin
 				vf_rd  <= vf_rd + 2'd1;
 				cur_rgb <= {1'b0, q_col};
+				cur_alpha <= q_alpha;
 
 				case (q_poly)
 				P_TRIANGLES: begin
@@ -625,7 +677,7 @@ always @(posedge clk) begin
 		end
 
 		S_FILL: begin
-			if (covered && wpass) begin
+			if (draw_px && wpass && apass) begin
 				// hand the pixel to the VRAM master and wait for its ack;
 				// the depth goes into the buffer now, so the next triangle
 				// through this pixel is tested against it
