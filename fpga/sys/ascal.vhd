@@ -519,8 +519,12 @@ ARCHITECTURE rtl OF ascal IS
 	ATTRIBUTE ramstyle OF o_hfrac : SIGNAL IS "logic"; -- avoid blockram shift register
 
 	SIGNAL o_hacc,o_hacc_ini,o_hacc_next,o_vacc,o_vacc_next,o_vacc_ini : natural RANGE 0 TO 4*OHRESH-1;
-	SIGNAL o_hsv,o_vsv,o_dev,o_pev,o_end : unsigned(0 TO 11);
+	SIGNAL o_hsv,o_vsv,o_dev,o_end : unsigned(0 TO 11);
+	SIGNAL o_pev : unsigned(1 TO 11); -- border enable
 	SIGNAL o_hsp,o_vss : std_logic;
+	SIGNAL o_htotal_m1,o_vtotal_m1 : uint12 := 0;
+	SIGNAL o_pre3_vmin,o_pre2_vmin : std_logic := '1';
+	SIGNAL o_pevh,o_pevv : std_logic := '0';
 	SIGNAL o_vcarrym,o_prim : boolean;
 	SIGNAL o_read,o_read_pre : std_logic;
 	SIGNAL o_readlev,o_copylev : natural RANGE 0 TO 2;
@@ -1029,7 +1033,8 @@ ARCHITECTURE rtl OF ascal IS
 	SIGNAL o_poly_phase_a, o_poly_phase_a2, o_poly_phase_a3 : poly_phase_t;
 	SIGNAL o_poly_phase_b,o_poly_phase_b2,o_poly_phase_b3 : poly_phase_t;
 	SIGNAL o_v_poly_phase, o_v_poly_phase2, o_h_poly_phase, o_poly_phase, o_poly_phase1 : poly_phase_interp_t;
-	SIGNAL o_v_poly_pix, o_h_poly_pix, o_h_lum_pix, o_v_lum_pix : type_pix;
+	SIGNAL o_v_poly_pix, o_h_poly_pix : type_pix;
+	SIGNAL o_h_lum_q, o_v_lum_q : unsigned(7 DOWNTO 0);
 	SIGNAL o_poly_lum, o_poly_lum1 : unsigned(7 DOWNTO 0);
 	SIGNAL o_poly_lerp_ta, o_poly_lerp_tb : signed(9 DOWNTO 0);
 	SIGNAL o_h_poly_t,o_h_poly_t2,o_v_poly_t   : type_poly_t;
@@ -1883,6 +1888,8 @@ BEGIN
 			o_readdataack_sync<='0';
 			o_readdataack_sync2<='0';
 			o_readdataack<='0';
+			o_htotal_m1<=0;
+			o_vtotal_m1<=0;
 
 		ELSIF rising_edge(o_clk) THEN
 			------------------------------------------------------
@@ -1892,6 +1899,7 @@ BEGIN
 			o_run    <=run; -- <ASYNC> ?
 
 			o_htotal <=htotal; -- <ASYNC> ?
+			IF htotal=0 THEN o_htotal_m1<=0; ELSE o_htotal_m1<=htotal-1; END IF;
 			o_hsstart<=hsstart; -- <ASYNC> ?
 			o_hsend  <=hsend; -- <ASYNC> ?
 			o_hdisp  <=hdisp; -- <ASYNC> ?
@@ -1899,6 +1907,7 @@ BEGIN
 			o_hmax   <=hmax; -- <ASYNC> ?
 
 			o_vtotal <=vtotal; -- <ASYNC> ?
+			IF vtotal=0 THEN o_vtotal_m1<=0; ELSE o_vtotal_m1<=vtotal-1; END IF;
 			o_vsstart<=vsstart; -- <ASYNC> ?
 			o_vsend  <=vsend; -- <ASYNC> ?
 			o_vdisp  <=vdisp; -- <ASYNC> ?
@@ -2042,7 +2051,7 @@ BEGIN
 
 			-- Force preload 2 lines at top of screen
 			IF o_hsv(0)='1' AND o_hsv(1)='0' THEN
-				IF o_vcpt_pre3=o_vmin THEN
+				IF o_pre3_vmin='1' THEN
 					o_fload<=2;
 					o_bibu<='0';
 				END IF;
@@ -2089,7 +2098,7 @@ BEGIN
 						vcarry_v:=true;
 					END IF;
 
-					IF o_vcpt_pre2=o_vmin THEN
+					IF o_pre2_vmin='1' THEN
 						o_vacc     <=o_vacc_ini;
 						o_vacc_next<=o_vacc_ini + 2*o_ivsize;
 						o_vacpt <=x"001";
@@ -2411,10 +2420,10 @@ BEGIN
 			END IF;
 
 			IF o_v_poly_use_adaptive='1' THEN
-				o_poly_lum<=poly_lum(o_v_lum_pix);
+				o_poly_lum<=o_v_lum_q;
 				o_a_poly_addr<=o_v_poly_addr;
 			ELSIF o_h_poly_use_adaptive='1' THEN
-				o_poly_lum<=poly_lum(o_h_lum_pix);
+				o_poly_lum<=o_h_lum_q;
 				o_a_poly_addr<=to_integer(hfrac3_v);
 			END IF;
 
@@ -2686,9 +2695,9 @@ BEGIN
 			-- POLYPHASE -----------------------------------------
 			-- C2
 			IF o_hfrac(2)(o_hfrac(2)'left)='0' THEN
-				o_h_lum_pix<=o_hpix2;
+				o_h_lum_q<=poly_lum(o_hpix2);
 			ELSE
-				o_h_lum_pix<=o_hpix1;
+				o_h_lum_q<=poly_lum(o_hpix1);
 			END IF;
 
 			-- C3-C8 in PolyFetch
@@ -2771,12 +2780,15 @@ BEGIN
 	-----------------------------------------------------------------------------
 	-- Output video sweep
 	OSWEEP:PROCESS(o_clk) IS
+		VARIABLE vpre3_v,vpre2_v : uint12;
 	BEGIN
 		IF rising_edge(o_clk) THEN
 
 			IF o_ce='1' THEN
+				vpre3_v:=o_vcpt_pre3;
+				vpre2_v:=o_vcpt_pre2;
 				-- Output pixels count
-				IF o_hcpt+1<o_htotal THEN
+				IF o_hcpt<o_htotal_m1 THEN
 					o_hcpt<=(o_hcpt+1) MOD 4096;
 				ELSE
 					o_hcpt<=0;
@@ -2785,24 +2797,30 @@ BEGIN
 						o_vcpt_sync <= o_vcpt_sync+1;
 					END IF;
 
-					IF o_vcpt_pre3+1>=o_vtotal THEN
+					IF o_vcpt_pre3>=o_vtotal_m1 THEN
+						vpre3_v:=0;
 						o_vcpt_pre3<=0;
 					ELSIF o_vrr_sync2 THEN
+						vpre3_v:=o_vsstart;
 						o_vcpt_pre3<=o_vsstart;
 						o_sync<=false;
 					ELSE
+						vpre3_v:=(o_vcpt_pre3+1) MOD 4096;
 						o_vcpt_pre3<=(o_vcpt_pre3+1) MOD 4096;
 					END IF;
 
+					vpre2_v:=o_vcpt_pre3;
 					o_vcpt_pre2<=o_vcpt_pre3;
 					o_vcpt_pre<=o_vcpt_pre2;
 					o_vcpt<=o_vcpt_pre;
 				END IF;
+				o_pre3_vmin<=to_std_logic(vpre3_v=vmin);
+				o_pre2_vmin<=to_std_logic(vpre2_v=vmin);
 
 				o_end(0)<=to_std_logic(o_vcpt>=o_vdisp);
 				o_dev(0)<=to_std_logic(o_hcpt<o_hdisp AND o_vcpt<o_vdisp);
-				o_pev(0)<=to_std_logic(o_hcpt>=o_hmin AND o_hcpt<=o_hmax AND
-											  o_vcpt>=o_vmin AND o_vcpt<=o_vmax);
+				o_pevh<=to_std_logic(o_hcpt>=o_hmin AND o_hcpt<=o_hmax);
+				o_pevv<=to_std_logic(o_vcpt>=o_vmin AND o_vcpt<=o_vmax);
 				o_hsv(0)<=to_std_logic(o_hcpt>=o_hsstart AND o_hcpt<o_hsend);
 				o_vsv(0)<=to_std_logic((o_vcpt=o_vsstart AND o_hcpt>=o_hsstart) OR
 											  (o_vcpt>o_vsstart AND o_vcpt<o_vsend) OR
@@ -2812,7 +2830,8 @@ BEGIN
 				o_hsv(1 TO 11)<=o_hsv(0 TO 10);
 				o_vsv(1 TO 11)<=o_vsv(0 TO 10);
 				o_dev(1 TO 11)<=o_dev(0 TO 10);
-				o_pev(1 TO 11)<=o_pev(0 TO 10);
+				o_pev(1)<=o_pevh AND o_pevv;
+				o_pev(2 TO 11)<=o_pev(1 TO 10);
 				o_end(1 TO 11)<=o_end(0 TO 10);
 
 				IF o_run='0' THEN
@@ -2973,7 +2992,7 @@ BEGIN
 
 				-- POLYPHASE ---------------------------------------
 				-- C3 : Setup luminance
-				o_v_lum_pix<=o_vpix_inner(0);
+				o_v_lum_q<=poly_lum(o_vpix_inner(0));
 
 				-- C4-C9 in PolyFetch
 

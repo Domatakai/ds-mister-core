@@ -32,6 +32,7 @@ reg clk = 0;
 always #10 clk = ~clk; // 50 MHz
 
 reg reset = 1;
+reg d3_en = 1'b1;   // DISP3DCNT bit 0 from main_bus
 
 reg  [7:0] px = 8'hFF, py = 8'hFF;
 reg        on = 0;
@@ -194,6 +195,7 @@ renderer_2d dut (
 	.d3_bs_valid(d3_bs_valid),
 	.d3_bs_data(d3_bs_data),
 	.d3_present(1'b1),
+	.d3_enable(d3_en),
 	.bg_base(24'h000000),
 	.obj_base(24'h400000)
 );
@@ -375,7 +377,7 @@ initial begin
 	wr_reg(7'h08, 16'h0004); // BG0CNT: char base = 16 KB, 32x32, 4bpp
 	wr_reg(7'h10, 16'h0000); // BG0HOFS
 	wr_reg(7'h12, 16'h0000); // BG0VOFS
-	wr_reg(7'h60, 16'h0001); // DISP3DCNT: 3D layer on (priority = BG0CNT)
+	d3_en = 1'b1;            // DISP3DCNT: 3D layer on (priority = BG0CNT)
 
 	// ---- deep blanking: prefetch starts once blank_cnt saturates
 	// (~4100 cycles after reset) and takes ~2500 to render line 0
@@ -459,7 +461,7 @@ initial begin
 	wr_reg(7'h08, 16'h4084); // BG0: 64x32, 8bpp, char base 16 KB, screen base 0
 	wr_reg(7'h10, 16'h00E0); // BG0HOFS = 224 (28 tiles)
 	wr_reg(7'h12, 16'h0000); // BG0VOFS
-	wr_reg(7'h60, 16'h0000); // DISP3DCNT: layer off
+	d3_en = 1'b0;            // DISP3DCNT: layer off
 	pal[2] = 16'h03E0;       // 8bpp BG index 2: green
 	// tile 0 (char base 16 KB -> halfword 0x2000, 4 halfwords per row)
 	vram[16'h2000] = 16'h0101; // x0=1, x1=1

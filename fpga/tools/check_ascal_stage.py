@@ -19,20 +19,19 @@ The stage's port list also gains a second clock enable, `o_ce2`, which
 different clock. The bench drives the stage through `o_ce` and leaves that
 port out, so what it tests is the delay rather than the duplicate net.
 
-The same section carries a third change, the pixel counter: `o_hcpt` keeps
-its successor in `o_hcpt_nx` for the same reason, so the wrap test that also
-enables the vertical shift reads a flop. It too is built into this variant.
+The ladder patch used to carry a third change, the pixel-counter successor
+`o_hcpt_nx`. The shipped `ascal` now has its own registered wrap compare
+(`o_htotal_m1` and `o_vtotal_m1`) and registered minimum-line flags, so that
+hunk was dropped from the patch; the stage variant adds no counter logic.
+The old line-counter retime (`o_vcpt_nx`) was withdrawn and is not built
+here either. Neither touched a port.
 
-A line-counter retime was written, fitted and then withdrawn: `o_vcpt_pre3`
-keeping its successor in `o_vcpt_nx` cost 0.032 at seed 2 and 0.079 at seed 4,
-so this bench builds the stage without it. The ladder patch does carry the
-nx form, because the fitted tree has it as one rung among several; the filter
-below is what keeps it out of this variant. It touched no port either.
-
-The same section carries a second change, the `o_pev` decode: the border
-enable's four comparators ran in one clock, so they are split into an h half
-and a v half that register one clock earlier and are ANDed into the first
-position of the same eleven-stage shift. The taps keep their alignment by
+The shipped tree also splits the `o_pev` decode: the border enable's four
+comparators run as an h half and a v half that register one clock earlier
+and are ANDed into the first position of the same eleven-stage shift. That
+change is now in the head tree, not in the stage patch; the control
+mutation still edits `o_pevh` on the variant to prove the bench sees a
+border one pixel out. The taps keep their alignment by
 construction -- `o_pev(11)` is still the decode of the pixel that entered
 `o_clk` eleven clocks ago -- and the trace is what proves it: `brd` moves on
 every line of this bench, a 48-pixel border inside a 112-pixel line, so a

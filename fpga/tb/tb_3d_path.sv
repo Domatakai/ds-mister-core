@@ -47,6 +47,7 @@ reg clk = 0;
 always #10 clk = ~clk;   // 50 MHz
 
 reg reset = 1;
+reg d3_en = 1'b1;   // DISP3DCNT bit 0 from main_bus
 
 integer errors = 0;
 integer i, guard, prev_wr, stall, wr_base;
@@ -363,6 +364,7 @@ renderer_2d renderer_2d (
 	.d3_bs_valid(g3r_bs_valid),
 	.d3_bs_data(g3r_bs_data),
 	.d3_present(1'b1),
+	.d3_enable(d3_en),
 	.bg_base(24'h000000),
 	.obj_base(24'h400000)
 );
@@ -540,7 +542,7 @@ initial begin
 	wr_cnt(4'd0, 8'h83);
 	// engine A shows only the 3D layer (DISP3DCNT bit 0, priority = BG0CNT[1:0])
 	wr_reg(7'h00, 16'h0000);   // DISPCNT: nothing but the 3D layer
-	wr_reg(7'h60, 16'h0001);   // DISP3DCNT: enable 3D
+	d3_en = 1'b1;              // DISP3DCNT: enable 3D
 
 	// ---- submit one triangle: (0,0) (63.75,0) (0,47.75) ---------------
 	// viewport 256x192 maps 4.12 (-1,-1) to (0,0), so a 63x47 wedge sits in
@@ -783,7 +785,7 @@ initial begin
 	on = 1'b0;
 
 	// ---- turning the layer off takes the frame off the screen ----------
-	wr_reg(7'h60, 16'h0000);
+	d3_en = 1'b0;
 	repeat (4) @(posedge clk);
 	fetch(8'd0, 8'd5);
 	sample(8'd1, 8'd0, v);

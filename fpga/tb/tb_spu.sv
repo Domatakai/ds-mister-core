@@ -595,6 +595,47 @@ module tb_spu;
 		wr(16'h0508, 16'h0000);
 		stop(4'd0); settle();
 
+		// capture FIFO: eight PCM16 samples fill the 16-byte FIFO and
+		// flush one 32-bit word before the 32-byte buffer ends
+		mem[12'h588] = 16'hDEAD;
+		play(4'd0, cnt_v(2'd0, 2'd2, 1'b0, 7'd127, 2'd0, 7'd64),
+		     32'h0200_0070, 16'hFC00, 16'd0, 22'd4);
+		wait_clk(4200);
+		wr(ca(4'd1, 4'h8), 16'hFF00);
+		wr32(16'h0510, 32'h0200_0B00);
+		wr(16'h0514, 16'h0008);              // 32-byte buffer
+		wr(16'h0508, 16'h0084);              // PCM16, one-shot, mixer L
+		wait_clk(9000);
+		rd(16'h0508, v16);
+		check("capture: full FIFO flushes before the buffer ends",
+		      v16 === 16'h0084);
+		check("capture: full FIFO wrote its first four words",
+		      mem[12'h580] === 16'h2000 && mem[12'h581] === 16'h2000 &&
+		      mem[12'h586] === 16'h2000 && mem[12'h587] === 16'h2000 &&
+		      mem[12'h588] === 16'hDEAD);
+		wr(16'h0508, 16'h0000);
+		stop(4'd0); settle();
+
+		// PCM8 channel-source capture keeps the 16.8 fraction and rounds
+		// negative samples toward zero: -64 at volume 65 is -32.5 -> -32
+		mem[64] = 16'hC0C0; mem[65] = 16'hC0C0;
+		mem[66] = 16'hC0C0; mem[67] = 16'hC0C0;
+		play(4'd0, cnt_v(2'd0, 2'd2, 1'b0, 7'd65, 2'd0, 7'd64),
+		     32'h0200_0080, 16'hFC00, 16'd0, 22'd4);
+		wait_clk(4200);
+		wr(ca(4'd1, 4'h8), 16'hFF00);
+		wr32(16'h0510, 32'h0200_0B20);
+		wr(16'h0514, 16'h0001);
+		wr(16'h0508, 16'h008E);              // PCM8, one-shot, ch0
+		wait_clk(5500);
+		rd(16'h0508, v16);
+		check("capture: PCM8 channel source one-shot completes",
+		      v16 === 16'h000E);
+		check("capture: PCM8 rounds a negative fraction toward zero",
+		      mem[12'h590] === 16'hE0E0 && mem[12'h591] === 16'hE0E0);
+		wr(16'h0508, 16'h0000);
+		stop(4'd0); settle();
+
 		// capture event needs SOUNDCNT bit 15: with master off the
 		// unit stays busy and writes nothing
 		master(7'd127, 1'b0);

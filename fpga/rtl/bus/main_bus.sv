@@ -193,8 +193,10 @@ module main_bus (
 	output    [31:0] gx_data,
 	input     [31:0] gx_rdata,
 
-	// ---- 3D alpha test controls ----
-	output reg       d3d_alpha_en,   // DISP3DCNT (0x60) bit 2
+	// ---- 3D display controls (DISP3DCNT has one owner, here) ----
+	input            d3d_overflow,   // polygon/vertex RAM overflow -> bit 13
+	output           d3d_alpha_en,   // DISP3DCNT (0x60) bit 2
+	output           d3d_layer_en,   // DISP3DCNT (0x60) bit 0
 	output reg [4:0] d3d_alpha_ref,  // ALPHA_TEST_REF (0x340) bits 4:0
 
 	// ---- palette / OAM engine read ports (M2) ----
@@ -262,7 +264,11 @@ module main_bus (
 // write enable (its own byte select) and a registered read, so they infer as
 // M10K blocks and the four read bytes are concatenated. Read-during-write
 // behaviour is unchanged: old data, as before.
-reg [12:0] disp3dcnt_a = 13'h0000;   // DISP3DCNT bits 12:0 (bit 2 live)
+// DISP3DCNT bits 0-14 (GBATEK 4000060h). Bits 12-13 are sticky status
+// flags: hardware sets them, and software acknowledges by writing 1.
+reg [14:0] disp3dcnt_a = 15'h0000;
+assign d3d_alpha_en = disp3dcnt_a[2];
+assign d3d_layer_en = disp3dcnt_a[0];
 reg [7:0] wram_s0 [0:8191];        // 32 KB  @0x03000000, byte 0
 reg [7:0] wram_s1 [0:8191];        //                     byte 1
 reg [7:0] wram_s2 [0:8191];        //                     byte 2
@@ -765,7 +771,7 @@ always @(*) begin
 		16'h0204: rd_word = {16'h0000, exmemcnt};
 		16'h0304: rd_word = {16'h0000, powcnt1};
 		16'h0000: rd_word = {16'h0000, dispcnt_a};
-		16'h0060: rd_word = {16'h0000, 3'b000, disp3dcnt_a};
+		16'h0060: rd_word = {17'h00000, disp3dcnt_a};
 		16'h0340: rd_word = 32'h0000_0000;   // ALPHA_TEST_REF is W-only
 		16'h0004: rd_word = {16'h0000,
 		                     cpu9_sel ? dispstat9[15:3] : dispstat7[15:3],
@@ -1006,8 +1012,10 @@ always @(posedge clk) begin
 					case (io_addr)
 					16'h0000: dispcnt_a <= w_lane_lo;
 					16'h0060: begin
-						disp3dcnt_a  <= w_lane_lo[12:0];
-						d3d_alpha_en <= w_lane_lo[2];
+						disp3dcnt_a[11:0]  <= w_lane_lo[11:0];
+						disp3dcnt_a[12]    <= disp3dcnt_a[12] & ~w_lane_lo[12];
+						disp3dcnt_a[13]    <= disp3dcnt_a[13] & ~w_lane_lo[13];
+						disp3dcnt_a[14]    <= w_lane_lo[14];
 					end
 					16'h0340: d3d_alpha_ref <= w_lane_lo[4:0];
 					16'h0004: begin
@@ -1192,6 +1200,8 @@ always @(posedge clk) begin
 	default: state <= S_IDLE;
 	endcase
 
+	if (d3d_overflow) disp3dcnt_a[13] <= 1'b1;
+
 	if (reset) begin
 		state <= S_IDLE;
 		m9_active <= 0; m7_active <= 0; d9_active <= 0; d7_active <= 0;
@@ -1207,8 +1217,7 @@ always @(posedge clk) begin
 		pal_we <= 0; oam_we <= 0; pal2_we <= 0; oam2_we <= 0;
 		dispcnt_a   <= 0;
 		dispcnt_b   <= 0;
-		disp3dcnt_a   <= 0;
-		d3d_alpha_en  <= 0;
+		disp3dcnt_a   <= 15'h0000;
 		d3d_alpha_ref <= 0;
 		rumble_lvl  <= 0;
 		mot_cnt     <= 0;

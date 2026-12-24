@@ -681,6 +681,7 @@ engine_a engine_a (
 	.reset(reset),
 	.x(na_x), .y(na_y), .on(na_on), .rgb555(pix_top),
 	.reg_we(ea_we), .reg_addr(ea_addr), .reg_data(ea_data),
+	.d3_enable(d3d_layer_en),
 	.pal_addr(ea_pal_addr), .pal_data(ea_pal_data),
 	.oam_addr(ea_oam_addr), .oam_data(ea_oam_data),
 	.v_req(ea_v_req), .v_addr(ea_v_addr), .v_len(ea_v_len),
@@ -1316,7 +1317,9 @@ wire [14:0] gx_vtx_color;
 wire  [4:0] gx_vtx_alpha;
 wire  [1:0] gx_vtx_poly;
 wire        d3d_alpha_en;
+wire        d3d_layer_en;
 wire  [4:0] d3d_alpha_ref;
+wire        d3d_overflow;
 wire        gx_vtx_first;
 wire        gx_vtx_clip;
 
@@ -1528,7 +1531,9 @@ main_bus main_bus (
 	.spu_addr(spu_reg_addr),
 	.spu_wdata(spu_reg_wdata),
 	.spu_be(spu_reg_be),
+	.d3d_overflow(d3d_overflow),
 	.d3d_alpha_en(d3d_alpha_en),
+	.d3d_layer_en(d3d_layer_en),
 	.d3d_alpha_ref(d3d_alpha_ref),
 	.spu_rdata(spu_reg_rdata),
 	.dispcnt_a(dispcnt_a),
@@ -1585,7 +1590,8 @@ raster_engine raster_engine (
 	.px_valid(px3_valid),
 	.px_addr(px3_addr),
 	.px_rgb555(px3_rgb555),
-	.px_ready(px3_ready)
+	.px_ready(px3_ready),
+	.vtx_overflow(d3d_overflow)
 );
 `else
 	// 3D pipeline compiled out: the GXFIFO port reads as zero and the
@@ -1600,6 +1606,7 @@ raster_engine raster_engine (
 	assign gx_vtx_poly   = 2'd0;
 	assign gx_vtx_first  = 1'b0;
 	assign gx_vtx_clip   = 1'b0;
+	assign d3d_overflow  = 1'b0;
 	assign px3_valid     = 1'b0;
 	assign px3_addr      = 16'd0;
 	assign px3_rgb555    = 16'd0;

@@ -66,6 +66,7 @@ renderer_2d renderer (
 	.d3_bs_valid(1'b0),
 	.d3_bs_data(16'h0000),
 	.d3_present(1'b0),
+	.d3_enable(1'b0),
 	.bg_base(24'h200000),   // Engine B BG window
 	.obj_base(24'h600000)   // Engine B OBJ window
 );

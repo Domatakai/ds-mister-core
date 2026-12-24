@@ -332,6 +332,16 @@ function integer hits(input integer addr);
 	end
 endfunction
 
+function integer row_pixels(input integer y);
+	integer i, n;
+	begin
+		n = 0;
+		for (i = 0; i < cap_n && i < MAXPIX; i = i + 1)
+			if ((cap_addr[i] / 256) == y) n = n + 1;
+		row_pixels = n;
+	end
+endfunction
+
 function integer distinct;
 	integer i, j, n, dup;
 	begin
@@ -855,6 +865,37 @@ initial begin
 	vertz(158, 150, 0, 15'h7FFF, 2'd1);
 	settle();
 	check(cap_n > 0, "wireframe edges pass a reference below 31");
+
+	// shallow X-major edge: width 160 over 10 rows, so each edge row
+	// carries ceil(160/10)=16 pixels instead of one, and row 70 is not
+	// the top or bottom row.
+	clear_capture();
+	begin_list;
+	vertz(20, 60, 0, 15'h7FFF, 2'd0);
+	vertz(180, 70, 0, 15'h7FFF, 2'd0);
+	vertz(20, 80, 0, 15'h7FFF, 2'd0);
+	settle();
+	$display("  shallow wireframe row 70: %0d pixels", row_pixels(70));
+	check(row_pixels(70) >= 12 && row_pixels(70) <= 20,
+	      "an X-major edge draws ceil(|dx|/|dy|) pixels per row");
+	check(hits(70*256 + 100) == 0,
+	      "the shallow wireframe interior is dropped");
+
+	// a row clipped at the screen top is not the triangle's top row: only
+	// its two edges draw, while the real bottom row draws the full span.
+	clear_capture();
+	begin_list;
+	vertz(80, -10, 0, 15'h7FFF, 2'd0);
+	vertz(80, 60, 0, 15'h7FFF, 2'd0);
+	vertz(200, 60, 0, 15'h7FFF, 2'd0);
+	settle();
+	$display("  clipped wireframe row 0: %0d pixels, bottom row: %0d",
+	         row_pixels(0), row_pixels(59));
+	check(row_pixels(0) >= 2 && row_pixels(0) <= 5,
+	      "a screen-clipped row is not a wireframe top row");
+	check(hits(88) == 0, "the clipped row drops its interior");
+	check(row_pixels(59) > 100,
+	      "the triangle's own bottom row draws its full span");
 
 	clear_capture();
 	next_alpha = 5'd16;

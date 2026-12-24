@@ -53,16 +53,21 @@
 //   * Toon shading, edge marking, fog and blending — every covered pixel is
 //     written opaque; the alpha test is in (below), using the polygon alpha
 //     from POLYGON_ATTR and the ALPHA_TEST_REF / DISP3DCNT bit 2 controls.
-//   * Fog, edge marking and toon shading over more than a flat colour.
+//   * View-volume clipping of a triangle that straddles a clip edge.
 //
 // Alpha test: each vertex carries the polygon's 5-bit alpha from the
 // geometry engine (POLYGON_ATTR bits 16-20, latched at BEGIN_VTXS). A
 // covered pixel is drawn only when alpha is greater than the threshold:
 // ALPHA_TEST_REF when DISP3DCNT bit 2 is set, or zero otherwise. Alpha 0
-// is wireframe: the interior is transparent and only the edge pixels draw,
-// with the fixed alpha 31 GBATEK gives them, so a reference of 31 hides
-// even wireframes and a reference below 31 never hides their edges. The
-// test happens before the depth write, so a rejected pixel leaves the
+// is wireframe, using the melonDS/GBATEK span-edge rule: every covered
+// pixel of the triangle's actual top row (YTop) and bottom row
+// (YBottom-1) draws, and on other rows each span end draws a horizontal
+// run of edge pixels. A Y-major edge runs one pixel; an X-major edge runs
+// ceil(|dx|/|dy|) pixels, the horizontal shift per row. A row clipped at
+// the screen edge does not become a top/bottom row unless it is the
+// triangle's own YTop/YBottom-1. The fixed edge alpha is 31, so a
+// reference of 31 hides wireframes and any lower reference passes them.
+// The test happens before the depth write, so a rejected pixel leaves the
 // depth buffer alone.
 //
 // Frame clear: `frame` is the core's frame-start pulse. One pulse starts a
@@ -97,7 +102,8 @@ module raster_engine (
 	output reg       px_valid,
 	output reg [15:0] px_addr,      // linear pixel index (y*256+x)
 	output reg [15:0] px_rgb555,
-	input            px_ready
+	input            px_ready,
+	output           vtx_overflow   // a vertex arrived with the queue full
 );
 
 localparam [2:0] S_IDLE  = 3'd0,
@@ -130,6 +136,7 @@ reg  [2:0]  state = S_CLEAR;
 
 wire       vf_empty = (vf_cnt == 3'd0);
 wire       vf_full  = (vf_cnt == 3'd4);
+assign vtx_overflow = vtx_valid && vf_full;
 wire       vf_push  = vtx_valid && !vf_full;
 wire       vf_pop   = (state == S_IDLE) && !vf_empty;
 wire [119:0] vf_head = vfifo[vf_rd];
@@ -363,38 +370,68 @@ end
 wire signed [15:0] wdepth = wdda[19:4];
 wire               wpass  = (wdepth <= wbuf[paddr]);
 
-// wireframe edges: a covered pixel is on the edge when any of its four
-// neighbours is outside the triangle. The edge functions are linear, so a
-// one-pixel shift is one add on each of the three terms.
+// wireframe edges: melonDS span-edge rule. Row YTop and row YBottom-1
+// draw the whole span. Other rows draw the left/right span ends: a
+// Y-major edge is one pixel; an X-major edge is ceil(|dx|/|dy|) pixels,
+// the horizontal shift per row. The distance from a pixel centre to an
+// edge line is |e| / (4|dy|) pixels, so |e| < 4|dy|*edgeLen is the exact
+// run test. An edge only bounds rows between its own two vertex Y values;
+// a row clipped by the screen is not a top/bottom row unless it really is
+// YTop or YBottom-1.
 wire  [4:0]        alpha_thr = alpha_en ? alpha_ref : 5'd0;
 wire               wire_poly = (cur_alpha == 5'd0);
 wire  [4:0]        eff_alpha = wire_poly ? 5'd31 : cur_alpha;
 wire               apass     = (eff_alpha > alpha_thr);
-wire               posarea   = (area > 32'sd0);
-function cov_edges;
-	input signed [27:0] f0, f1, f2;
+
+function [15:0] abs16;
+	input signed [15:0] v;
 	begin
-		if (posarea) cov_edges = (f0 >= 0) && (f1 >= 0) && (f2 >= 0);
-		else         cov_edges = (f0 <= 0) && (f1 <= 0) && (f2 <= 0);
+		abs16 = v[15] ? -v : v;
 	end
 endfunction
-wire signed [27:0] e0_xp = e0 - ($signed(edge_ab_y) <<< 1);
-wire signed [27:0] e1_xp = e1 - ($signed(edge_bc_y) <<< 1);
-wire signed [27:0] e2_xp = e2 - ($signed(edge_ca_y) <<< 1);
-wire signed [27:0] e0_xm = e0 + ($signed(edge_ab_y) <<< 1);
-wire signed [27:0] e1_xm = e1 + ($signed(edge_bc_y) <<< 1);
-wire signed [27:0] e2_xm = e2 + ($signed(edge_ca_y) <<< 1);
-wire signed [27:0] e0_yp = e0 + ($signed(edge_ab_x) <<< 1);
-wire signed [27:0] e1_yp = e1 + ($signed(edge_bc_x) <<< 1);
-wire signed [27:0] e2_yp = e2 + ($signed(edge_ca_x) <<< 1);
-wire signed [27:0] e0_ym = e0 - ($signed(edge_ab_x) <<< 1);
-wire signed [27:0] e1_ym = e1 - ($signed(edge_bc_x) <<< 1);
-wire signed [27:0] e2_ym = e2 - ($signed(edge_ca_x) <<< 1);
-wire nxp = cov_edges(e0_xp, e1_xp, e2_xp);
-wire nxm = cov_edges(e0_xm, e1_xm, e2_xm);
-wire nyp = cov_edges(e0_yp, e1_yp, e2_yp);
-wire nym = cov_edges(e0_ym, e1_ym, e2_ym);
-wire edge_px = covered && !(nxp && nxm && nyp && nym);
+function [15:0] wf_len;
+	input [15:0] adx, ady;
+	begin
+		if (ady == 16'd0) wf_len = 16'd0;
+		else if (adx <= ady) wf_len = 16'd1;
+		else wf_len = (adx + ady - 16'd1) / ady;
+	end
+endfunction
+wire signed [15:0] ab_dx = bx - ax;
+wire signed [15:0] ab_dy = by - ay;
+wire signed [15:0] bc_dx = cx - bx;
+wire signed [15:0] bc_dy = cy - by;
+wire signed [15:0] ca_dx = ax - cx;
+wire signed [15:0] ca_dy = ay - cy;
+wire [15:0] ab_ax = abs16(ab_dx), ab_ay = abs16(ab_dy);
+wire [15:0] bc_ax = abs16(bc_dx), bc_ay = abs16(bc_dy);
+wire [15:0] ca_ax = abs16(ca_dx), ca_ay = abs16(ca_dy);
+wire [15:0] ab_len = wf_len(ab_ax, ab_ay);
+wire [15:0] bc_len = wf_len(bc_ax, bc_ay);
+wire [15:0] ca_len = wf_len(ca_ax, ca_ay);
+wire [27:0] ab_thr = ({12'd0, ab_ay} * {12'd0, ab_len}) <<< 2;
+wire [27:0] bc_thr = ({12'd0, bc_ay} * {12'd0, bc_len}) <<< 2;
+wire [27:0] ca_thr = ({12'd0, ca_ay} * {12'd0, ca_len}) <<< 2;
+wire signed [27:0] e0_abs = (e0 < 0) ? -e0 : e0;
+wire signed [27:0] e1_abs = (e1 < 0) ? -e1 : e1;
+wire signed [27:0] e2_abs = (e2 < 0) ? -e2 : e2;
+wire [15:0] ab_y0 = (ay < by) ? ay : by;
+wire [15:0] ab_y1 = (ay > by) ? ay : by;
+wire [15:0] bc_y0 = (by < cy) ? by : cy;
+wire [15:0] bc_y1 = (by > cy) ? by : cy;
+wire [15:0] ca_y0 = (cy < ay) ? cy : ay;
+wire [15:0] ca_y1 = (cy > ay) ? cy : ay;
+wire ab_active = (py >= $signed(ab_y0)) && (py < $signed(ab_y1));
+wire bc_active = (py >= $signed(bc_y0)) && (py < $signed(bc_y1));
+wire ca_active = (py >= $signed(ca_y0)) && (py < $signed(ca_y1));
+wire on_ab = ab_active && (ab_dy != 16'sd0) &&
+             (e0_abs < $signed(ab_thr));
+wire on_bc = bc_active && (bc_dy != 16'sd0) &&
+             (e1_abs < $signed(bc_thr));
+wire on_ca = ca_active && (ca_dy != 16'sd0) &&
+             (e2_abs < $signed(ca_thr));
+wire wf_tb = (py == min_y) || (py == (max_y - 16'sd1));
+wire edge_px = covered && (wf_tb || on_ab || on_bc || on_ca);
 wire draw_px = wire_poly ? edge_px : covered;
 
 // one step per pixel; a row wrap returns to the row start plus one step

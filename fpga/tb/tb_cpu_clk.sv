@@ -226,6 +226,7 @@ main_bus dut (
 	.cheat_patch(16'd0), .cheat_patch_hi_en(1'b0), .cheat_patch_hi(16'd0),
 	.cheat_hit(1'b0), .cheat_ready(1'b1),
 	.gx_we(), .gx_addr(), .gx_data(), .gx_rdata(32'h0100_0000),
+	.d3d_overflow(1'b0),
 	.midi_wr(), .midi_rd(),
 	.midi_addr(), .midi_wdata(), .midi_rdata(16'd0),
 	.spu_acc(), .spu_we(), .spu_addr(), .spu_wdata(), .spu_rdata(16'd0),

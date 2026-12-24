@@ -29,10 +29,17 @@ is written down rather than left to be discovered:
   the polygon's alpha is above `ALPHA_TEST_REF` (`DISP3DCNT` bit 2 set) or
   above zero (bit clear). Alpha zero is wireframe: the interior is dropped
   and the edge pixels draw with the fixed alpha 31, so a reference of 31
-  hides them too. `ALPHA_TEST_REF` is write-only and reads zero;
-  `DISP3DCNT` reads back bits 12:0 (bits 13-14 are not modelled).
-  Wireframe draws each triangle's boundary pixels, so a quad's diagonal
-  also draws; the hardware line rasteriser is not exact. Missing: affine BG
+  hides them too. The edge set uses the GBATEK/melonDS span-edge rule:
+  the triangle's own top and bottom rows draw as full spans, and other
+  spans end in a horizontal run: one pixel on a Y-major edge and
+  `ceil(|dx|/|dy|)` pixels on an X-major edge; a screen-clipped row is not
+  a top or bottom row unless it is the triangle's own. A quad's diagonal
+  draws; this is GBATEK's line rule, not the hardware line rasteriser.
+  `ALPHA_TEST_REF` is write-only and reads zero; `DISP3DCNT` (0x4000060)
+  has one owner and stores bits 0-14. Bits 12 and 13 are sticky status and
+  clear when written with 1; bit 13 sets on geometry RAM overflow; bit 14
+  is a plain control bit; bit 0 enables the 3D layer; bit 2 enables the
+  alpha test, as GBATEK specifies. Missing: affine BG
   (`BG2`/`BG3` in mode 1),
   bitmap BG modes (`3`-`5`), affine and bitmap OBJ, mosaic and blending;
   fog, edge marking, toon shading, textures, lighting, matrix
@@ -50,10 +57,12 @@ is written down rather than left to be discovered:
   channel 3's; a unit writes PCM16 halfwords or PCM8 bytes to the DAD/LEN
   buffer in main RAM, loops or stops (clearing bit 7), and takes its
   source from the mixer (either side, clamped) or channel 0/2 pre-pan,
-  with the hardware addition mode and its overflow behaviour. A capture
-  pass scans the sixteen mixer outputs one per clock after a tick; one
-  pending event per unit merges ticks that arrive before the scan starts,
-  and there is no sample FIFO or fractional 20.8 mixer. Capture events
+  with the hardware addition mode and its overflow behaviour. The channel
+  path carries 16.8 fractional precision and the mixer clamps its 20.8-bit
+  sum to 16.8, so capture has the fractional sample bits GBATEK describes.
+  A 16-byte FIFO per unit buffers samples and drains four-byte words as two
+  halfword bus writes when full or at the buffer end; a tick that arrives
+  with the FIFO full is dropped. Capture events
   need `SOUNDCNT` bit 15 set. The erase
   row runs the chip's own SPI commands: WREN plus chip erase (60h) for
   FLASH, and WREN plus page WR of `FFh` with WIP waits for EEPROM/FRAM.
@@ -185,14 +194,22 @@ drops a pixel unless the polygon's alpha is above `ALPHA_TEST_REF`
 (`0x4000340` bits 4:0, write-only); with it clear the threshold is zero.
 Alpha zero is wireframe: the interior is transparent and the edge pixels
 draw with the fixed alpha 31 GBATEK gives them, so a reference of 31
-hides them too. The edge set is each triangle's uncovered boundary pixels
-(4-neighbour), so a quad's diagonal edge also draws; the hardware line
-rasteriser is not exact. `DISP3DCNT` reads back bits 12:0; bits 13-14
-are not modelled and `ALPHA_TEST_REF` reads zero (`0x340` is W-only).
+hides them too. The edge set follows the melonDS/GBATEK span-edge rule:
+the triangle's own top row and bottom row (YBottom-1) draw as full spans;
+on other rows each span end draws a horizontal run, one pixel on a
+Y-major edge and `ceil(|dx|/|dy|)` pixels on an X-major edge. A row
+clipped at the screen edge is not a top or bottom row unless it is the
+triangle's own YTop/YBottom-1. A quad's diagonal edge therefore draws;
+this matches GBATEK's line rule, not every hardware line detail.
+`DISP3DCNT` has one owner in `main_bus` and stores bits 0-14: bits 12 and
+13 are sticky status cleared by writing 1, bit 13 sets on geometry RAM
+overflow, bit 14 is writable, bit 0 drives `d3d_layer_en` and bit 2 drives
+the alpha test. `ALPHA_TEST_REF` reads zero (`0x340` is W-only).
 `tb_geometry_engine` checks the latching and the per-vertex value;
 `tb_raster_engine` checks the threshold with equal alpha rejected, one
-step above accepted, the wireframe edges and the reference-31 case;
-`tb_main_bus` checks the register reads.
+step above accepted, the exact wireframe edges (including shallow X-major
+and clipped rows) and the reference-31 case; `tb_main_bus` checks the
+DISP3DCNT read, sticky clear and overflow behaviour.
 
 Both CPUs are real cores. `arm9_core` (ARM946E-S) and `arm7_core`
 (ARM7TDMI) fetch, decode and execute through their own masters on that
@@ -481,8 +498,9 @@ quarter of a nanosecond wherever the fitter moves logic, not where the logic
 is. Timing the domain's worst path says the same thing in more detail: it is
 `ascal`'s interpolator (`o_shift[17]` -> `o_hpixs.b[1]`, 5 ns of it
 interconnect), and the two red trees fail on different paths inside it. The
-shipped tree's own seeds span 0.564 ns -- -0.526 at seed 2, +0.038 at 4,
--0.066 at 5 -- so which seed was fitted decides whether it passes. Aiming at
+pre-strict shipped tree's own seeds spanned 0.564 ns -- -0.526 at seed 2,
++0.038 at 4, -0.066 at 5 -- so which seed was fitted decided whether it
+passed. Aiming at
 the enable that fanout comes from does not help: a behaviour-identical second
 copy of the bit, gating only the interpolator, fits at -0.068, 0.106 ns worse,
 with the same shadowmask path still first. The cap itself is one constant in
@@ -691,16 +709,23 @@ Capture has its real register block at `0x4000508`..`0x400051F`:
 bit 7, bit 7 start/busy and clearing itself at the end of a one-shot), DAD
 `0x4000510`/`0x4000518` (bits 26:2, readable) and write-only LEN
 `0x4000514`/`0x400051C` in words (minimum one). Capture 0 samples on
-channel 1's timer tick and capture 1 on channel 3's. Each tick writes one
-PCM16 halfword or one PCM8 byte (rounded toward zero when bit 7 is clear)
-to the DAD buffer through the SPU's `mem_arbiter` master; the buffer is
-LEN*4 bytes, loops from the start or stops and clears bit 7 when one-shot.
-The source is the mixer (left/right clamped, or channel-source bit1=1:
-channel 0 for unit 0 and channel 2 for unit 1 pre-pan), with the hardware
-addition mode and its overflow quirks. Unused addresses `0x50A`..`0x50F`
-read zero. `tb_spu` checks the reset values, the masks, byte writes, PCM16
-and PCM8 writes, one-shot completion, unit 1 channel source, repeat
-wrapping and the master-enable gate, plus the unused addresses.
+channel 1's timer tick and capture 1 on channel 3's. Each tick appends one
+PCM16 halfword or one PCM8 byte to the FIFO; PCM8 rounds toward zero when
+the fractional MSB is set (positive down, negative up), as GBATEK's sound
+notes specify. The FIFO writes words to the DAD buffer through the SPU's
+`mem_arbiter` master; the buffer is LEN*4 bytes, loops from the start or
+stops and clears bit 7 when one-shot.
+The source is the mixer (left/right clamped, 20.8 fractional, or
+channel-source bit1=1: channel 0 for unit 0 and channel 2 for unit 1
+pre-pan at 16.8), with the hardware addition mode and its overflow quirks.
+A 16-byte FIFO per unit buffers samples in four-byte words, drained as two
+halfword bus writes when full or at the buffer end; ticks arriving with the
+FIFO full are dropped. Unused
+addresses `0x50A`..`0x50F` read zero. `tb_spu` checks the reset values,
+the masks, byte writes, PCM16 and PCM8 writes, PCM8 rounding of negative
+fractional samples, FIFO-full flush, one-shot completion, unit 1 channel
+source, repeat wrapping and the master-enable gate, plus the unused
+addresses.
 
 **Still missing:** wifi, NAND saves, the rest of the 2D renderer (affine BG,
 bitmap BG modes, affine/bitmap OBJ, mosaic, blending), and the 3D
@@ -1315,10 +1340,13 @@ the fit, so the rule is:
   the check; a tree whose second seed is red passes with the exception
   printed, so the state of the release is on every run rather than in memory.
 
-The shipped tree does not meet the rule yet: it is green at seed 4 (+0.038)
-and red at seed 2 (-0.526), so the current release stands as a recorded
-exception, not as a passing pair, until a tree reads green at both. The nearest
-miss is ascal's output stage, now fitted at four seeds: green at 1, 4 and 5
+The current strict tree (`939c1dae0ca4`) is red at both seeds: seed 4 reads
+`pll_hdmi` -0.288 and seed 2 -0.094, so the release stands as a recorded
+exception, not as a passing pair (AREA.md, *Strict 1:1 rewrite: capture,
+wireframe and ascal timing*). The paragraphs below
+record the earlier ladder hunt, and they use "shipped tree" for the
+pre-strict tree (`dca8d3291a78`). The nearest miss was ascal's output stage,
+fitted at four seeds: green at 1, 4 and 5
 (+0.215, +0.092, +0.046), red at 2 by 0.032 (AREA.md, *An output stage in
 `ascal`*). It still fails the pair, so it waited in what is now
 `fpga/docs/ladder.patch` (*The ladder, saved* in AREA.md), like the
@@ -1344,17 +1372,19 @@ failing endpoint in the hundred paths asked for -- for 1,300 more ALMs
 (AREA.md, *The OSD compare, registered*). Seed 2 is fitted now and green
 too -- +0.145, TNS 0.000, no failing endpoint -- so the tree carrying the
 cut is the first in the ledger to meet the pair (AREA.md, *The OSD cut at
-seed 2*). That tree is `docs/ladder.patch` now: applied to `HEAD` it
-rebuilds `a800a794a79f`, the id both fits carry, so the pair is
-reproducible instead of two build directories nobody can check out, and
-`docs/line-collector.patch` and `docs/precise-snoop.patch` are retired
-with it (AREA.md, *The ladder, saved*). Both fits ran at four processors
+seed 2*). That tree was `docs/ladder.patch` then: applied to `HEAD` it rebuilt
+`a800a794a79f`, the id both fits carry, so the pair was reproducible
+instead of two build directories nobody can check out, and
+`docs/line-collector.patch` and `docs/precise-snoop.patch` were retired
+with it (AREA.md, *The ladder, saved*). The patch has since changed:
+the strict tree took the border split into `ascal.vhd`, and the current
+patch no longer rebuilds that historical id. Both fits ran at four processors
 where the release setting is `ALL`, and four attempts at that setting
 have been killed by the guard, none of them past analysis, so the pair
-is the ladder's evidence and not a release row. The shipped tree has the same
-control now: `HEAD` at four processors reproduces `nds-hdr-s4` and
+is the ladder's evidence and not a release row. The pre-strict shipped tree
+had the same control: `HEAD` at four processors reproduced `nds-hdr-s4` and
 `nds-ship-s2` column for column at both seeds, +0.038 and -0.526, so the
-count buys runtime rather than a different fit (AREA.md, *The control*).
+count bought runtime rather than a different fit (AREA.md, *The control*).
 The ladder's own price splits at seed 4: `ascal`'s stage with one enable
 reads -0.398 and 45 failing endpoints, with the duplicated enable +0.139
 and none, and that tree is green at seed 2 as well (+0.169) without the
@@ -1865,10 +1895,10 @@ records, 01:14:57 in the release run through `build.bat`, on 5:39:59
 and 3:52:27 of CPU (`NUM_PARALLEL_PROCESSORS ALL` is set). A
 build with the ten macros above and `PLACEMENT_EFFORT_MULTIPLIER 8.0` at
 seed 4, the seed `NDS.qsf` holds, fits: the last full compile of this
-tree reports **4,188 of 4,191 LABs**, 39,943 ALMs, `emu` setup -5.328,
-hold +0.250 and a 4,142,076-byte `NDS.rbf`, with no fitter or assembler
-error; `pll_hdmi` misses by 0.194 ns. The seed 2 confirmation uses
-4,183 LABs, 39,970 ALMs and misses `pll_hdmi` by 0.483 ns. The
+tree reports **4,147 of 4,191 LABs**, 38,763 ALMs, `emu` setup -6.242,
+hold +0.257 and a 4,142,812-byte `NDS.rbf`, with no fitter or assembler
+error; `pll_hdmi` misses by 0.288 ns. The seed 2 confirmation uses
+4,143 LABs, 38,854 ALMs and misses `pll_hdmi` by 0.094 ns. The
 2026-11-09 release run of the
 same settings recorded 4,138 LABs, a 3,783,032-byte `NDS.rbf`, 18 fitter
 warnings,
@@ -2090,10 +2120,10 @@ the BIOS vectors and bypasses the SWI HLE bank; the 256 KB firmware image
 (F5) lives in spare DDR3 and the SPI flash serves it across
 `00000h..3FFFFh`, with writes remaining volatile. The BIOS ROM block costs
 32 M10K blocks (262,144 block memory bits). With the firmware storage
-block the fit uses 4,188 of 4,191 LABs at seed 4 and 4,183 at seed 2:
-39,943 ALMs, 38,078 registers and a 4,142,076-byte `NDS.rbf` at seed
-4, and 39,970 ALMs, 38,051 registers and 4,156,568 bytes at seed 2.
-Both seeds miss `pll_hdmi` (-0.194 ns at seed 4 and -0.483 ns at seed
+block the fit uses 4,147 of 4,191 LABs at seed 4 and 4,143 at seed 2:
+38,763 ALMs, 36,853 registers and a 4,142,812-byte `NDS.rbf` at seed
+4, and 38,854 ALMs, 36,945 registers and 4,135,056 bytes at seed 2.
+Both seeds miss `pll_hdmi` (-0.288 ns at seed 4 and -0.094 ns at seed
 2) and `emu` remains red; `AREA.md` records the tree and the
 seed-policy exception. Real-BIOS boot is not hardware-validated yet.
 With a USB-Blaster attached, `jtag.cdf` (generated at compile time) can
@@ -3065,15 +3095,18 @@ every gapped variant sits a handful of samples above its plain one
 
 (AREA.md, *The ellipse suite, both geometries*).
 
-The same hunks carry a second register, outside VSCAL and aimed at another
-path. `o_pev` is the border enable: four 12-bit comparators — `o_hcpt`
-against `o_hmin`/`o_hmax`, `o_vcpt` against `o_vmin`/`o_vmax` — ANDed into
-the first position of an eleven-stage shift. The fit that added the OSD
-input register put three of its eight worst `pll_hdmi` paths on that compare,
-the worst at -0.793 (`o_hcpt[11]` -> `o_pev[0]`), so the compare is split in
-two: each axis registers its own half one clock earlier and the first shift
-position ANDs them. `o_pev(11)` comes out unchanged — it is still the decode
-of the pixel that entered eleven clocks ago — and the bench is what says so.
+The ladder's ascal work also carried a second register, outside VSCAL and
+aimed at another path. `o_pev` is the border enable: four 12-bit
+comparators — `o_hcpt` against `o_hmin`/`o_hmax`, `o_vcpt` against
+`o_vmin`/`o_vmax` — ANDed into the first position of an eleven-stage
+shift. The fit that added the OSD input register put three of its eight
+worst `pll_hdmi` paths on that compare, the worst at -0.793
+(`o_hcpt[11]` -> `o_pev[0]`), so the compare was split in two: each axis
+registers its own half one clock earlier and the first shift position ANDs
+them. `o_pev(11)` comes out unchanged — it is still the decode of the pixel
+that entered eleven clocks ago — and the bench is what says so. That split
+is now in the shipped `ascal.vhd`, not in `docs/ladder.patch`; the stage
+check still drives the border control through `o_pevh`.
 `brd` moves on every traced line, 48 border pixels inside a 112-pixel line,
 so a border one pixel out of place fails the same comparison the stage
 passes; the tool refuses a run whose `brd` never moves, for the reason it
@@ -3087,12 +3120,14 @@ line-advance enable -- the horizontal counter, not the border decode. So the
 seed-4 fit names the next target instead of confirming the last one, which is
 the whole reason the policy asks for two.
 
-The same section carries a successor register for the line counter. Four
+The ladder also tried a successor register for the line counter. Four
 paths at -0.177 to -0.182 in the fit before that one were `o_vcpt_pre3`'s own
 carry -- `+1`, the wrap compare against `o_vtotal` and the reload all on one
-clock -- so the counter keeps its successor in `o_vcpt_nx` and the wrap test
-reads that flop instead of the end of the adder. The bench builds it into
-the same variant and all five steps still pass. The fit does not get the seed
+clock -- so that tree kept its successor in `o_vcpt_nx` and the wrap test
+read that flop instead of the end of the adder. The bench built it into the
+same variant and all five steps passed. Neither counter successor is in the
+shipped tree or in the current `docs/ladder.patch`; the shipped ascal
+registers the wrap compares instead. That fit did not get the seed
 back: 4,188 LABs, `emu` -5.841, `pll_hdmi` -0.214, 0.032 worse than the tree
 it was added to, with `o_vcpt_pre2` into `o_state.sREAD` now owning seven of
 the eight worst paths. At seed 4 the same tree reads -0.293, and that seed
@@ -3117,8 +3152,9 @@ against it. Seed 2 is the confirmation and seed 4 is the release.
 
 The vertical counter's successor register is out. It cost 0.032 at seed 2
 and 0.166 at seed 4, so `fpga/docs/line-collector.patch` carried the pixel
-counter's retime alone, and the +0.170 above belongs to a tree the patch
-no longer builds -- it has not been refitted without the counter. AREA.md
+counter's retime alone, and the +0.170 above belonged to a tree that patch
+no longer built. That patch is retired, and the current `docs/ladder.patch`
+carries no counter successor at all. AREA.md
 examines the ladder that produced these rungs: two of its steps sit
 inside the seed spread, one removed the path it was aimed at and still
 lost slack, and the spread between two fits of one tree reads 0.055 and

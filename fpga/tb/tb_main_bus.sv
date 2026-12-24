@@ -108,6 +108,7 @@ wire [9:0]  gx_addr;
 wire [31:0] gx_data;
 reg  [31:0] gx_rdata = 32'h0100_0000;
 reg         gx_hit = 0;
+reg         d3d_overflow = 1'b0;
 reg  [9:0]  gx_seen_addr = 10'd0;
 reg  [31:0] gx_seen_data = 32'd0;
 
@@ -212,6 +213,7 @@ main_bus dut (
 	.cheat_chk_word(cheat_chk_word), .cheat_patch(cheat_patch),
 	.cheat_patch_hi_en(cheat_patch_hi_en), .cheat_patch_hi(cheat_patch_hi),
 	.gx_we(gx_we), .gx_addr(gx_addr), .gx_data(gx_data), .gx_rdata(gx_rdata),
+	.d3d_overflow(d3d_overflow),
 	.cheat_hit(cheat_hit), .cheat_ready(cheat_ready),
 	.midi_wr(midi_wr), .midi_rd(midi_rd),
 	.midi_addr(midi_addr), .midi_wdata(midi_wdata), .midi_rdata(midi_rdata),
@@ -1110,11 +1112,26 @@ initial begin
 	//--------------------------------------------------------------
 	// DISP3DCNT and ALPHA_TEST_REF decode
 	//--------------------------------------------------------------
-	m7_write(32'h0400_0060, 32'h0000_1004, 4'hF);
+	m7_write(32'h0400_0060, 32'h0000_4005, 4'hF);
 	m7_read(32'h0400_0060, r1);
-	check("DISP3DCNT reads back its written value", r1 === 32'h0000_1004);
+	check("DISP3DCNT reads back bits 14:0", r1 === 32'h0000_4005);
 	check("DISP3DCNT bit 2 enables the alpha test",
 	      dut.d3d_alpha_en === 1'b1);
+	check("DISP3DCNT bit 0 enables the 3D layer",
+	      dut.d3d_layer_en === 1'b1);
+	// bits 12-13 are sticky status flags: a set pulse arms bit 13, a write
+	// of 0 keeps it, and a write of 1 acknowledges (clears) it
+	@(negedge clk); d3d_overflow = 1'b1;
+	@(negedge clk); d3d_overflow = 1'b0;
+	m7_read(32'h0400_0060, r1);
+	check("DISP3DCNT bit 13 latches an overflow", r1 === 32'h0000_6005);
+	m7_write(32'h0400_0060, 32'h0000_0000, 4'hF);
+	m7_read(32'h0400_0060, r1);
+	check("DISP3DCNT keeps bit 13 until it is acknowledged",
+	      r1 === 32'h0000_2000);
+	m7_write(32'h0400_0060, 32'h0000_2000, 4'hF);
+	m7_read(32'h0400_0060, r1);
+	check("DISP3DCNT writing 1 to bit 13 clears it", r1 === 32'h0000_0000);
 	m7_write(32'h0400_0340, 32'h0000_0015, 4'hF);
 	m7_read(32'h0400_0340, r1);
 	check("ALPHA_TEST_REF is write-only",

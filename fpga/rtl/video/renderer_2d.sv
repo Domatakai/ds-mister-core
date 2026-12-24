@@ -21,7 +21,8 @@
 //     cycle it arrives) and commits every opaque one (bit 15 set) through
 //     the same priority resolver, using BG0CNT's priority for the layer
 //     (GBATEK) and DISP3DCNT bit 0 as the layer enable (0x04000060, byte
-//     offset 0x60 of engine A).
+//     offset 0x60 of engine A; main_bus owns the whole register, including
+//     the sticky status bits 12-13 and bit 14).
 //
 // Bandwidth, measured in tb_3d_path through the real chain (this module ->
 // vram_arbiter -> mem_arbiter -> sdram_ctrl): 322 clocks per line
@@ -104,6 +105,7 @@ module renderer_2d (
 	input            d3_bs_valid,
 	input     [15:0] d3_bs_data,
 	input            d3_present,   // 1 = this engine owns the 3D layer
+	input            d3_enable,    // DISP3DCNT bit 0 from main_bus
 
 	// BG/OBJ window bases (GBATEK): A BG 0x000000, A OBJ 0x400000,
 	// B BG 0x200000, B OBJ 0x600000
@@ -120,7 +122,6 @@ localparam [1:0] KIND_BD  = 2'd0,  // backdrop (lowest)
 // Registers (byte offsets follow the DS IO map)
 //------------------------------------------------------------------
 reg [15:0] dispcnt = 0;
-reg [15:0] disp3dcnt = 0;   // 0x40 -> DISP3DCNT (bit 0 enables the layer)
 
 // DS palette and 3D frame words are BGR555: bits 0-4 red, 5-9 green,
 // 10-14 blue. The composer and colour profiles work in RGB555, so each
@@ -160,13 +161,11 @@ always @(posedge clk) begin
 		7'h1A: bgvofs[2] <= reg_data[9:0];
 		7'h1C: bghofs[3] <= reg_data[9:0];
 		7'h1E: bgvofs[3] <= reg_data[9:0];
-		7'h60: disp3dcnt <= reg_data;
 		default: ;
 		endcase
 	end
 	if (reset) begin
 		dispcnt   <= 16'd0;
-		disp3dcnt <= 16'd0;
 	end
 end
 
@@ -180,9 +179,10 @@ end
 wire [1:0] mode   = dispcnt[1:0];
 wire       obj_en = dispcnt[12];
 
-// 3D layer: present only in engine A, switched by DISP3DCNT bit 0, and
-// taking its priority from BG0CNT (GBATEK: the 3D layer is "BG0").
-wire       d3_on   = d3_present && disp3dcnt[0] && !dispcnt[7];
+// 3D layer: present only in engine A, switched by DISP3DCNT bit 0 (which
+// main_bus owns and passes on), and taking its priority from BG0CNT
+// (GBATEK: the 3D layer is "BG0").
+wire       d3_on   = d3_present && d3_enable && !dispcnt[7];
 wire [1:0] d3_prio = bgcnt[0][1:0];
 
 function automatic bg_enabled;

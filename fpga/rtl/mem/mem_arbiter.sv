@@ -4,13 +4,14 @@
 //   master A: main_bus RAM window  (CPU main RAM, round-robin server)
 //   master B: cart_slot save path (SRAM/EEPROM/Flash, M4)
 //   master C: vram_arbiter         (2D engines + CPU VRAM, M2)
-//   master D: spu sample fetch     (one halfword per channel sample, M4)
+//   master D: spu                   (sample fetch and capture FIFO writes)
 //
 // Priority: save > VRAM > bus window > SPU. Saves are tiny, latency-
 // sensitive bursts that must never be starved; VRAM traffic is periodic
 // per-scanline fetch bursts from the engines that would glitch the picture
 // if starved; CPU main-RAM traffic tolerates extra cycles. The SPU comes
-// last because a sample fetch has a whole sample period of slack — a whole
+// last because a sample fetch or capture write has a sample period of slack
+// — a whole
 // 32 kHz period is ~1500 clocks, while even a 64-beat VRAM burst only
 // occupies the controller for ~73 — and the masters ahead of it release
 // the port between transactions, so a held SPU request wins the first free

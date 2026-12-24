@@ -5756,8 +5756,16 @@ re-fitting their trees, which is the honest state of the column: twenty-three
 verified, five unverifiable.
 ### The ladder, saved, and two patches retired (2026-12-04)
 
+**Update (2026-12-24).** The shipped `ascal.vhd` now contains the border
+split and registered wrap compares (`o_htotal_m1`, `o_vtotal_m1`), and it
+no longer has the counter-successor registers. `docs/ladder.patch` lost
+its `o_hcpt_nx`/`o_vcpt_nx` and border-split hunks to match. The patch
+applies to the current `ascal.vhd` for the output-stage checks, but it no
+longer rebuilds `a800a794a79f`. The paragraphs below record the
+2026-12-04 state.
+
 The green pair's design existed only in two build directories, which made
-it a measurement of a tree nobody could check out. It is now
+it a measurement of a tree nobody could check out. It was then
 `docs/ladder.patch`: `HEAD` plus the four files the two fits actually
 built, and nothing else.
 
@@ -5844,8 +5852,10 @@ among its ten.
 
 **So the candidate is the ladder.** `HEAD` + `docs/osd-cut.patch` was
 worth two fits because it was the only candidate the repository could
-rebuild; the fits say it does not close, and the ladder -- which does,
-at both seeds -- is now `docs/ladder.patch` and rebuilds from `HEAD`.
+rebuild; the fits say it does not close, and the ladder -- which did,
+at both seeds -- was then `docs/ladder.patch` and rebuilt from `HEAD`.
+The current patch has moved on with the strict tree (see *The ladder,
+saved*).
 Its blocker is the processor count rather than the slack: the release
 setting is `ALL`, the pair is at four, and `ALL` has been killed by the
 guard four times.
@@ -5957,8 +5967,9 @@ why none of the four rows above is added to the ladder's price, and why
 the ladder stays the only one of them that is a measurement of the
 ladder.
 
-**Where that leaves the pair.** The ladder is still the tree to keep: it
-is green at both seeds, and `docs/ladder.patch` rebuilds it from `HEAD`.
+**Where that leaves the pair.** The ladder was still the tree to keep: it
+was green at both seeds, and `docs/ladder.patch` rebuilt it from `HEAD`.
+The current patch no longer rebuilds that tree (see *The ladder, saved*).
 The split adds that its seed-2 fix is mostly ascal's stage with the
 enable duplicate -- +0.695 over `HEAD` at that seed, against the ladder's
 +0.671 -- and that the OSD rungs are not needed for the pair, only for
@@ -6026,8 +6037,9 @@ ladder buys for that is the alignment arithmetic written down (`h_osd_start
 - 1`) rather than argued, and a tree whose every source is in the
 repository.
 
-To rebuild this tree: apply `docs/ladder.patch`, then `git show
-HEAD:fpga/sys/osd.v` over `sys/osd.v`.
+To rebuild that tree: apply the 2026-12-04 `docs/ladder.patch`, then
+`git show HEAD:fpga/sys/osd.v` over `sys/osd.v`. The current patch no
+longer rebuilds it (see *The ladder, saved*).
 
 ### The union's rows are a tree without the cut (2026-12-04)
 
@@ -6104,8 +6116,10 @@ seed 2, both inside the spread.
 
 What decides it is reproducibility, and today's check is a fingerprint.
 `patch -p2 < docs/ladder.patch` on a clean `HEAD` copy with
-`NUM_PARALLEL_PROCESSORS 4` rebuilds tree `a800a794a79f`, the tree both
-green rows were fitted from, to the hash. The enable tree rebuilds
+`NUM_PARALLEL_PROCESSORS 4` rebuilt tree `a800a794a79f`, the tree both
+green rows were fitted from, to the hash; the current patch has moved on
+with the strict tree and no longer rebuilds it (see *The ladder, saved*).
+The enable tree rebuilds
 `dc62553cb275` from `enable-dup.patch` the same way, so both are
 checkable from the repository; the ladder is the one whose cut
 `check_osd_align` builds and tests, one-clock-late stream included.
@@ -7529,7 +7543,9 @@ with the pin on `rdout2[24]`. The pin was then moved to
 `osd:hdmi_osd|de2`, the old RTL name of the same stage, and the
 ascal section of `docs/ladder.patch` was applied to `ascal.vhd`
 (`o_ce2` port, `o_hcpt_nx`/`o_vcpt_nx`, split `o_pev`, VSCAL on
-`o_ce2`, `p_*` output stage), with `scaler_out2` wired to `o_ce2`
+`o_ce2`, `p_*` output stage; the current patch has since lost the
+counter-successor and border-split hunks, see *The ladder, saved*), with
+`scaler_out2` wired to `o_ce2`
 in `sys_top.v`. The other ladder items (4-processor QSF, `osd.v`
 compare cut, OSD input registers) were not applied. The rung fits
 (`nds-asc-s2`, `nds-asc-s4`, tree `02174914edc7`) ran on that
@@ -7634,7 +7650,7 @@ effort 8.0, `ALL` processors, retiming, P and D on. The rows
 
 | fit | LABs | ALMs | regs | `emu` setup | TNS | hold | worst hold | `pll_hdmi` | rbf |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| both bank writes captured | 4,188 | 39,943 | 38,078 | -5.328 | -24,071.976 | +0.250 | +0.250 | -0.194 | 4,142,076 |
+| both bank writes captured, strict2 | 4,188 | 39,943 | 38,078 | -5.328 | -24,071.976 | +0.250 | +0.250 | -0.194 | 4,142,076 |
 | nds-strict-s2 | 4,183 | 39,970 | 38,051 | -5.988 | -25,621.176 | +0.249 | +0.249 | -0.483 | 4,156,568 |
 
 Seed 4 uses 4,188 of 4,191 LABs (3 free), 39,943 ALMs (95%), 38,078
@@ -7700,6 +7716,71 @@ data 6.250); seed 2 `ascal:ascal|o_vcpt_pre3[7]` ->
 therefore stands as the seed-policy exception: the shipped seed 4 row
 misses `pll_hdmi` and the seed 2 confirmation misses it too.
 
-The label `both bank writes captured` moves to the seed 4 row here;
-the firmware tree row is `both bank writes captured, firmware tree`.
+The label `both bank writes captured` moved to the seed 4 row of that
+round; the firmware tree row is `both bank writes captured, firmware
+tree`, and the next strict round takes the label on its seed 4 row.
+
+### Strict 1:1 rewrite: capture, wireframe and ascal timing (2026-12-24)
+
+The working tree after the DISP3DCNT one-owner model, the SPU capture
+FIFO, the span-edge wireframe rule and the ascal timing cleanup (tree
+`939c1dae0ca4`) was fitted at both seeds from scratch copies
+`nds-strict5-s4` and `nds-strict5-s2`. Both ran the full flow -- map,
+fit, TimeQuest and bitstream -- with SEED 4 or SEED 2, TDS off, effort
+8.0, `ALL` processors, retiming, P and D on. The rows `nds-strict5-s4`
+and `nds-strict5-s2` are in `fits.csv`.
+
+| fit | LABs | ALMs | regs | `emu` setup | TNS | hold | worst hold | `pll_hdmi` | rbf |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| both bank writes captured | 4,147 | 38,763 | 36,853 | -6.242 | -43,926.189 | +0.257 | +0.257 | -0.288 | 4,142,812 |
+| nds-strict5-s2 | 4,143 | 38,854 | 36,945 | -4.860 | -37,597.609 | +0.246 | +0.246 | -0.094 | 4,135,056 |
+
+Seed 4 uses 4,147 of 4,191 LABs (44 free), 38,763 ALMs (92%), 36,853
+registers and a 4,142,812-byte rbf, in 48:01. Seed 2 uses 4,143 LABs
+(48 free), 38,854 ALMs (93%), 36,945 registers and a 4,135,056-byte
+rbf, in 46:28. Both keep 66 DSP blocks and 2,911,012 block memory bits.
+Mapping is identical at both seeds: 37,898 ALMs needed, 55,499
+combinational ALUTs and 34,178 dedicated logic registers.
+
+Setup slack per clock, in ns:
+
+| clock | strict5, seed 4 | strict5, seed 2 |
+|---|---:|---:|
+| `emu` | -6.242 | -4.860 |
+| `pll_hdmi` | -0.288 | -0.094 |
+| `h2f_user0_clk` | +2.658 | +3.079 |
+| `FPGA_CLK1_50` | +6.329 | +7.199 |
+| `FPGA_CLK2_50` | +7.746 | +10.392 |
+| `pll_audio` | +13.220 | +14.282 |
+| `FPGA_CLK3_50` | +18.743 | +18.198 |
+
+Hold slack per clock, in ns:
+
+| clock | strict5, seed 4 | strict5, seed 2 |
+|---|---:|---:|
+| `emu` | +0.257 | +0.246 |
+| `pll_hdmi` | +0.257 | +0.258 |
+| `pll_audio` | +0.283 | +0.284 |
+| `FPGA_CLK1_50` | +0.310 | +0.272 |
+| `FPGA_CLK2_50` | +0.269 | +0.311 |
+| `h2f_user0_clk` | +0.342 | +0.412 |
+| `FPGA_CLK3_50` | +0.474 | +0.458 |
+
+Both seeds fit the device but miss `pll_hdmi`: seed 4 at -0.288 ns
+(TNS -4.944, 26 failing endpoints in 100 paths) and seed 2 at -0.094
+(TNS -0.496, 6 in 100). `emu` setup is red at both (-6.242 and
+-4.860). Hold passes at all clocks. Worst `pll_hdmi` paths: seed 4
+`ascal:ascal|o_v_poly_t.g1[17]` -> `ascal:ascal|o_v_poly_pix.g[3]`
+(skew -0.824, data 5.996); seed 2 `ascal:ascal|o_h_poly_t.g0[15]` ->
+`ascal:ascal|o_h_poly_pix.g[0]` (skew -0.436, data 6.190). The
+release therefore stands as the seed-policy exception: the shipped
+seed 4 row misses `pll_hdmi` and the seed 2 confirmation misses it too.
+
+Against the strict2 tree `0ae86a4d799c`, seed 4 moves from 4,188 to
+4,147 LABs, 39,943 to 38,763 ALMs and 38,078 to 36,853 registers, with
+a 736-byte larger rbf; `pll_hdmi` moves from -0.194 to -0.288 and `emu`
+from -5.328 to -6.242. Seed 2 moves from 4,183 to 4,143 LABs, 39,970 to
+38,854 ALMs and 38,051 to 36,945 registers, with a 21,512-byte smaller
+rbf; `pll_hdmi` moves from -0.483 to -0.094 and `emu` from -5.988 to
+-4.860.
 

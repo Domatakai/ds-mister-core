@@ -76,7 +76,7 @@ export const PARITY: ParityGroup[] = [
       {
         name: "3D geometry + rasterizer, toon & fog",
         status: "In progress",
-        evidence: "raster_engine.sv: flat RGB555 with W-buffer depth test, frame clear and alpha test (POLYGON_ATTR alpha latched at BEGIN_VTXS, tested against write-only ALPHA_TEST_REF when DISP3DCNT bit 2 is set; alpha 0 is wireframe with edge pixels at fixed alpha 31, approximated by uncovered triangle boundary so a quad diagonal draws; DISP3DCNT stores bits 12:0, bits 13-14 not modelled); fog, edge marking, toon, textures, lighting, matrix store/restore, polygon clip and span fill not modelled",
+        evidence: "raster_engine.sv: flat RGB555 with W-buffer depth test, frame clear and alpha test (POLYGON_ATTR alpha latched at BEGIN_VTXS, tested against write-only ALPHA_TEST_REF when DISP3DCNT bit 2 is set; alpha 0 is wireframe at fixed alpha 31 with the GBATEK/melonDS span-edge rule: triangle top/bottom rows full, other span ends one pixel on Y-major and ceil(|dx|/|dy|) on X-major edges, screen-clipped rows not top/bottom; main_bus owns DISP3DCNT bits 0-14, bits 12-13 sticky cleared on write 1, bit 13 on geometry RAM overflow, bit 14 writable, bit 0 d3d_layer_en); fog, edge marking, toon, textures, lighting, matrix store/restore, polygon clip and span fill not modelled",
         milestone: "M3",
       },
       {
@@ -102,7 +102,7 @@ export const PARITY: ParityGroup[] = [
       {
         name: "SPU — ADPCM & PCM, 16 channels",
         status: "In progress",
-        evidence: "spu.sv, tb_spu; capture units clocked by channel 1/3 TMR write PCM16/PCM8 to RAM (mixer or channel source, addition), DAD readable and LEN write-only, unused 0x50A..0x50F read zero; one pending event per unit and no FIFO or fractional 20.8 mixer; capture events need SOUNDCNT bit 15; tb_spu covers PCM16/PCM8, both units, channel source, repeat wrapping and the master-enable gate",
+        evidence: "spu.sv, tb_spu; capture units clocked by channel 1/3 TMR write PCM16/PCM8 to RAM (mixer or channel source, addition), DAD readable and LEN write-only, unused 0x50A..0x50F read zero; 16-byte FIFO per unit flushed as 4-byte words over two halfword bus writes, channel path 16.8 fractional, mixer clamp 20.8, PCM8 exact rounding, FIFO-full ticks dropped; capture events need SOUNDCNT bit 15; tb_spu covers PCM16/PCM8, negative fractional PCM8 rounding, FIFO-full flush, both units, channel source, repeat wrapping and the master-enable gate",
         milestone: "M4",
       },
       {

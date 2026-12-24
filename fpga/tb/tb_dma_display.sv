@@ -105,6 +105,7 @@ main_bus dut (
 	.d7_rdata(dma7_rdata), .dma7_irq(dma7_irq),
 	.ea_we(), .ea_addr(), .ea_data(), .eb_we(),
 	.gx_we(), .gx_addr(), .gx_data(), .gx_rdata(32'h0100_0000),
+	.d3d_overflow(1'b0),
 	.pal_ra_a(10'd0), .pal_rd_a(), .pal_ra_b(10'd0), .pal_rd_b(),
 	.oam_ra_a(10'd0), .oam_rd_a(), .oam_ra_b(10'd0), .oam_rd_b(),
 	.cheat_chk_en(), .cheat_chk_addr(), .cheat_chk_word(),

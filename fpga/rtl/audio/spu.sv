@@ -105,12 +105,16 @@
 // bits, the both-negative bug and the 16-bit overflow bug), PCM16 or PCM8,
 // loop or one-shot; SNDCAPxDAD is the word-aligned start address and
 // SNDCAPxLEN the buffer length in words (min 1). Unit 0 is clocked by
-// channel 1's TMR reload and unit 1 by channel 3's TMR reload; each tick
-// writes one PCM16 halfword or one PCM8 byte, and a one-shot clears bit 7
-// when its buffer ends. The DAD register reads back what was written; LEN
-// is write-only. Not modelled: the capture write FIFO's exact bus timing
-// (samples are written one halfword/byte at a time), the 24-bit mixer
-// precision, the SOUNDCNT output-source routing bits (8-13, stored and
+// channel 1's TMR reload and unit 1 by channel 3's TMR reload; starting a
+// unit previews its timer with the shared TMR reload. Each tick appends to
+// a four-word (16-byte) FIFO; the FIFO flushes four 32-bit words as eight
+// halfword writes when full or at the end of its buffer (GBATEK, melonDS).
+// The channel path keeps 16.8 fractional bits for capture: the mixer is a
+// 20.8-bit sum clipped to 16.8, channel 0/2 are taken pre-pan in 16.8, and
+// PCM8 rounds toward zero on the fractional MSB. Capture timers run only
+// while SOUNDCNT bit 15 is set. The DAD register reads back what was
+// written; LEN is write-only. Not modelled: the mixer addition affecting
+// the speakers, the SOUNDCNT output-source routing bits (8-13, stored and
 // read back only), PSG duty/noise, the sound-bias offset (SOUNDBIAS is
 // stored; the MiSTer audio path takes signed samples), DSi sound
 // extensions, and the hardware mixer's own 1.048 MHz rate — this core
@@ -263,6 +267,10 @@ reg        c_need [0:15];  // wants a fetch
 reg        c_zf   [0:15];  // one-shot ended: silence after the next mix tick
 reg signed [16:0] c_l [0:15];  // scaled contribution, left
 reg signed [16:0] c_r [0:15];  // scaled contribution, right
+// 16.8 fractional channel outputs for capture (left, right, pre-pan)
+reg signed [23:0] c_lq [0:15];
+reg signed [23:0] c_rq [0:15];
+reg signed [23:0] c_monoq [0:3];
 
 // global registers
 reg [15:0] snd_cnt  = 16'h0000;  // SOUNDCNT
@@ -278,10 +286,18 @@ reg [15:0] cap0_tc   = 16'd0;   // capture timer, counts half-rate ticks
 reg [15:0] cap1_tc   = 16'd0;
 reg [17:0] cap0_pos  = 18'd0;   // byte offset in the buffer
 reg [17:0] cap1_pos  = 18'd0;
-reg        cap0_evt  = 1'b0;    // sample tick waiting for the capture pass
-reg        cap1_evt  = 1'b0;
-// pre-pan channel output for channels 0..3 (capture source ch0/ch2)
-reg signed [15:0] c_mono [0:3];
+reg [17:0] cap0_doff = 18'd0;   // FIFO flush offset in the RAM buffer
+reg [17:0] cap1_doff = 18'd0;
+reg  [3:0] cap0_wp   = 4'd0;    // FIFO write byte pointer
+reg  [3:0] cap1_wp   = 4'd0;
+reg  [3:0] cap0_rp   = 4'd0;    // FIFO read byte pointer
+reg  [3:0] cap1_rp   = 4'd0;
+reg  [4:0] cap0_level = 5'd0;   // bytes in the FIFO, 0..16
+reg  [4:0] cap1_level = 5'd0;
+reg        cap0_pending = 1'b0; // flush all complete FIFO words
+reg        cap1_pending = 1'b0;
+reg  [7:0] cap0_fifo [0:15];
+reg  [7:0] cap1_fifo [0:15];
 // raised by the mixer on the tick that latches a mix; the channel block uses
 // it to silence a one-shot that has just played its last sample
 reg        mx_took  = 1'b0;
@@ -433,10 +449,18 @@ reg        d_zf;     // silence it after this sample has been mixed
 // into a 17- or 18-bit destination would truncate the product *before* the
 // shift and wrap a loud sample (16384 x 128 wrapped to 0 that way).
 reg signed [24:0] sc_chv;
+reg signed [24:0] sc_raw;      // sample * volume, before /128 and divider
 wire signed [24:0] sv_sclmul = d_smp * $signed({1'b0, srv_volm});
 wire signed [24:0] sv_sclval = sv_sclmul >>> 7 >>> srv_divs;
 wire signed [24:0] sv_panlml = (sc_chv * $signed({1'b0, srv_panl})) >>> 7;
 wire signed [24:0] sv_panrml = (sc_chv * $signed({1'b0, srv_panr})) >>> 7;
+// 16.8 capture path: GBATEK step 0-4 keeps the fraction from divider,
+// volume and panning, then drops the low 10 bits
+wire signed [33:0] q_panl_full = sc_raw * $signed({1'b0, srv_panl});
+wire signed [33:0] q_panr_full = sc_raw * $signed({1'b0, srv_panr});
+wire signed [33:0] q_panl_w = q_panl_full >>> (6 + srv_divs);
+wire signed [33:0] q_panr_w = q_panr_full >>> (6 + srv_divs);
+wire signed [33:0] q_mono_w = ($signed(sc_raw) <<< 1) >>> srv_divs;
 
 // unit selection out of the fetched word
 wire [7:0] pcm8_byte = srv_uix[0] ? srv_buf[15:8] : srv_buf[7:0];
@@ -556,58 +580,80 @@ wire fc_kill_now = fc_kill || (wr_en && is_chan && (fc_st == FC_WAIT) &&
 // software register writes (with key-on/key-off), the service write-back
 // and the fetch hand-off.
 //------------------------------------------------------------------
-// capture pass: scan the sixteen mixer contributions for one sample, then
-// write the captured halfword/byte through the shared memory master
-localparam CS_IDLE = 3'd0, CS_SCAN = 3'd1, CS_CALC = 3'd2,
-           CS_WR0  = 3'd3, CS_WR1  = 3'd4;
-reg  [2:0] cs_st = CS_IDLE;
+// capture flush master: a unit drains its four-word FIFO a 32-bit word
+// at a time (two halfword writes through the shared memory master)
+localparam CS_IDLE = 2'd0, CS_LO = 2'd1, CS_HI = 2'd2;
+reg  [1:0] cs_st = CS_IDLE;
 reg        cs_issued = 1'b0;
-reg        cs_take0 = 1'b0, cs_take1 = 1'b0;
-reg  [4:0] cs_idx = 5'd0;
-reg signed [21:0] cs_suml = 22'sd0, cs_sumr = 22'sd0;
-reg [15:0] cs_val0 = 16'd0, cs_val1 = 16'd0;
+reg        cs_unit = 1'b0;
+reg [31:0] cap_word = 32'd0;
+reg [24:0] cap_word_addr = 25'd0;
+reg        cap_mem_req = 1'b0, cap_mem_wr = 1'b0;
+reg [24:0] cap_mem_addr = 25'd0;
+reg [15:0] cap_mem_wdata = 16'd0;
+reg  [1:0] cap_mem_be = 2'b11;
 
 wire [17:0] cap0_bytes = (cap0_len == 16'd0) ? 18'd4 : {cap0_len, 2'b00};
 wire [17:0] cap1_bytes = (cap1_len == 16'd0) ? 18'd4 : {cap1_len, 2'b00};
-wire [21:0] cap0_ba = {cap0_dadw[19:0], 2'b00} + {4'd0, cap0_pos};
-wire [21:0] cap1_ba = {cap1_dadw[19:0], 2'b00} + {4'd0, cap1_pos};
+wire [21:0] cap0_flba = {cap0_dadw[19:0], 2'b00} + {4'd0, cap0_doff};
+wire [21:0] cap1_flba = {cap1_dadw[19:0], 2'b00} + {4'd0, cap1_doff};
+wire        cap0_start = wr_en && is_capcnt && reg_be[0] &&
+                         reg_wdata[7] && !cap0_cnt[7];
+wire        cap1_start = wr_en && is_capcnt && reg_be[1] &&
+                         reg_wdata[15] && !cap1_cnt[7];
+wire        cap_busy = (cs_st != CS_IDLE) || cap0_pending || cap1_pending;
 
-function signed [15:0] clamp16;
-	input signed [21:0] v;
-	begin
-		if (v > 22'sd32767)       clamp16 = 16'sd32767;
-		else if (v < -22'sd32768) clamp16 = -16'sd32768;
-		else                      clamp16 = v[15:0];
+// combinational 16.8 mixer sums: one clock is an atomic snapshot of all
+// sixteen channel outputs, which is the value a capture tick latches
+integer cm;
+reg signed [28:0] cap_mixl = 0, cap_mixr = 0;
+always @(*) begin
+	cap_mixl = 29'sd0;
+	cap_mixr = 29'sd0;
+	for (cm = 0; cm < 16; cm = cm + 1) begin
+		cap_mixl = cap_mixl + {{5{c_lq[cm][23]}}, c_lq[cm]};
+		cap_mixr = cap_mixr + {{5{c_rq[cm][23]}}, c_rq[cm]};
 	end
-endfunction
+end
 
-// PCM8 capture: drop the low byte, rounding negative samples toward zero
-// when bit 7 is set (MAME nds_sound)
-function [7:0] to_pcm8;
-	input signed [15:0] v;
-	reg signed [16:0] t;
+function signed [23:0] clamp_q;
+	input signed [28:0] v;
 	begin
-		if ((v < 0) && v[7]) t = v + 17'sd256;
-		else                 t = v;
-		t = t >>> 8;
-		to_pcm8 = t[7:0];
+		if (v > 29'sd8388607)       clamp_q = 24'sh7FFFFF;
+		else if (v < -29'sd8388608) clamp_q = 24'sh800000;
+		else                        clamp_q = v[23:0];
 	end
 endfunction
 
 // channel-source capture: ch(a) plain (both-negative bug) or ch(a)+ch(b)
-// with the 16-bit overflow bug (GBATEK)
-wire signed [15:0] chs0_a = c_mono[0];
-wire signed [15:0] chs0_b = c_mono[1];
-wire signed [15:0] chs1_a = c_mono[2];
-wire signed [15:0] chs1_b = c_mono[3];
-wire signed [15:0] chs0_raw = (cap0_cnt[0] && cap0_cnt[7])
-	? (chs0_a + chs0_b)
-	: ((chs0_a < 0 && chs0_b < 0) ? -16'sd32768 : chs0_a);
-wire signed [15:0] chs1_raw = (cap1_cnt[0] && cap1_cnt[7])
-	? (chs1_a + chs1_b)
-	: ((chs1_a < 0 && chs1_b < 0) ? -16'sd32768 : chs1_a);
-wire signed [15:0] cap0_raw = cap0_cnt[1] ? chs0_raw : clamp16(cs_suml);
-wire signed [15:0] cap1_raw = cap1_cnt[1] ? chs1_raw : clamp16(cs_sumr);
+// with the 16-bit overflow bug (GBATEK); all values are 16.8
+wire signed [24:0] ch0_sum = c_monoq[0] + c_monoq[1];
+wire signed [24:0] ch1_sum = c_monoq[2] + c_monoq[3];
+wire signed [23:0] ch0_add = ch0_sum[23:0];
+wire signed [23:0] ch1_add = ch1_sum[23:0];
+wire signed [23:0] ch0_plain = (c_monoq[0] < 0 && c_monoq[1] < 0)
+	? 24'sh800000 : c_monoq[0];
+wire signed [23:0] ch1_plain = (c_monoq[2] < 0 && c_monoq[3] < 0)
+	? 24'sh800000 : c_monoq[2];
+wire signed [23:0] cap0_rawq = cap0_cnt[1]
+	? ((cap0_cnt[0] && cap0_cnt[7]) ? ch0_add : ch0_plain)
+	: clamp_q(cap_mixl);
+wire signed [23:0] cap1_rawq = cap1_cnt[1]
+	? ((cap1_cnt[0] && cap1_cnt[7]) ? ch1_add : ch1_plain)
+	: clamp_q(cap_mixr);
+wire [15:0] cap0_s16 = cap0_rawq[23:8];
+wire [15:0] cap1_s16 = cap1_rawq[23:8];
+function [7:0] q_to_pcm8;
+	input signed [23:0] q;
+	reg [7:0] b;
+	begin
+		b = q[23:16];
+		if (q[23] && q[15]) b = b + 8'd1;
+		q_to_pcm8 = b;
+	end
+endfunction
+wire [7:0] cap0_s8 = q_to_pcm8(cap0_rawq);
+wire [7:0] cap1_s8 = q_to_pcm8(cap1_rawq);
 
 integer k;
 always @(posedge clk) begin
@@ -623,19 +669,6 @@ always @(posedge clk) begin
 					c_tc[k] <= c_tc[k] + 16'd1;
 				end
 			end
-		end
-		// capture 0 follows channel 1's TMR reload; capture 1 channel 3's
-		if (cap0_cnt[7]) begin
-			if (cap0_tc == 16'hFFFF) begin
-				cap0_tc <= c_tmr[1];
-				if (snd_cnt[15]) cap0_evt <= 1'b1;
-			end else cap0_tc <= cap0_tc + 16'd1;
-		end
-		if (cap1_cnt[7]) begin
-			if (cap1_tc == 16'hFFFF) begin
-				cap1_tc <= c_tmr[3];
-				if (snd_cnt[15]) cap1_evt <= 1'b1;
-			end else cap1_tc <= cap1_tc + 16'd1;
 		end
 	end
 
@@ -673,8 +706,10 @@ always @(posedge clk) begin
 					                    (c_len[wr_ch] == 22'd0)));
 					c_l   [wr_ch] <= 17'sd0;
 					c_r   [wr_ch] <= 17'sd0;
+					c_lq  [wr_ch] <= 24'sd0;
+					c_rq  [wr_ch] <= 24'sd0;
 					c_zf  [wr_ch] <= 1'b0;
-					if (wr_ch < 4'd4) c_mono[wr_ch[1:0]] <= 16'sd0;
+					if (wr_ch < 4'd4) c_monoq[wr_ch[1:0]] <= 24'sd0;
 				end else begin
 					// stop: hold keeps the position and the last sample
 					c_evt [wr_ch] <= 1'b0;
@@ -687,7 +722,9 @@ always @(posedge clk) begin
 						c_need[wr_ch] <= 1'b0;
 						c_l   [wr_ch] <= 17'sd0;
 						c_r   [wr_ch] <= 17'sd0;
-						if (wr_ch < 4'd4) c_mono[wr_ch[1:0]] <= 16'sd0;
+						c_lq  [wr_ch] <= 24'sd0;
+						c_rq  [wr_ch] <= 24'sd0;
+						if (wr_ch < 4'd4) c_monoq[wr_ch[1:0]] <= 24'sd0;
 					end
 				end
 			end
@@ -703,31 +740,7 @@ always @(posedge clk) begin
 			snd_cnt <= reg_wdata;
 		end else if (is_sbia) begin
 			snd_bias <= reg_wdata;
-		end else if (is_capcnt) begin
-			if (reg_be[0]) begin
-				if (reg_wdata[7] && !cap0_cnt[7]) begin
-					cap0_tc  <= c_tmr[1];
-					cap0_pos <= 18'd0;
-					cap0_evt <= 1'b0;
-				end
-				cap0_cnt <= {reg_wdata[7], 3'b000, reg_wdata[3:1],
-				             reg_wdata[0] & reg_wdata[7]};
-			end
-			if (reg_be[1]) begin
-				if (reg_wdata[15] && !cap1_cnt[7]) begin
-					cap1_tc  <= c_tmr[3];
-					cap1_pos <= 18'd0;
-					cap1_evt <= 1'b0;
-				end
-				cap1_cnt <= {reg_wdata[15], 3'b000, reg_wdata[11:9],
-				             reg_wdata[8] & reg_wdata[15]};
-			end
-		end else if (is_cap0dl) cap0_dadw[13:0]  <= reg_wdata[15:2];
-		else if (is_cap0dh)      cap0_dadw[24:14] <= reg_wdata[10:0];
-		else if (reg_addr[15:0] == 16'h0514) cap0_len <= reg_wdata;
-		else if (is_cap1dl)      cap1_dadw[13:0]  <= reg_wdata[15:2];
-		else if (is_cap1dh)      cap1_dadw[24:14] <= reg_wdata[10:0];
-		else if (reg_addr[15:0] == 16'h051C) cap1_len <= reg_wdata;
+		end
 	end
 
 	// ---- fetch hand-off ----
@@ -746,7 +759,7 @@ always @(posedge clk) begin
 	mem_req <= 1'b0;
 	case (fc_st)
 	FC_IDLE: begin
-		if (fc_any && !((cs_st == CS_WR0) || (cs_st == CS_WR1))) begin
+		if (fc_any && !cap_busy) begin
 			fc_ch    <= fc_pick;
 			fc_ptr   <= fc_pick + 4'd1;
 			mem_addr <= {3'd0, 1'b1, fc_byte[21:1]};
@@ -907,6 +920,7 @@ always @(posedge clk) begin
 
 	SV_SCL: begin
 		sc_chv <= sv_sclval;
+		sc_raw <= sv_sclmul;
 		sv_st  <= SV_PAN;
 	end
 
@@ -917,12 +931,16 @@ always @(posedge clk) begin
 		if (d_prod) begin
 			c_l[sv_ch] <= sv_panlml[16:0];
 			c_r[sv_ch] <= sv_panrml[16:0];
-			if (sv_ch < 4'd4) c_mono[sv_ch[1:0]] <= $signed(sc_chv[15:0]);
+			c_lq[sv_ch] <= q_panl_w[23:0];
+			c_rq[sv_ch] <= q_panr_w[23:0];
+			if (sv_ch < 4'd4) c_monoq[sv_ch[1:0]] <= q_mono_w[23:0];
 		end
 		if (d_sil) begin
 			c_l[sv_ch] <= 17'sd0;
 			c_r[sv_ch] <= 17'sd0;
-			if (sv_ch < 4'd4) c_mono[sv_ch[1:0]] <= 16'sd0;
+			c_lq[sv_ch] <= 24'sd0;
+			c_rq[sv_ch] <= 24'sd0;
+			if (sv_ch < 4'd4) c_monoq[sv_ch[1:0]] <= 24'sd0;
 		end
 		c_pos [sv_ch] <= d_pos;
 		c_rem [sv_ch] <= d_rem;
@@ -953,109 +971,22 @@ always @(posedge clk) begin
 			if (c_zf[k]) begin
 				c_l[k]  <= 17'sd0;
 				c_r[k]  <= 17'sd0;
-				if (k < 4) c_mono[k] <= 16'sd0;
+				c_lq[k] <= 24'sd0;
+				c_rq[k] <= 24'sd0;
+				if (k < 4) c_monoq[k] <= 24'sd0;
 				c_zf[k] <= 1'b0;
 			end
 		end
 	end
 
-	// ---- capture pass and write master ----
-	case (cs_st)
-	CS_IDLE: begin
-		if ((cap0_evt && cap0_cnt[7]) || (cap1_evt && cap1_cnt[7])) begin
-			cs_take0 <= cap0_evt && cap0_cnt[7];
-			cs_take1 <= cap1_evt && cap1_cnt[7];
-			if (cap0_evt) cap0_evt <= 1'b0;
-			if (cap1_evt) cap1_evt <= 1'b0;
-			cs_idx  <= 5'd0;
-			cs_suml <= 22'sd0;
-			cs_sumr <= 22'sd0;
-			cs_st   <= CS_SCAN;
-		end
+	// ---- capture flush takes the memory master while it is busy ----
+	if (cs_st != CS_IDLE) begin
+		mem_req   <= cap_mem_req;
+		mem_wr    <= cap_mem_wr;
+		mem_addr  <= cap_mem_addr;
+		mem_wdata <= cap_mem_wdata;
+		mem_be    <= cap_mem_be;
 	end
-	CS_SCAN: begin
-		cs_suml <= cs_suml + {{5{c_l[cs_idx[3:0]][16]}}, c_l[cs_idx[3:0]]};
-		cs_sumr <= cs_sumr + {{5{c_r[cs_idx[3:0]][16]}}, c_r[cs_idx[3:0]]};
-		if (cs_idx == 5'd15) cs_st <= CS_CALC;
-		else cs_idx <= cs_idx + 5'd1;
-	end
-	CS_CALC: begin
-		if (cs_take0) begin
-			if (cap0_cnt[3]) cs_val0 <= {to_pcm8(cap0_raw), to_pcm8(cap0_raw)};
-			else             cs_val0 <= cap0_raw;
-		end
-		if (cs_take1) begin
-			if (cap1_cnt[3]) cs_val1 <= {to_pcm8(cap1_raw), to_pcm8(cap1_raw)};
-			else             cs_val1 <= cap1_raw;
-		end
-		cs_st <= cs_take0 ? CS_WR0 : (cs_take1 ? CS_WR1 : CS_IDLE);
-	end
-	CS_WR0: begin
-		if (!cs_issued) begin
-			if (fc_st == FC_IDLE) begin
-				mem_req   <= 1'b1;
-				mem_wr    <= 1'b1;
-				mem_addr  <= {3'd0, 1'b1, cap0_ba[21:1]};
-				mem_wdata <= cs_val0;
-				mem_be    <= cap0_cnt[3] ? (cap0_ba[0] ? 2'b10 : 2'b01)
-				                         : 2'b11;
-				cs_issued <= 1'b1;
-			end
-		end else begin
-			mem_req <= 1'b1;
-			if (mem_ready) begin
-			mem_req   <= 1'b0;
-			mem_wr    <= 1'b0;
-			cs_issued <= 1'b0;
-			if (cap0_cnt[3]) begin
-				if ((cap0_pos + 18'd1) >= cap0_bytes) begin
-					cap0_pos <= 18'd0;
-					if (cap0_cnt[2]) cap0_cnt[7] <= 1'b0;
-				end else cap0_pos <= cap0_pos + 18'd1;
-			end else begin
-				if ((cap0_pos + 18'd2) >= cap0_bytes) begin
-					cap0_pos <= 18'd0;
-					if (cap0_cnt[2]) cap0_cnt[7] <= 1'b0;
-				end else cap0_pos <= cap0_pos + 18'd2;
-			end
-			cs_st <= cs_take1 ? CS_WR1 : CS_IDLE;
-			end
-		end
-	end
-	CS_WR1: begin
-		if (!cs_issued) begin
-			if (fc_st == FC_IDLE) begin
-				mem_req   <= 1'b1;
-				mem_wr    <= 1'b1;
-				mem_addr  <= {3'd0, 1'b1, cap1_ba[21:1]};
-				mem_wdata <= cs_val1;
-				mem_be    <= cap1_cnt[3] ? (cap1_ba[0] ? 2'b10 : 2'b01)
-				                         : 2'b11;
-				cs_issued <= 1'b1;
-			end
-		end else begin
-			mem_req <= 1'b1;
-			if (mem_ready) begin
-			mem_req   <= 1'b0;
-			mem_wr    <= 1'b0;
-			cs_issued <= 1'b0;
-			if (cap1_cnt[3]) begin
-				if ((cap1_pos + 18'd1) >= cap1_bytes) begin
-					cap1_pos <= 18'd0;
-					if (cap1_cnt[2]) cap1_cnt[7] <= 1'b0;
-				end else cap1_pos <= cap1_pos + 18'd1;
-			end else begin
-				if ((cap1_pos + 18'd2) >= cap1_bytes) begin
-					cap1_pos <= 18'd0;
-					if (cap1_cnt[2]) cap1_cnt[7] <= 1'b0;
-				end else cap1_pos <= cap1_pos + 18'd2;
-			end
-			cs_st <= CS_IDLE;
-			end
-		end
-	end
-	default: cs_st <= CS_IDLE;
-	endcase
 
 	// ---- reset last, so it overrides everything above ----
 	if (reset) begin
@@ -1064,21 +995,13 @@ always @(posedge clk) begin
 		cap0_cnt <= 8'h00; cap1_cnt <= 8'h00;
 		cap0_dadw <= 25'd0; cap1_dadw <= 25'd0;
 		cap0_len <= 16'd0; cap1_len <= 16'd0;
-		cap0_tc  <= 16'd0; cap1_tc  <= 16'd0;
-		cap0_pos <= 18'd0; cap1_pos <= 18'd0;
-		cap0_evt <= 1'b0; cap1_evt <= 1'b0;
-		cs_st <= CS_IDLE; cs_issued <= 1'b0;
-		cs_take0 <= 1'b0; cs_take1 <= 1'b0; cs_idx <= 5'd0;
-		cs_suml <= 22'sd0; cs_sumr <= 22'sd0;
-		cs_val0 <= 16'd0; cs_val1 <= 16'd0;
-		c_mono[0] <= 16'sd0; c_mono[1] <= 16'sd0;
-		c_mono[2] <= 16'sd0; c_mono[3] <= 16'sd0;
 		sv_st    <= SV_IDLE;
 		sv_ch    <= 4'd0;
 		sv_ptr   <= 4'd0;
 		srv_rem  <= 3'd0;
 		srv_hdr  <= 2'd0;
 		sc_chv   <= 25'sd0;
+		sc_raw   <= 25'sd0;
 		d_smp    <= 17'sd0;
 		d_pred   <= 17'sd0;
 		d_aix    <= 8'd0;
@@ -1128,8 +1051,209 @@ always @(posedge clk) begin
 			c_evt[k]  <= 1'b0;
 			c_need[k] <= 1'b0;
 			c_zf[k]   <= 1'b0;
-			c_l[k]    <= 17'sd0;
+				c_l[k]    <= 17'sd0;
 			c_r[k]    <= 17'sd0;
+			c_lq[k]   <= 24'sd0;
+			c_rq[k]   <= 24'sd0;
+		end
+		c_monoq[0] <= 24'sd0; c_monoq[1] <= 24'sd0;
+		c_monoq[2] <= 24'sd0; c_monoq[3] <= 24'sd0;
+	end
+end
+
+//------------------------------------------------------------------
+// Capture units: timer ticks, 16-byte sample FIFOs and flush master
+//------------------------------------------------------------------
+integer ck;
+always @(posedge clk) begin
+	if (reset) begin
+		cap0_cnt <= 8'h00; cap1_cnt <= 8'h00;
+		cap0_dadw <= 25'd0; cap1_dadw <= 25'd0;
+		cap0_len <= 16'd0; cap1_len <= 16'd0;
+		cap0_tc <= 16'd0; cap1_tc <= 16'd0;
+		cap0_pos <= 18'd0; cap1_pos <= 18'd0;
+		cap0_doff <= 18'd0; cap1_doff <= 18'd0;
+		cap0_wp <= 4'd0; cap1_wp <= 4'd0;
+		cap0_rp <= 4'd0; cap1_rp <= 4'd0;
+		cap0_level <= 5'd0; cap1_level <= 5'd0;
+		cap0_pending <= 1'b0; cap1_pending <= 1'b0;
+		cs_st <= CS_IDLE; cs_issued <= 1'b0; cs_unit <= 1'b0;
+		cap_word <= 32'd0; cap_word_addr <= 25'd0;
+		cap_mem_req <= 1'b0; cap_mem_wr <= 1'b0;
+		cap_mem_addr <= 25'd0; cap_mem_wdata <= 16'd0; cap_mem_be <= 2'b11;
+		for (ck = 0; ck < 16; ck = ck + 1) begin
+			cap0_fifo[ck] <= 8'd0;
+			cap1_fifo[ck] <= 8'd0;
+		end
+	end else begin
+		// --- flush master: pop a word, write its low half then high half ---
+		case (cs_st)
+		CS_IDLE: begin
+			cap_mem_req <= 1'b0;
+			cap_mem_wr  <= 1'b0;
+			if (fc_st == FC_IDLE && !htick && !cap0_start && !cap1_start &&
+			    ((cap0_pending && cap0_level >= 5'd4) ||
+			     (cap1_pending && cap1_level >= 5'd4))) begin
+				if (cap0_pending && cap0_level >= 5'd4) begin
+					cs_unit <= 1'b0;
+					cap_word <= {cap0_fifo[cap0_rp + 4'd3],
+					             cap0_fifo[cap0_rp + 4'd2],
+					             cap0_fifo[cap0_rp + 4'd1],
+					             cap0_fifo[cap0_rp]};
+					cap_word_addr <= {3'd0, 1'b1, cap0_flba[21:1]};
+					cap0_rp <= cap0_rp + 4'd4;
+					cap0_level <= cap0_level - 5'd4;
+					if (cap0_doff + 18'd4 >= cap0_bytes) cap0_doff <= 18'd0;
+					else cap0_doff <= cap0_doff + 18'd4;
+				end else begin
+					cs_unit <= 1'b1;
+					cap_word <= {cap1_fifo[cap1_rp + 4'd3],
+					             cap1_fifo[cap1_rp + 4'd2],
+					             cap1_fifo[cap1_rp + 4'd1],
+					             cap1_fifo[cap1_rp]};
+					cap_word_addr <= {3'd0, 1'b1, cap1_flba[21:1]};
+					cap1_rp <= cap1_rp + 4'd4;
+					cap1_level <= cap1_level - 5'd4;
+					if (cap1_doff + 18'd4 >= cap1_bytes) cap1_doff <= 18'd0;
+					else cap1_doff <= cap1_doff + 18'd4;
+				end
+				cs_issued <= 1'b0;
+				cs_st <= CS_LO;
+			end
+		end
+		CS_LO: begin
+			if (!cs_issued) begin
+				cap_mem_req   <= 1'b1;
+				cap_mem_wr    <= 1'b1;
+				cap_mem_addr  <= cap_word_addr;
+				cap_mem_wdata <= cap_word[15:0];
+				cap_mem_be    <= 2'b11;
+				cs_issued     <= 1'b1;
+			end else if (mem_ready) begin
+				cap_mem_req <= 1'b0;
+				cap_mem_wr  <= 1'b0;
+				cs_issued   <= 1'b0;
+				cs_st       <= CS_HI;
+			end
+		end
+		CS_HI: begin
+			if (!cs_issued) begin
+				cap_mem_req   <= 1'b1;
+				cap_mem_wr    <= 1'b1;
+				cap_mem_addr  <= cap_word_addr + 25'd1;
+				cap_mem_wdata <= cap_word[31:16];
+				cap_mem_be    <= 2'b11;
+				cs_issued     <= 1'b1;
+			end else if (mem_ready) begin
+				cap_mem_req <= 1'b0;
+				cap_mem_wr  <= 1'b0;
+				cs_issued   <= 1'b0;
+				if (!cs_unit) begin
+					if (!(cap0_pending && cap0_level >= 5'd4)) cap0_pending <= 1'b0;
+				end else begin
+					if (!(cap1_pending && cap1_level >= 5'd4)) cap1_pending <= 1'b0;
+				end
+				cs_st <= CS_IDLE;
+			end
+		end
+		default: cs_st <= CS_IDLE;
+		endcase
+
+		// --- software capture registers ---
+		if (wr_en) begin
+			if (is_capcnt) begin
+				if (reg_be[0]) begin
+					if (reg_wdata[7] && !cap0_cnt[7]) begin
+						cap0_tc <= c_tmr[1];
+						cap0_pos <= 18'd0; cap0_doff <= 18'd0;
+						cap0_wp <= 4'd0; cap0_rp <= 4'd0;
+						cap0_level <= 5'd0; cap0_pending <= 1'b0;
+					end
+					cap0_cnt <= {reg_wdata[7], 3'b000, reg_wdata[3:1],
+					             reg_wdata[0] & reg_wdata[7]};
+				end
+				if (reg_be[1]) begin
+					if (reg_wdata[15] && !cap1_cnt[7]) begin
+						cap1_tc <= c_tmr[3];
+						cap1_pos <= 18'd0; cap1_doff <= 18'd0;
+						cap1_wp <= 4'd0; cap1_rp <= 4'd0;
+						cap1_level <= 5'd0; cap1_pending <= 1'b0;
+					end
+					cap1_cnt <= {reg_wdata[15], 3'b000, reg_wdata[11:9],
+					             reg_wdata[8] & reg_wdata[15]};
+				end
+			end else if (is_cap0dl) cap0_dadw[13:0] <= reg_wdata[15:2];
+			else if (is_cap0dh) cap0_dadw[24:14] <= reg_wdata[10:0];
+			else if (reg_addr[15:0] == 16'h0514) cap0_len <= reg_wdata;
+			else if (is_cap1dl) cap1_dadw[13:0] <= reg_wdata[15:2];
+			else if (is_cap1dh) cap1_dadw[24:14] <= reg_wdata[10:0];
+			else if (reg_addr[15:0] == 16'h051C) cap1_len <= reg_wdata;
+		end
+
+		// --- capture timers and FIFO appends (only while the mixer runs) ---
+		if (htick && snd_cnt[15]) begin
+			if (cap0_cnt[7]) begin
+				if (cap0_tc == 16'hFFFF) begin
+					cap0_tc <= c_tmr[1];
+					if (cap0_cnt[3]) begin
+						if (cap0_level < 5'd16) begin
+							cap0_fifo[cap0_wp] <= cap0_s8;
+							cap0_wp <= cap0_wp + 4'd1;
+							cap0_level <= cap0_level + 5'd1;
+							if (cap0_level == 5'd15) cap0_pending <= 1'b1;
+							if (cap0_pos + 18'd1 >= cap0_bytes) begin
+								cap0_pos <= 18'd0;
+								if (cap0_level + 5'd1 >= 5'd4) cap0_pending <= 1'b1;
+								if (cap0_cnt[2]) cap0_cnt[7] <= 1'b0;
+							end else cap0_pos <= cap0_pos + 18'd1;
+						end
+					end else begin
+						if (cap0_level <= 5'd14) begin
+							cap0_fifo[cap0_wp] <= cap0_s16[7:0];
+							cap0_fifo[cap0_wp + 4'd1] <= cap0_s16[15:8];
+							cap0_wp <= cap0_wp + 4'd2;
+							cap0_level <= cap0_level + 5'd2;
+							if (cap0_level + 5'd2 >= 5'd16) cap0_pending <= 1'b1;
+							if (cap0_pos + 18'd2 >= cap0_bytes) begin
+								cap0_pos <= 18'd0;
+								if (cap0_level + 5'd2 >= 5'd4) cap0_pending <= 1'b1;
+								if (cap0_cnt[2]) cap0_cnt[7] <= 1'b0;
+							end else cap0_pos <= cap0_pos + 18'd2;
+						end
+					end
+				end else cap0_tc <= cap0_tc + 16'd1;
+			end
+			if (cap1_cnt[7]) begin
+				if (cap1_tc == 16'hFFFF) begin
+					cap1_tc <= c_tmr[3];
+					if (cap1_cnt[3]) begin
+						if (cap1_level < 5'd16) begin
+							cap1_fifo[cap1_wp] <= cap1_s8;
+							cap1_wp <= cap1_wp + 4'd1;
+							cap1_level <= cap1_level + 5'd1;
+							if (cap1_level == 5'd15) cap1_pending <= 1'b1;
+							if (cap1_pos + 18'd1 >= cap1_bytes) begin
+								cap1_pos <= 18'd0;
+								if (cap1_level + 5'd1 >= 5'd4) cap1_pending <= 1'b1;
+								if (cap1_cnt[2]) cap1_cnt[7] <= 1'b0;
+							end else cap1_pos <= cap1_pos + 18'd1;
+						end
+					end else begin
+						if (cap1_level <= 5'd14) begin
+							cap1_fifo[cap1_wp] <= cap1_s16[7:0];
+							cap1_fifo[cap1_wp + 4'd1] <= cap1_s16[15:8];
+							cap1_wp <= cap1_wp + 4'd2;
+							cap1_level <= cap1_level + 5'd2;
+							if (cap1_level + 5'd2 >= 5'd16) cap1_pending <= 1'b1;
+							if (cap1_pos + 18'd2 >= cap1_bytes) begin
+								cap1_pos <= 18'd0;
+								if (cap1_level + 5'd2 >= 5'd4) cap1_pending <= 1'b1;
+								if (cap1_cnt[2]) cap1_cnt[7] <= 1'b0;
+							end else cap1_pos <= cap1_pos + 18'd2;
+						end
+					end
+				end else cap1_tc <= cap1_tc + 16'd1;
+			end
 		end
 	end
 end

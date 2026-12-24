@@ -164,6 +164,8 @@ nds-sm,67c94bfd7ed9,4,off,8.0,ALL,on,on,on,ok,4135,38800,37587,3982824,-5.408,-4
 nds-smwb,539b68ea2b62,4,off,8.0,ALL,on,on,on,ok,4058,36637,33990,3993644,-4.413,-24620.231,0.247,0.237,-0.389,ascal:ascal|o_hcpt[1],ascal:ascal|o_vcpt_pre[5],-0.478,6.443,27,100
 nds-strict-s2,0ae86a4d799c,2,off,8.0,ALL,on,on,on,ok,4183,39970,38051,4156568,-5.988,-25621.176,0.249,0.249,-0.483,ascal:ascal|o_vcpt_pre3[7],ascal:ascal|o_fload[1],-0.472,6.543,3,100
 nds-strict-s4,0ae86a4d799c,4,off,8.0,ALL,on,on,on,ok,4188,39943,38078,4142076,-5.328,-24071.976,0.250,0.250,-0.194,ascal:ascal|o_hcpt[2],ascal:ascal|o_vcpt_pre[8],-0.476,6.250,22,100
+nds-strict5-s2,939c1dae0ca4,2,off,8.0,ALL,on,on,on,ok,4143,38854,36945,4135056,-4.860,-37597.609,0.246,0.246,-0.094,ascal:ascal|o_h_poly_t.g0[15],ascal:ascal|o_h_poly_pix.g[0],-0.436,6.190,6,100
+nds-strict5-s4,939c1dae0ca4,4,off,8.0,ALL,on,on,on,ok,4147,38763,36853,4142812,-6.242,-43926.189,0.257,0.257,-0.288,ascal:ascal|o_v_poly_t.g1[17],ascal:ascal|o_v_poly_pix.g[3],-0.824,5.996,26,100
 nds-struct,afc9f0a28c23,2,off,8.0,ALL,on,on,on,ok,4138,38459,32805,3748048,-14.165,-52338.245,0.250,0.158,-1.121,,,,,,
 nds-sum-s2,c738c3bf8448,2,off,8.0,ALL,on,on,on,ok,4191,40325,38185,4079660,-4.969,-34313.716,0.251,0.251,-0.526,,,,,,
 nds-sum-s4,c738c3bf8448,4,off,8.0,ALL,on,on,on,ok,4191,40283,38144,4037796,-5.300,-37641.902,0.244,0.200,0.038,,,,,,

@@ -24,6 +24,7 @@ module engine_a (
 	input            reg_we,
 	input      [6:0] reg_addr,
 	input     [15:0] reg_data,
+	input            d3_enable,   // DISP3DCNT bit 0 from main_bus
 
 	// palette / OAM second read ports (2-cycle latency)
 	output     [9:0] pal_addr,
@@ -82,6 +83,7 @@ renderer_2d renderer (
 `else
 	.d3_present(1'b1),
 `endif
+	.d3_enable(d3_enable),
 	.bg_base(24'h000000),   // Engine A BG window
 	.obj_base(24'h400000)   // Engine A OBJ window
 );

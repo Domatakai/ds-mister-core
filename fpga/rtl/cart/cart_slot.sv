@@ -28,9 +28,9 @@
 // M1 is in: the read side keeps the last line it fetched and answers the
 // other three halfwords of it from that cache, so a cart read costs one
 // DDR round trip per line rather than one per halfword.
-// TODO(M4): save sector path via sd_* into SDRAM, save erase, and the
-//           cart unlock command sequence (0x00000555/0x00000AAA) that
-//           some 256 Mbit+ carts issue before large reads.
+// Save sector reads/writes/erase use the sd_* path into SDRAM. The cart
+// unlock command sequence (0x00000555/0x00000AAA) that some 256 Mbit+
+// carts issue before large reads is still TODO.
 //============================================================================
 module cart_slot (
 	input            clk,
