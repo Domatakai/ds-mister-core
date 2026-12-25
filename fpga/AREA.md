@@ -7718,7 +7718,8 @@ misses `pll_hdmi` and the seed 2 confirmation misses it too.
 
 The label `both bank writes captured` moved to the seed 4 row of that
 round; the firmware tree row is `both bank writes captured, firmware
-tree`, and the next strict round takes the label on its seed 4 row.
+tree`, and the strict5 seed 4 row is `both bank writes captured, ascal
+timing`.
 
 ### Strict 1:1 rewrite: capture, wireframe and ascal timing (2026-12-24)
 
@@ -7732,7 +7733,7 @@ and `nds-strict5-s2` are in `fits.csv`.
 
 | fit | LABs | ALMs | regs | `emu` setup | TNS | hold | worst hold | `pll_hdmi` | rbf |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| both bank writes captured | 4,147 | 38,763 | 36,853 | -6.242 | -43,926.189 | +0.257 | +0.257 | -0.288 | 4,142,812 |
+| both bank writes captured, ascal timing | 4,147 | 38,763 | 36,853 | -6.242 | -43,926.189 | +0.257 | +0.257 | -0.288 | 4,142,812 |
 | nds-strict5-s2 | 4,143 | 38,854 | 36,945 | -4.860 | -37,597.609 | +0.246 | +0.246 | -0.094 | 4,135,056 |
 
 Seed 4 uses 4,147 of 4,191 LABs (44 free), 38,763 ALMs (92%), 36,853
@@ -7783,4 +7784,75 @@ from -5.328 to -6.242. Seed 2 moves from 4,183 to 4,143 LABs, 39,970 to
 38,854 ALMs and 38,051 to 36,945 registers, with a 21,512-byte smaller
 rbf; `pll_hdmi` moves from -0.483 to -0.094 and `emu` from -5.988 to
 -4.860.
+
+### Strict ascal timing: both seeds green (2026-12-24)
+
+The working tree after the ascal timing cleanup (fingerprint
+`bf13f5f9cef2`) splits the polyphase sum from the bound, makes the
+luminance maximum parallel and precomputes the minimum-line flags from
+raw `vmin` without an extra register. Both fits ran the full flow --
+map, fit, TimeQuest and bitstream -- from fresh scratch copies
+`nds-strict6c-s4` and `nds-strict6c-s2`. `NDS.qsf` stays at SEED 4,
+TDS off, effort 8.0, `ALL` processors, retiming, P and D on; the seed 2
+copy changes only `SEED`. The rows `nds-strict6c-s4` and
+`nds-strict6c-s2` are in `fits.csv`.
+
+| fit | LABs | ALMs | regs | `emu` setup | TNS | hold | worst hold | `pll_hdmi` | rbf |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| both bank writes captured | 4,188 | 40,226 | 37,677 | -5.309 | -26,839.174 | +0.251 | +0.251 | +0.279 | 4,077,028 |
+| nds-strict6c-s2 | 4,181 | 39,778 | 36,867 | -6.432 | -45,065.626 | +0.246 | +0.162 | +0.027 | 4,103,964 |
+
+Seed 4 uses 4,188 of 4,191 LABs (3 free), 40,226 ALMs (96%), 37,677
+registers and a 4,077,028-byte rbf, in 53:16. Seed 2 uses 4,181 LABs
+(10 free), 39,778 ALMs (95%), 36,867 registers and a 4,103,964-byte
+rbf, in 51:55. Both keep 381 RAM blocks, 66 DSP blocks and 2,911,012
+block memory bits. Mapping is identical at both seeds: 37,909 ALMs
+needed, 55,459 combinational ALUTs and 34,202 dedicated logic
+registers. Against the strict5 tree `939c1dae0ca4`, mapping adds 11
+ALMs, removes 40 ALUTs and adds 24 registers.
+
+Setup slack per clock, in ns:
+
+| clock | strict6c, seed 4 | strict6c, seed 2 |
+|---|---:|---:|
+| `emu` | -5.309 | -6.432 |
+| `pll_hdmi` | +0.279 | +0.027 |
+| `h2f_user0_clk` | +3.198 | +2.952 |
+| `FPGA_CLK1_50` | +5.809 | +7.177 |
+| `FPGA_CLK2_50` | +12.030 | +8.982 |
+| `pll_audio` | +13.101 | +15.141 |
+| `FPGA_CLK3_50` | +18.702 | +18.793 |
+
+Hold slack per clock, in ns:
+
+| clock | strict6c, seed 4 | strict6c, seed 2 |
+|---|---:|---:|
+| `emu` | +0.251 | +0.246 |
+| `pll_hdmi` | +0.256 | +0.162 |
+| `pll_audio` | +0.262 | +0.269 |
+| `FPGA_CLK1_50` | +0.306 | +0.284 |
+| `FPGA_CLK2_50` | +0.373 | +0.400 |
+| `h2f_user0_clk` | +0.342 | +0.416 |
+| `FPGA_CLK3_50` | +0.460 | +0.463 |
+
+Both seeds close `pll_hdmi`: seed 4 at +0.279 ns and seed 2 at
++0.027 ns, each with TNS 0.000 and 0 failing endpoints in the 100 paths
+asked for. `emu` setup is red at both (-5.309 and -6.432). Hold passes
+at all clocks; worst hold is +0.251 ns on `emu` at seed 4 and +0.162 ns
+on `pll_hdmi` at seed 2. The worst `pll_hdmi` paths in the 100-path
+report are:
+
+```text
+seed 4  ascal:ascal|altsyncram:o_linf2[0].r[7]__8|altsyncram_m6n1:auto_generated|ram_block1a0~PORT_B_WRITE_ENABLE_REG
+     -> ascal:ascal|o_vpix_inner[0].g[6] (skew -2.004, data 4.249)
+seed 2  ascal:ascal|o_v_poly_use_adaptive
+     -> ascal:ascal|o_h_poly_phase.t1[14] (skew -0.245, data 6.260)
+```
+
+The release therefore meets the seed policy at both seeds, with no
+exception.
+
+The label `both bank writes captured` moved from the strict5 seed 4 row
+to the seed 4 row of this round; the strict5 row is `both bank writes
+captured, ascal timing`.
 

@@ -41,8 +41,7 @@ index 13a5171..a3084dc 100644
  				o_v_hmin_adj<=o_hmin + 5;
  
  				fracnn_v := o_vfrac(o_vfrac'left);
-@@ -2984,51 +2997,64 @@ BEGIN
- 				o_v_poly_pix<=poly_final(o_v_poly_t);
+@@ -2985,50 +2998,63 @@ BEGIN
  
  				-- CYCLE 12 -----------------------------------------
 -				o_hs<=o_hsv(11);
@@ -65,12 +64,12 @@ index 13a5171..a3084dc 100644
  				CASE o_vmode(2 DOWNTO 0) IS
  					WHEN "000" => -- Nearest
  						IF MASK(MASK_NEAREST)='1' THEN
--							o_r<=o_v_poly_pix.r;
--							o_g<=o_v_poly_pix.g;
--							o_b<=o_v_poly_pix.b;
-+							p_r<=o_v_poly_pix.r;
-+							p_g<=o_v_poly_pix.g;
-+							p_b<=o_v_poly_pix.b;
+-							o_r<=vpix_poly_v.r;
+-							o_g<=vpix_poly_v.g;
+-							o_b<=vpix_poly_v.b;
++							p_r<=vpix_poly_v.r;
++							p_g<=vpix_poly_v.g;
++							p_b<=vpix_poly_v.b;
  						END IF;
  					WHEN "001" | "010" => -- Bilinear | Sharp Bilinear
  						IF MASK(MASK_BILINEAR)='1' OR
@@ -94,12 +93,12 @@ index 13a5171..a3084dc 100644
  
  					WHEN OTHERS => -- Polyphase
  						IF MASK(MASK_POLY)='1' THEN
--							o_r<=o_v_poly_pix.r;
--							o_g<=o_v_poly_pix.g;
--							o_b<=o_v_poly_pix.b;
-+							p_r<=o_v_poly_pix.r;
-+							p_g<=o_v_poly_pix.g;
-+							p_b<=o_v_poly_pix.b;
+-							o_r<=vpix_poly_v.r;
+-							o_g<=vpix_poly_v.g;
+-							o_b<=vpix_poly_v.b;
++							p_r<=vpix_poly_v.r;
++							p_g<=vpix_poly_v.g;
++							p_b<=vpix_poly_v.b;
  						END IF;
  				END CASE;
  

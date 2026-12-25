@@ -25,6 +25,7 @@ Host memory map the bench uses, all inside main RAM at 0x02000000:
   0x50  ADPCM B index clamp, 4 words     (PNT=0  LEN=4)
   0x60  PCM8 loop buffer, 4 words        (PNT=2  LEN=2)
   0x70  constant 0x40 buffer, 16 bytes   (LEN=4 words)
+  0x80  constant 0xC0 capture buffer, 8 bytes
 
 Run:  python tools/gen_spu_vectors.py     (prints the Verilog fragments)
 """
@@ -249,6 +250,12 @@ def main():
     print("//   master 64 -> 4000")
     print()
     emit("constant 0x40", [0x40] * 16, 56)
+
+    # ---- constant 0xC0 buffer for the PCM8 channel-source capture check
+    print("// constant PCM8 0xC0 (sample -64): capture keeps 16.8")
+    print("//   -64 * 65/128 = -32.5, which rounds toward zero to -32")
+    print()
+    emit("constant 0xC0", [0xC0] * 8, 64)
 
 
 if __name__ == "__main__":
