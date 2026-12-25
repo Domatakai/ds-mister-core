@@ -70,10 +70,11 @@ The `wide1920` and `wide2048` geometries instantiate ascal with `OHRES =>
 2048` and drive a 1920- or 2048-column active line. Besides the head/stage
 delay comparison, `check_width` requires an exact `H_DISP`-tick active run
 with a moving picture at both ends of the line, so the 2048-deep line
-buffers are exercised at the cap and not only fitted. Each wide run also
-checks synthetic controls: an exact line must pass, while a line one tick
-short or long and a line whose last 128 pixels repeat the first 128 must
-fail.
+buffers are exercised at the cap and not only fitted. The wide geometry
+runs in the default clock and with a gapped o_ce, here with frame-buffer
+stalls as well. Each wide run also checks synthetic controls: an exact
+line must pass, while a line one tick short or long and a line whose last
+128 pixels repeat the first 128 must fail.
 
 `--gap-len N[,M]` (1..3) makes each gap a run of N disabled clocks rather
 than one, so "one enabled clock" is measured across a stall the stage sits

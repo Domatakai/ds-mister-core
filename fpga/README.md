@@ -2909,12 +2909,14 @@ python tools/check_ascal_stage.py --modes gapped --gap-len 2,3 \
            --video nearest
 
 # 27. the 2048-column cap: ascal with OHRES(2048) driven at a normal
-#     1920-column NDS width and at the 2048-column cap; the trace must hold
-#     an exact active line of that width with the picture at both edges,
-#     the width check must reject a short or long line and a wrong-edge
-#     picture, and the output stage must still be one enabled clock behind
-python tools/check_ascal_stage.py --modes plain \
-           --geometry wide1920,wide2048
+#     1920-column NDS width and at the 2048-column cap, in a 1:1 clock and
+#     a gapped one while the frame-buffer stub holds every fourth burst;
+#     the trace must hold an exact active line of that width with the
+#     picture at both edges, the width check must reject a short or long
+#     line and a wrong-edge picture, and the output stage must still be
+#     one enabled clock behind
+python tools/check_ascal_stage.py --modes plain,gapped \
+           --geometry wide1920,wide2048 --stall  # cap 720
 
 # 28. the OSD's line start, where the unshipped cut registers the compare:
 #     every drawn line must carry 256 pixels at the column the scaler's own
@@ -3028,19 +3030,21 @@ hand:
            --full-frame --stall
     python tools/check_ascal_stage.py --modes gapped --gap-len 2,3 \
            --video nearest
-    python tools/check_ascal_stage.py --modes plain \
-           --geometry wide1920,wide2048
+    python tools/check_ascal_stage.py --modes plain,gapped \
+           --geometry wide1920,wide2048 --stall
 
 The last step drives ascal with `OHRES => 2048` at a 1920-column and a
-2048-column active line, so the new NDS output width cap is simulated
-rather than only fitted. `check_width` requires an exact active run of that
-many ticks in the trace and a moving picture at both ends of it. Its
-synthetic controls require an exact line to pass and a line one tick short
-or long and a line whose last 128 pixels repeat the first 128 to fail. The
-head/stage comparison still holds in the same run.
+2048-column active line, in a 1:1 clock and a gapped one, while the
+frame-buffer stub holds every fourth burst, so the new NDS output width cap
+is simulated rather than only fitted. `check_width` requires an exact
+active run of that many ticks in the trace and a moving picture at both
+ends of it. Its synthetic controls require an exact line to pass and a line
+one tick short or long and a line whose last 128 pixels repeat the first
+128 to fail. The head/stage comparison still holds in the same run.
 
-Each is under three minutes; the four default-frame muxes in one build are
-140 s. The first covers the two interpolators the core wires and the two
+All but the wide step are under three minutes; the four default-frame muxes
+in one build are 140 s, and the wide step is 340 s. The first covers the two
+interpolators the core wires and the two
 it cannot: ascal's `mode(2 downto 0)` picks the VSCAL mux, and without the
 sharp and bicubic muxes there those branches would be compiled and never
 taken.
@@ -3358,11 +3362,13 @@ by side, 4:3 single screen, 2:3 for the stacked HDMI and 31 kHz pictures.
 The framework scaler's output width is capped at 2048 columns (was 2304)
 by `OHRES(2048)` on the NDS instance; the modes above use at most 512
 active columns. The cap is exercised in simulation by
-`check_ascal_stage.py --modes plain --geometry wide1920,wide2048`, which
-instantiates ascal with `OHRES(2048)` at 1920 and 2048 active columns and
-checks an exact-width active line with the picture at both edges and the
-output stage still one enabled clock behind; controls reject a line one
-tick short or long and a repeated-edge picture. Hardware is not tested.
+`check_ascal_stage.py --modes plain,gapped --geometry wide1920,wide2048
+--stall`, which instantiates ascal with `OHRES(2048)` at 1920 and 2048
+active columns, with o_ce every clock or gapped and the frame-buffer stub
+holding every fourth burst, and checks an exact-width active line with the
+picture at both edges and the output stage still one enabled clock behind;
+controls reject a line one tick short or long and a repeated-edge picture.
+Hardware is not tested.
 
 ### The DS rows that do something
 
