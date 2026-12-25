@@ -1340,15 +1340,17 @@ the fit, so the rule is:
   the check; a tree whose second seed is red passes with the exception
   printed, so the state of the release is on every run rather than in memory.
 
-The current strict tree (`bf13f5f9cef2`) is green at both seeds: seed 4
-reads `pll_hdmi` +0.279 and seed 2 +0.027, so the release meets the pair
-(AREA.md, *Strict ascal timing: both seeds green*). A 9-bit polyphase
-encoding was fitted at both seeds and rejected: it added LAB sites (4,189
-and 4,191) and missed `pll_hdmi` at both seeds (-0.039 and -0.035 ns), so
-ascal stayed unchanged (AREA.md, *Rejected 9-bit polyphase sum encoding*).
-The paragraphs below record the earlier ladder hunt, and they use
-"shipped tree" for the pre-strict tree (`dca8d3291a78`). The nearest miss
-was ascal's output stage, fitted at four seeds: green at 1, 4 and 5
+The current strict tree (`9f6adf7b032d`) is green at both seeds: seed 4
+reads `pll_hdmi` +0.360 and seed 2 +0.399, with 64 and 70 free LABs;
+seed 4 uses 4,127 of 4,191 LABs (AREA.md, *Strict6f: 2048-wide scaler
+line buffers*). It sets the NDS scaler to `OHRES(2048)`, so the output
+width cap is 2048 columns (was 2304). A 9-bit polyphase encoding was
+fitted at both seeds and rejected: it added LAB sites (4,189 and 4,191)
+and missed `pll_hdmi` at both seeds (-0.039 and -0.035 ns), so that
+round left ascal unchanged (AREA.md, *Rejected 9-bit polyphase sum
+encoding*). The paragraphs below record the earlier ladder hunt, and they
+use "shipped tree" for the pre-strict tree (`dca8d3291a78`). The nearest
+miss was ascal's output stage, fitted at four seeds: green at 1, 4 and 5
 (+0.215, +0.092, +0.046), red at 2 by 0.032 (AREA.md, *An output stage in
 `ascal`*). It still fails the pair, so it waited in what is now
 `fpga/docs/ladder.patch` (*The ladder, saved* in AREA.md), like the
@@ -1897,10 +1899,11 @@ records, 01:14:57 in the release run through `build.bat`, on 5:39:59
 and 3:52:27 of CPU (`NUM_PARALLEL_PROCESSORS ALL` is set). A
 build with the ten macros above and `PLACEMENT_EFFORT_MULTIPLIER 8.0` at
 seed 4, the seed `NDS.qsf` holds, fits: the last full compile of this
-tree reports **4,188 of 4,191 LABs**, 40,226 ALMs, `emu` setup -5.309,
-hold +0.251 and a 4,077,028-byte `NDS.rbf`, with no fitter or assembler
-error; `pll_hdmi` closes at +0.279 ns. The seed 2 confirmation uses
-4,181 LABs, 39,778 ALMs and closes `pll_hdmi` at +0.027 ns. The
+tree reports **4,127 of 4,191 LABs**, 38,531 ALMs, `emu` setup -6.201,
+hold +0.244 (worst hold +0.202) and a 4,070,500-byte `NDS.rbf`, with no
+fitter or assembler error; `pll_hdmi` closes at +0.360 ns. The seed 2
+confirmation uses 4,121 LABs, 38,439 ALMs and closes `pll_hdmi` at
++0.399 ns. The
 2026-11-09 release run of the
 same settings recorded 4,138 LABs, a 3,783,032-byte `NDS.rbf`, 18 fitter
 warnings,
@@ -2122,10 +2125,10 @@ the BIOS vectors and bypasses the SWI HLE bank; the 256 KB firmware image
 (F5) lives in spare DDR3 and the SPI flash serves it across
 `00000h..3FFFFh`, with writes remaining volatile. The BIOS ROM block costs
 32 M10K blocks (262,144 block memory bits). With the firmware storage
-block the fit uses 4,188 of 4,191 LABs at seed 4 and 4,181 at seed 2:
-40,226 ALMs, 37,677 registers and a 4,077,028-byte `NDS.rbf` at seed
-4, and 39,778 ALMs, 36,867 registers and 4,103,964 bytes at seed 2.
-Both seeds close `pll_hdmi` (+0.279 ns at seed 4 and +0.027 ns at seed
+block the fit uses 4,127 of 4,191 LABs at seed 4 and 4,121 at seed 2:
+38,531 ALMs, 36,830 registers and a 4,070,500-byte `NDS.rbf` at seed
+4, and 38,439 ALMs, 36,885 registers and 4,050,860 bytes at seed 2.
+Both seeds close `pll_hdmi` (+0.360 ns at seed 4 and +0.399 ns at seed
 2) and `emu` remains red; `AREA.md` records the tree and the margins.
 Real-BIOS boot is not hardware-validated yet.
 With a USB-Blaster attached, `jtag.cdf` (generated at compile time) can
@@ -3332,6 +3335,11 @@ blanking interval is line and frame tail.
 
 Aspect (the ARC values sent to the framework) follows the mode: 8:3 side
 by side, 4:3 single screen, 2:3 for the stacked HDMI and 31 kHz pictures.
+
+The framework scaler's output width is capped at 2048 columns (was 2304)
+by `OHRES(2048)` on the NDS instance; the modes above use at most 512
+active columns. This cap is backed by the two fits only; no simulation
+or hardware test drives the `OHRES(2048)` instance.
 
 ### The DS rows that do something
 

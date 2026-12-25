@@ -734,6 +734,7 @@ wire         bob_deint;
 		.DOWNSCALE_NN("true"),
 	`endif
 		.FRAC(8),
+		.OHRES(2048),
 `ifdef MENU_CORE
 		.N_BURST(2048),
 `endif

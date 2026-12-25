@@ -7799,7 +7799,7 @@ copy changes only `SEED`. The rows `nds-strict6c-s4` and
 
 | fit | LABs | ALMs | regs | `emu` setup | TNS | hold | worst hold | `pll_hdmi` | rbf |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| both bank writes captured | 4,188 | 40,226 | 37,677 | -5.309 | -26,839.174 | +0.251 | +0.251 | +0.279 | 4,077,028 |
+| both bank writes captured, strict6c | 4,188 | 40,226 | 37,677 | -5.309 | -26,839.174 | +0.251 | +0.251 | +0.279 | 4,077,028 |
 | nds-strict6c-s2 | 4,181 | 39,778 | 36,867 | -6.432 | -45,065.626 | +0.246 | +0.162 | +0.027 | 4,103,964 |
 
 Seed 4 uses 4,188 of 4,191 LABs (3 free), 40,226 ALMs (96%), 37,677
@@ -7853,8 +7853,9 @@ The release therefore meets the seed policy at both seeds, with no
 exception.
 
 The label `both bank writes captured` moved from the strict5 seed 4 row
-to the seed 4 row of this round; the strict5 row is `both bank writes
-captured, ascal timing`.
+to the seed 4 row of this round, then to the strict6f seed 4 row; the
+strict5 row is `both bank writes captured, ascal timing` and this row is
+`both bank writes captured, strict6c`.
 
 ### Rejected 9-bit polyphase sum encoding (2026-12-24)
 
@@ -7899,7 +7900,94 @@ seed 2  ascal:ascal|o_v_poly_t.g0[17] -> ascal:ascal|o_v_poly_sum.g[0]
 ```
 
 The 18 flops saved are not enough to pay for that pre-register clip logic.
-The attempt is rejected: ascal is back at `bf13f5f9cef2`, the shipped row
-stays `nds-strict6c-s4` (`both bank writes captured`), and both strict6c
+The attempt is rejected: ascal is back at `bf13f5f9cef2`, and both strict6c
 seeds remain green on `pll_hdmi`.
+
+### Strict6f: 2048-wide scaler line buffers (2026-12-24)
+
+The next ascal-tree change (fingerprint `9f6adf7b032d`) sets the NDS
+`ascal` instance's `OHRES` generic to 2048 in `fpga/sys/sys_top.v`. The
+old value was 2304, which built four extra 256 x 24-bit line-buffer
+tails (`o_linf0` to `o_linf3`) beside the 2048-deep main lines. The new
+value removes those tails and their read mux, and drops block memory
+from 2,911,012 to 2,886,436 bits and RAM blocks from 381 to 377. The
+ascal RTL is unchanged.
+
+This caps the NDS output width at 2048 columns (was 2304). `sys_top`
+defaults `WIDTH` to 1920, and the scaler's 2048-wide line buffer covers
+active columns 0 to 2047. A requested width above 2048 columns is no
+longer supported. No simulation or hardware test drives `OHRES(2048)`;
+the two fits are the evidence. The ascal stage trace uses the module
+default `OHRES` and is unchanged.
+
+Both fits ran from fresh scratch copies `nds-strict6f-s4` and
+`nds-strict6f-s2` (SEED 4 and SEED 2, TDS off, effort 8.0, `ALL`
+processors, retiming, P and D on). The rows `nds-strict6f-s4` and
+`nds-strict6f-s2` are in `fits.csv`.
+
+| fit | LABs | ALMs | regs | `emu` setup | TNS | hold | worst hold | `pll_hdmi` | rbf |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| both bank writes captured | 4,127 | 38,531 | 36,830 | -6.201 | -41,674.991 | +0.244 | +0.202 | +0.360 | 4,070,500 |
+| nds-strict6f-s2 | 4,121 | 38,439 | 36,885 | -5.702 | -41,297.945 | +0.248 | +0.248 | +0.399 | 4,050,860 |
+
+Seed 4 uses 4,127 of 4,191 LABs (64 free), 38,531 ALMs (92%), 36,830
+registers and a 4,070,500-byte rbf, in 48:01. Seed 2 uses 4,121 LABs
+(70 free), 38,439 ALMs (92%), 36,885 registers and a 4,050,860-byte
+rbf, in 49:42. Both keep 377 RAM blocks, 66 DSP blocks and 2,886,436
+block memory bits. Mapping is identical at both seeds: 37,853 ALMs
+needed, 55,426 combinational ALUTs and 34,188 dedicated logic
+registers. Against the strict6c tree `bf13f5f9cef2`, mapping removes 56
+ALMs, 33 ALUTs and 14 registers, and removes 24,576 block memory bits.
+
+Setup slack per clock, in ns:
+
+| clock | strict6f, seed 4 | strict6f, seed 2 |
+|---|---:|---:|
+| `emu` | -6.201 | -5.702 |
+| `pll_hdmi` | +0.360 | +0.399 |
+| `h2f_user0_clk` | +3.629 | +3.711 |
+| `FPGA_CLK1_50` | +6.236 | +6.995 |
+| `FPGA_CLK2_50` | +9.490 | +8.772 |
+| `pll_audio` | +14.610 | +14.754 |
+| `FPGA_CLK3_50` | +18.604 | +18.879 |
+
+Hold slack per clock, in ns:
+
+| clock | strict6f, seed 4 | strict6f, seed 2 |
+|---|---:|---:|
+| `emu` | +0.244 | +0.248 |
+| `pll_hdmi` | +0.202 | +0.256 |
+| `pll_audio` | +0.278 | +0.271 |
+| `FPGA_CLK1_50` | +0.269 | +0.273 |
+| `FPGA_CLK2_50` | +0.335 | +0.318 |
+| `h2f_user0_clk` | +0.373 | +0.374 |
+| `FPGA_CLK3_50` | +0.461 | +0.449 |
+
+Both seeds close `pll_hdmi`: seed 4 at +0.360 ns and seed 2 at
++0.399 ns, each with TNS 0.000 and 0 failing endpoints in the 100 paths
+asked for. `emu` setup is red at both (-6.201 and -5.702). Hold passes
+at all clocks; worst hold is +0.202 ns on `pll_hdmi` at seed 4 and
++0.248 ns on `emu` at seed 2. The worst `pll_hdmi` paths in the 100-path
+report are:
+
+```text
+seed 4  ascal:ascal|o_hpix2.b[2] -> ascal:ascal|o_h_lum_q[4]
+        (skew -0.113, data 6.059)
+seed 2  ascal:ascal|o_v_poly_use_adaptive
+     -> ascal:ascal|o_h_poly_phase.t1[12] (skew -0.255, data 5.878)
+```
+
+Against the strict6c tree `bf13f5f9cef2`, seed 4 moves from 4,188 to
+4,127 LABs (-61), 40,226 to 38,531 ALMs (-1,695), 37,677 to 36,830
+registers (-847) and 4,077,028 to 4,070,500 rbf bytes (-6,528);
+`pll_hdmi` moves from +0.279 to +0.360 and `emu` from -5.309 to -6.201.
+Seed 2 moves from 4,181 to 4,121 LABs (-60), 39,778 to 38,439 ALMs
+(-1,339), 36,867 to 36,885 registers (+18) and 4,103,964 to 4,050,860
+rbf bytes (-53,104); `pll_hdmi` moves from +0.027 to +0.399 and `emu`
+from -6.432 to -5.702. The extra 61 and 60 free LAB sites are the
+headroom recovered this round.
+
+The label `both bank writes captured` moves from the strict6c seed 4 row
+to the strict6f seed 4 row. The strict6c row is `both bank writes
+captured, strict6c`.
 
