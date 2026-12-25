@@ -7856,3 +7856,50 @@ The label `both bank writes captured` moved from the strict5 seed 4 row
 to the seed 4 row of this round; the strict5 row is `both bank writes
 captured, ascal timing`.
 
+### Rejected 9-bit polyphase sum encoding (2026-12-24)
+
+The next ascal attempt packed each polyphase channel into nine bits before
+the sum register (`r,g,b : unsigned(8 DOWNTO 0)`): bit 8 marked the high
+clip and bits 7..0 held the data, zeroed on the low clip. The eight-bit
+result then needed only the high-clip test. The encoding is exact against
+the 12-bit `bits 18 DOWNTO 7` form, and old-vs-new traces match for nearest
+and poly. Both fits ran from fresh scratch copies `nds-strict6d-s4` and
+`nds-strict6d-s2`; the rows are in `fits.csv`.
+
+It did not recover LAB headroom and it broke `pll_hdmi` at both seeds:
+
+| fit | LABs | ALMs | regs | `emu` setup | TNS | hold | worst hold | `pll_hdmi` | rbf |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| nds-strict6d-s4 | 4,189 | 40,156 | 37,793 | -5.740 | -21,161.710 | +0.250 | +0.160 | -0.039 | 4,160,292 |
+| nds-strict6d-s2 | 4,191 | 40,232 | 37,777 | -5.302 | -21,839.161 | +0.246 | +0.246 | -0.035 | 4,163,276 |
+
+Seed 4 uses 4,189 of 4,191 LABs (2 free), 40,156 ALMs (96%), 37,793
+registers and a 4,160,292-byte rbf, in 51:54. Seed 2 uses all 4,191 LABs,
+40,232 ALMs (96%), 37,777 registers and a 4,163,276-byte rbf, in 52:16.
+Mapping is identical at both seeds: 37,818 ALMs needed, 55,510
+combinational ALUTs and 34,184 dedicated logic registers. Against the
+strict6c tree `bf13f5f9cef2`, mapping removes 91 ALMs and 18 registers but
+adds 51 ALUTs. Fitting is not better either: seed 4 is one LAB site up
+(4,188 to 4,189) and seed 2 ten up (4,181 to 4,191); seed 4 removes 70
+ALMs and adds 116 registers, seed 2 adds 454 ALMs and 910 registers. The
+rbf grows by 83,264 bytes at seed 4 and 59,312 bytes at seed 2.
+
+Setup `pll_hdmi` is -0.039 ns at seed 4 (TNS -0.039, 1 failing endpoint
+in 100 paths) and -0.035 ns at seed 2 (TNS -0.277, 9 in 100). `emu` setup
+is red at both (-5.740 and -5.302). Hold passes at all clocks; worst hold
+is +0.160 ns on `pll_hdmi` at seed 4 and +0.246 ns on `emu` at seed 2.
+The worst `pll_hdmi` paths are the new work after the sum adder and before
+the sum register:
+
+```text
+seed 4  ascal:ascal|o_h_poly_t.r0[19] -> ascal:ascal|o_h_poly_sum.r[6]
+        (skew -0.775, data 5.796)
+seed 2  ascal:ascal|o_v_poly_t.g0[17] -> ascal:ascal|o_v_poly_sum.g[0]
+        (skew -0.426, data 6.141)
+```
+
+The 18 flops saved are not enough to pay for that pre-register clip logic.
+The attempt is rejected: ascal is back at `bf13f5f9cef2`, the shipped row
+stays `nds-strict6c-s4` (`both bank writes captured`), and both strict6c
+seeds remain green on `pll_hdmi`.
+

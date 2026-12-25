@@ -1342,10 +1342,13 @@ the fit, so the rule is:
 
 The current strict tree (`bf13f5f9cef2`) is green at both seeds: seed 4
 reads `pll_hdmi` +0.279 and seed 2 +0.027, so the release meets the pair
-(AREA.md, *Strict ascal timing: both seeds green*). The paragraphs below
-record the earlier ladder hunt, and they use "shipped tree" for the
-pre-strict tree (`dca8d3291a78`). The nearest miss was ascal's output stage,
-fitted at four seeds: green at 1, 4 and 5
+(AREA.md, *Strict ascal timing: both seeds green*). A 9-bit polyphase
+encoding was fitted at both seeds and rejected: it added LAB sites (4,189
+and 4,191) and missed `pll_hdmi` at both seeds (-0.039 and -0.035 ns), so
+ascal stayed unchanged (AREA.md, *Rejected 9-bit polyphase sum encoding*).
+The paragraphs below record the earlier ladder hunt, and they use
+"shipped tree" for the pre-strict tree (`dca8d3291a78`). The nearest miss
+was ascal's output stage, fitted at four seeds: green at 1, 4 and 5
 (+0.215, +0.092, +0.046), red at 2 by 0.032 (AREA.md, *An output stage in
 `ascal`*). It still fails the pair, so it waited in what is now
 `fpga/docs/ladder.patch` (*The ladder, saved* in AREA.md), like the
