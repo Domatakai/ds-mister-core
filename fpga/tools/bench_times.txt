@@ -81,4 +81,5 @@
    57.1  2026-12-06  python tools/check_ascal_stage.py --modes plain --video poly --full-frame --stall
    54.5  2026-12-06  python tools/check_ascal_stage.py --modes plain --geometry down --full-frame --stall
   121.7  2026-12-06  python tools/check_ascal_stage.py --modes gapped --gap-len 2,3 --video nearest
+   98.8  2026-12-25  python tools/check_ascal_stage.py --modes plain --geometry wide1920,wide2048
   308.5  2026-12-06  python tools/check_osd_align.py

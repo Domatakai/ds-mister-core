@@ -1344,8 +1344,9 @@ The current strict tree (`9f6adf7b032d`) is green at both seeds: seed 4
 reads `pll_hdmi` +0.360 and seed 2 +0.399, with 64 and 70 free LABs;
 seed 4 uses 4,127 of 4,191 LABs (AREA.md, *Strict6f: 2048-wide scaler
 line buffers*). It sets the NDS scaler to `OHRES(2048)`, so the output
-width cap is 2048 columns (was 2304). A 9-bit polyphase encoding was
-fitted at both seeds and rejected: it added LAB sites (4,189 and 4,191)
+width cap is 2048 columns (was 2304); the ascal stage check drives ascal
+with `OHRES(2048)` at 1920 and 2048 columns. A 9-bit polyphase encoding
+was fitted at both seeds and rejected: it added LAB sites (4,189 and 4,191)
 and missed `pll_hdmi` at both seeds (-0.039 and -0.035 ns), so that
 round left ascal unchanged (AREA.md, *Rejected 9-bit polyphase sum
 encoding*). The paragraphs below record the earlier ladder hunt, and they
@@ -2907,7 +2908,14 @@ python tools/check_ascal_stage.py --modes plain --geometry down \
 python tools/check_ascal_stage.py --modes gapped --gap-len 2,3 \
            --video nearest
 
-# 27. the OSD's line start, where the unshipped cut registers the compare:
+# 27. the 2048-column cap: ascal with OHRES(2048) driven at a normal
+#     1920-column NDS width and at the 2048-column cap; the trace must hold
+#     a full active line of that width with the picture at both edges and
+#     the output stage still one enabled clock behind
+python tools/check_ascal_stage.py --modes plain \
+           --geometry wide1920,wide2048
+
+# 28. the OSD's line start, where the unshipped cut registers the compare:
 #     every drawn line must carry 256 pixels at the column the scaler's own
 #     arithmetic names, the cut's trace must be the tree's at two widths, a
 #     picture under the overlay must survive outside it and become the
@@ -3007,7 +3015,7 @@ the check is
 
     stage[i+1] == head[i]      all 2000 traced ticks, all eight fields
 
-`run_benches.py` takes it as five steps, and this is also how to run it by
+`run_benches.py` takes it as six steps, and this is also how to run it by
 hand:
 
     python tools/check_ascal_stage.py --modes plain \
@@ -3017,8 +3025,16 @@ hand:
            --full-frame --stall
     python tools/check_ascal_stage.py --modes plain --geometry down \
            --full-frame --stall
-        python tools/check_ascal_stage.py --modes gapped --gap-len 2,3 \
+    python tools/check_ascal_stage.py --modes gapped --gap-len 2,3 \
            --video nearest
+    python tools/check_ascal_stage.py --modes plain \
+           --geometry wide1920,wide2048
+
+The last step drives ascal with `OHRES => 2048` at a 1920-column and a
+2048-column active line, so the new NDS output width cap is simulated
+rather than only fitted. `check_width` requires a complete active run of
+that many ticks in the trace and a moving picture at both ends of it; the
+head/stage comparison still holds in the same run.
 
 Each is under three minutes; the four default-frame muxes in one build are
 140 s. The first covers the two interpolators the core wires and the two
@@ -3338,8 +3354,11 @@ by side, 4:3 single screen, 2:3 for the stacked HDMI and 31 kHz pictures.
 
 The framework scaler's output width is capped at 2048 columns (was 2304)
 by `OHRES(2048)` on the NDS instance; the modes above use at most 512
-active columns. This cap is backed by the two fits only; no simulation
-or hardware test drives the `OHRES(2048)` instance.
+active columns. The cap is exercised in simulation by
+`check_ascal_stage.py --modes plain --geometry wide1920,wide2048`, which
+instantiates ascal with `OHRES(2048)` at 1920 and 2048 active columns and
+checks a full active line with the picture at both edges and the output
+stage still one enabled clock behind. Hardware is not tested.
 
 ### The DS rows that do something
 

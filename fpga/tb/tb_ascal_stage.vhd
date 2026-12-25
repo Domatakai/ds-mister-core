@@ -16,11 +16,12 @@
 -- one *enabled* clock rather than one clock.
 --
 -- Generics select the interpolator (VMODE), a flat polyphase coefficient
--- load (POLY), the output geometry and trace window, and whether the
--- frame-buffer stub holds read commands (STALL_EVERY/STALL_LEN). One bench
--- therefore covers the upscale and the shrink, the muxes the core cannot
--- select, a whole output frame, and a scaler whose reads are not answered
--- on the clock they are asked.
+-- load (POLY), the output line-buffer depth (OHRES), the framebuffer height
+-- (FB_H), the output geometry and trace window, and whether the frame-buffer
+-- stub holds read commands (STALL_EVERY/STALL_LEN). One bench therefore
+-- covers the upscale, the shrink, the 2048-deep line buffers at 1920 and
+-- 2048 columns, the muxes the core cannot select, a whole output frame, and
+-- a scaler whose reads are not answered on the clock they are asked.
 --
 -- Two properties are asserted rather than assumed. OCE_LOW makes the gapped
 -- clock hold o_ce low for a run of clocks, and the bench reports the longest
@@ -53,6 +54,8 @@ entity tb_ascal_stage is
         POLY        : boolean := false;  -- load the coefficient RAM
         STALL_EVERY : natural := 0;      -- hold every Nth read this long
         STALL_LEN   : natural := 3;
+        OHRES       : natural := 4096;   -- output line-buffer depth
+        FB_H        : natural := 32;     -- framebuffer height (o_fb_vsize)
         IN_W        : natural := 48;
         IN_H        : natural := 24;
         N_FRAMES    : natural := 14;
@@ -100,9 +103,17 @@ architecture sim of tb_ascal_stage is
 
     function init_mem return mem_array is
         variable m : mem_array;
+        variable w : std_logic_vector(127 downto 0);
     begin
+        -- fill all eight 16bpp pixels of each word, so a wide output line
+        -- has a moving picture at its right edge and not only in word 0
         for k in 0 to MEM_WORDS - 1 loop
-            m(k) := std_logic_vector(to_unsigned((k * 7919 + 3) mod 65521, 128));
+            for lane in 0 to 7 loop
+                w(lane * 16 + 15 downto lane * 16) :=
+                    std_logic_vector(to_unsigned(
+                        (k * 7919 + lane * 104729 + 3) mod 65521, 16));
+            end loop;
+            m(k) := w;
         end loop;
         return m;
     end function init_mem;
@@ -162,7 +173,7 @@ architecture sim of tb_ascal_stage is
     -- frame buffer parameters
     signal o_fb_ena    : std_logic := '1';
     signal o_fb_hsize  : nat12 := 64;
-    signal o_fb_vsize  : nat12 := 32;
+    signal o_fb_vsize  : nat12 := FB_H;
     signal o_fb_format : unsigned(5 downto 0) := "000100";
     signal o_fb_base   : unsigned(31 downto 0) := x"2000_0000";
     signal o_fb_stride : unsigned(13 downto 0) := to_unsigned(128, 14);
@@ -313,7 +324,7 @@ begin
             PALETTE2  => false,
             ADAPTIVE  => false,
             FRAC      => 8,
-            OHRES     => 4096,
+            OHRES     => OHRES,
             IHRES     => 2048,
             N_DW      => 128,
             N_AW      => 16,

@@ -7916,9 +7916,12 @@ ascal RTL is unchanged.
 This caps the NDS output width at 2048 columns (was 2304). `sys_top`
 defaults `WIDTH` to 1920, and the scaler's 2048-wide line buffer covers
 active columns 0 to 2047. A requested width above 2048 columns is no
-longer supported. No simulation or hardware test drives `OHRES(2048)`;
-the two fits are the evidence. The ascal stage trace uses the module
-default `OHRES` and is unchanged.
+longer supported. The ascal stage bench now takes an `OHRES` generic and
+the tool adds `wide1920` and `wide2048` geometries with `OHRES => 2048`;
+`python tools/check_ascal_stage.py --modes plain --geometry
+wide1920,wide2048` runs both widths and requires a full active line of
+that width with moving pixels at both ends plus the one-enabled-clock
+stage delay. No hardware test drives `OHRES(2048)`.
 
 Both fits ran from fresh scratch copies `nds-strict6f-s4` and
 `nds-strict6f-s2` (SEED 4 and SEED 2, TDS off, effort 8.0, `ALL`

@@ -60,11 +60,17 @@ source when two variants are compared:
     its syncs, as the core's `iauto='1'` does.
 
 The bench selects the interpolator (`--video nearest,bilinear,sharp,bicubic,
-poly`), the clock (`--modes plain,gapped`), the geometry (`--geometry up,down`)
-and whether the frame-buffer stub ever stalls a burst (`--stall`), so the muxes
-and the shrink path the core does not take are run rather than compiled and
-never taken. `--full-frame` traces a whole output frame instead of a dozen
-lines.
+poly`), the clock (`--modes plain,gapped`), the geometry (`--geometry
+up,down,wide1920,wide2048`, comma separated) and whether the frame-buffer stub
+ever stalls a burst (`--stall`), so the muxes and the shrink path the core
+does not take are run rather than compiled and never taken. `--full-frame`
+traces a whole output frame instead of a dozen lines.
+
+The `wide1920` and `wide2048` geometries instantiate ascal with `OHRES =>
+2048` and drive a 1920- or 2048-column active line. Besides the head/stage
+delay comparison, `check_width` requires the trace to contain a complete
+`H_DISP`-tick active run with a moving picture at both ends of the line, so
+the 2048-deep line buffers are exercised at the cap and not only fitted.
 
 `--gap-len N[,M]` (1..3) makes each gap a run of N disabled clocks rather
 than one, so "one enabled clock" is measured across a stall the stage sits
@@ -73,7 +79,8 @@ keep the guard from being tuned to a number.
 
 Usage:  python tools/check_ascal_stage.py [--keep] [--ghdl PATH]
         [--modes plain|gapped] [--video nearest,bilinear] [--control]
-        [--geometry up|down] [--full-frame] [--stall] [--gap-len N[,M]]
+        [--geometry up|down|wide1920|wide2048[,..]] [--full-frame]
+        [--stall] [--gap-len N[,M]]
 
 A single mux is the quick check: `--modes plain --video nearest` is 31 s.
 Shortening the trace saves almost nothing, because analyse and elaborate --
@@ -134,7 +141,30 @@ GEOMETRY = {
              "V_TOTAL": 46, "V_SS": 43, "V_SE": 44, "V_DISP": 40,
              "V_MIN": 4, "V_MAX": 39, "V_RR": 47,
              "TRACE_START": 18000},
+    # OHRES(2048) line buffers driven at the two NDS widths that matter:
+    # a normal 1920-column mode and the 2048-column cap itself. The short
+    # vertical frame keeps the long lines affordable in GHDL; the trace is
+    # long enough to contain a full active line whatever its phase.
+    "wide1920": {
+        "OHRES": 2048, "FB_H": 4,
+        "H_TOTAL": 1984, "H_SS": 1928, "H_SE": 1960, "H_DISP": 1920,
+        "H_MIN": 16, "H_MAX": 1919,
+        "V_TOTAL": 8, "V_SS": 6, "V_SE": 7, "V_DISP": 6,
+        "V_MIN": 0, "V_MAX": 5, "V_RR": 9,
+        "TRACE_START": 15700, "TRACE_LEN": 5200,
+    },
+    "wide2048": {
+        "OHRES": 2048, "FB_H": 4,
+        "H_TOTAL": 2112, "H_SS": 2056, "H_SE": 2088, "H_DISP": 2048,
+        "H_MIN": 16, "H_MAX": 2047,
+        "V_TOTAL": 8, "V_SS": 6, "V_SE": 7, "V_DISP": 6,
+        "V_MIN": 0, "V_MAX": 5, "V_RR": 9,
+        "TRACE_START": 16700, "TRACE_LEN": 5600,
+    },
 }
+
+# geometries whose whole active line is checked, not only that the trace moves
+WIDE = {"wide1920": 1920, "wide2048": 2048}
 
 GHDL_DEFAULTS = [
     os.path.join(os.environ.get("LOCALAPPDATA", ""), "ghdl-6.1.0", "bin",
@@ -387,6 +417,53 @@ def check(head, stage, expect, gapped, video="nearest"):
     return []
 
 
+def check_width(rows, width, label):
+    """The wide trace must contain a complete active line at `width`.
+
+    `o_de` asserting for the full width is not enough by itself: the first
+    and last pixels of that run have to carry the moving picture too, or a
+    line buffer that wrapped past its depth could still look active.
+    """
+    runs = []
+    start = None
+    for i, r in enumerate(rows):
+        if r[0] == "1":
+            if start is None:
+                start = i
+        elif start is not None:
+            runs.append((start, i))
+            start = None
+    if start is not None:
+        runs.append((start, len(rows)))
+    full = [(a, b) for a, b in runs if b - a >= width]
+    if not full:
+        longest = max([b - a for a, b in runs] or [0])
+        return ["%s: no %d-pixel active run (longest %d)"
+                % (label, width, longest)]
+    a, b = full[0]
+    active = rows[a:a + width]
+    out = []
+    if len(set(tuple(r) for r in active)) < 50:
+        out.append("%s: the %d-pixel active line does not move (%d samples)"
+                   % (label, width,
+                      len(set(tuple(r) for r in active))))
+    for edge, part in (("first", active[:128]), ("last", active[-128:])):
+        if len(set(tuple(r) for r in part)) < 2:
+            out.append("%s: %s 128 pixels of the line do not move (%d samples)"
+                       % (label, edge,
+                          len(set(tuple(r) for r in part))))
+        if not any(any(int(v) for v in r[5:8]) for r in part):
+            out.append("%s: %s 128 pixels of the line are black"
+                       % (label, edge))
+    first = set(tuple(r) for r in active[:128])
+    last = set(tuple(r) for r in active[-128:])
+    if first == last:
+        out.append("%s: the first and last 128 pixels are the same picture"
+                   % label)
+    return out
+
+
+
 def main():
     keep = "--keep" in sys.argv
     ghdl = None
@@ -410,18 +487,20 @@ def main():
             if v not in VIDEO:
                 sys.exit("unknown --video %r (have %s)"
                          % (v, ", ".join(sorted(VIDEO))))
-        geometry = (sys.argv[sys.argv.index("--geometry") + 1]
-                    if "--geometry" in sys.argv else "up")
-        if geometry not in GEOMETRY:
-            sys.exit("unknown --geometry %r (have %s)"
-                     % (geometry, ", ".join(sorted(GEOMETRY))))
-        extra = dict(GEOMETRY[geometry])
+        geometries = (sys.argv[sys.argv.index("--geometry") + 1].split(",")
+                      if "--geometry" in sys.argv else ["up"])
+        for geometry in geometries:
+            if geometry not in GEOMETRY:
+                sys.exit("unknown --geometry %r (have %s)"
+                         % (geometry, ", ".join(sorted(GEOMETRY))))
         if "--full-frame" in sys.argv:
-            extra["TRACE_LEN"] = 11200
-        expect = int(extra.get("TRACE_LEN", 2000))
+            for geometry in geometries:
+                if geometry in WIDE:
+                    sys.exit("--full-frame does not fit the wide geometries")
         if "--stall" in sys.argv:
-            extra["STALL_EVERY"] = 64
-            extra["STALL_LEN"] = 3
+            base_stall = {"STALL_EVERY": 64, "STALL_LEN": 3}
+        else:
+            base_stall = {}
         gaps = ([int(g) for g in
                  sys.argv[sys.argv.index("--gap-len") + 1].split(",")]
                 if "--gap-len" in sys.argv else [1])
@@ -453,43 +532,52 @@ def main():
                         problems.append("%s: a broken stage passed the check"
                                         % label)
                         say("FAIL %s" % label)
-        for gapped in [m == "gapped" for m in modes]:
-            # the gap length is a claim about a run of disabled clocks,
-            # so it is
-            # run as a list: a guard that only ever sees three would be a guard
-            # tuned to three
-            for gap in (gaps if gapped else [1]):
-                for video in videos:
-                    vmode = VIDEO[video]
-                    gens = dict(extra)
-                    if gapped:
-                        gens["OCE_LOW"] = gap
-                    if vmode >= 4:
-                        gens["POLY"] = "true"
-                    head, busy = run(ghdl, work, "head", head_src, gapped,
-                                     vmode, gens)
-                    stage, _ = run(ghdl, work, "stage", stage_src, gapped,
-                                   vmode, gens)
-                    label = "%s, %s" % (video, "gapped o_ce" if gapped
-                                         else "o_ce every clock")
-                    if geometry != "up":
-                        label = "%s, %s" % (label, geometry)
-                    if "TRACE_LEN" in extra:
-                        label = "%s, full frame" % label
-                    if "STALL_EVERY" in extra:
-                        label = "%s, stalls" % label
-                    if gap > 1:
-                        label = "%s, %d-clock gaps" % (label, gap)
-                    if busy:
-                        label = "%s, %d busy waits" % (label, busy)
-                    fails = check(head, stage, expect, gapped, video)
-                    if fails:
-                        problems.extend(fails)
-                        say("FAIL %s" % label)
-                    else:
-                        say("ok   %s: %d ticks, %d distinct samples"
-                            % (label, len(head),
-                               len(set(tuple(r) for r in head))))
+        for geometry in geometries:
+            extra = dict(GEOMETRY[geometry])
+            if "--full-frame" in sys.argv:
+                extra["TRACE_LEN"] = 11200
+            extra.update(base_stall)
+            expect = int(extra.get("TRACE_LEN", 2000))
+            for gapped in [m == "gapped" for m in modes]:
+                # the gap length is a claim about a run of disabled clocks,
+                # so it is
+                # run as a list: a guard that only ever sees three would be a
+                # guard tuned to three
+                for gap in (gaps if gapped else [1]):
+                    for video in videos:
+                        vmode = VIDEO[video]
+                        gens = dict(extra)
+                        if gapped:
+                            gens["OCE_LOW"] = gap
+                        if vmode >= 4:
+                            gens["POLY"] = "true"
+                        head, busy = run(ghdl, work, "head", head_src, gapped,
+                                         vmode, gens)
+                        stage, _ = run(ghdl, work, "stage", stage_src, gapped,
+                                       vmode, gens)
+                        label = "%s, %s" % (
+                            video, "gapped o_ce" if gapped
+                            else "o_ce every clock")
+                        if geometry != "up":
+                            label = "%s, %s" % (label, geometry)
+                        if "TRACE_LEN" in extra and geometry not in WIDE:
+                            label = "%s, full frame" % label
+                        if "STALL_EVERY" in extra:
+                            label = "%s, stalls" % label
+                        if gap > 1:
+                            label = "%s, %d-clock gaps" % (label, gap)
+                        if busy:
+                            label = "%s, %d busy waits" % (label, busy)
+                        fails = check(head, stage, expect, gapped, video)
+                        if geometry in WIDE:
+                            fails += check_width(head, WIDE[geometry], label)
+                        if fails:
+                            problems.extend(fails)
+                            say("FAIL %s" % label)
+                        else:
+                            say("ok   %s: %d ticks, %d distinct samples"
+                                % (label, len(head),
+                                   len(set(tuple(r) for r in head))))
     finally:
         if not keep:
             shutil.rmtree(work, ignore_errors=True)
