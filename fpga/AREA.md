@@ -7919,9 +7919,10 @@ active columns 0 to 2047. A requested width above 2048 columns is no
 longer supported. The ascal stage bench now takes an `OHRES` generic and
 the tool adds `wide1920` and `wide2048` geometries with `OHRES => 2048`;
 `python tools/check_ascal_stage.py --modes plain --geometry
-wide1920,wide2048` runs both widths and requires a full active line of
-that width with moving pixels at both ends plus the one-enabled-clock
-stage delay. No hardware test drives `OHRES(2048)`.
+wide1920,wide2048` runs both widths and requires an exact active line of
+that width with moving pixels at both ends, with synthetic controls that
+reject a line one tick short or long and a repeated-edge picture, plus the
+one-enabled-clock stage delay. No hardware test drives `OHRES(2048)`.
 
 Both fits ran from fresh scratch copies `nds-strict6f-s4` and
 `nds-strict6f-s2` (SEED 4 and SEED 2, TDS off, effort 8.0, `ALL`

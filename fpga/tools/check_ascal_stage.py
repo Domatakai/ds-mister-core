@@ -68,9 +68,12 @@ traces a whole output frame instead of a dozen lines.
 
 The `wide1920` and `wide2048` geometries instantiate ascal with `OHRES =>
 2048` and drive a 1920- or 2048-column active line. Besides the head/stage
-delay comparison, `check_width` requires the trace to contain a complete
-`H_DISP`-tick active run with a moving picture at both ends of the line, so
-the 2048-deep line buffers are exercised at the cap and not only fitted.
+delay comparison, `check_width` requires an exact `H_DISP`-tick active run
+with a moving picture at both ends of the line, so the 2048-deep line
+buffers are exercised at the cap and not only fitted. Each wide run also
+checks synthetic controls: an exact line must pass, while a line one tick
+short or long and a line whose last 128 pixels repeat the first 128 must
+fail.
 
 `--gap-len N[,M]` (1..3) makes each gap a run of N disabled clocks rather
 than one, so "one enabled clock" is measured across a stall the stage sits
@@ -418,7 +421,7 @@ def check(head, stage, expect, gapped, video="nearest"):
 
 
 def check_width(rows, width, label):
-    """The wide trace must contain a complete active line at `width`.
+    """The wide trace must contain an exact-width active line.
 
     `o_de` asserting for the full width is not enough by itself: the first
     and last pixels of that run have to carry the moving picture too, or a
@@ -435,33 +438,63 @@ def check_width(rows, width, label):
             start = None
     if start is not None:
         runs.append((start, len(rows)))
-    full = [(a, b) for a, b in runs if b - a >= width]
+    longest = max([b - a for a, b in runs] or [0])
+    if longest > width:
+        return ["%s: active run is %d ticks, wider than %d"
+                % (label, longest, width)]
+    full = [(a, b) for a, b in runs if b - a == width]
     if not full:
-        longest = max([b - a for a, b in runs] or [0])
-        return ["%s: no %d-pixel active run (longest %d)"
+        return ["%s: no exact %d-pixel active run (longest %d)"
                 % (label, width, longest)]
-    a, b = full[0]
-    active = rows[a:a + width]
     out = []
-    if len(set(tuple(r) for r in active)) < 50:
-        out.append("%s: the %d-pixel active line does not move (%d samples)"
-                   % (label, width,
-                      len(set(tuple(r) for r in active))))
-    for edge, part in (("first", active[:128]), ("last", active[-128:])):
-        if len(set(tuple(r) for r in part)) < 2:
-            out.append("%s: %s 128 pixels of the line do not move (%d samples)"
-                       % (label, edge,
-                          len(set(tuple(r) for r in part))))
-        if not any(any(int(v) for v in r[5:8]) for r in part):
-            out.append("%s: %s 128 pixels of the line are black"
-                       % (label, edge))
-    first = set(tuple(r) for r in active[:128])
-    last = set(tuple(r) for r in active[-128:])
-    if first == last:
-        out.append("%s: the first and last 128 pixels are the same picture"
-                   % label)
+    for index, (a, b) in enumerate(full):
+        active = rows[a:b]
+        tag = label
+        if len(full) > 1:
+            tag = "%s, active line %d" % (label, index + 1)
+        whole = set(tuple(r) for r in active)
+        if len(whole) < 50:
+            out.append("%s: the %d-pixel active line does not move "
+                       "(%d samples)" % (tag, width, len(whole)))
+        first = set(tuple(r) for r in active[:128])
+        last = set(tuple(r) for r in active[-128:])
+        for edge, part, seen in (("first", active[:128], first),
+                                 ("last", active[-128:], last)):
+            if len(seen) < 2:
+                out.append("%s: %s 128 pixels of the line do not move "
+                           "(%d samples)" % (tag, edge, len(seen)))
+            if not any(any(int(v) for v in r[5:8]) for r in part):
+                out.append("%s: %s 128 pixels of the line are black"
+                           % (tag, edge))
+        if first == last:
+            out.append("%s: the first and last 128 pixels are the same picture"
+                       % tag)
     return out
 
+
+def width_controls(width, label):
+    """Synthetic controls for `check_width`: one good line, three bad ones."""
+    base = [["1", "0", "0", "0", "0",
+             str(x & 31), str((x >> 5) & 31), str((x >> 10) & 31)]
+            for x in range(width)]
+    problems = []
+    if check_width(base, width, label):
+        problems.append("%s: an exact-width moving line was rejected" % label)
+    short = base[:-1]
+    fails = check_width(short, width, label + ", short-line control")
+    if not any("no exact %d-pixel active run" % width in f for f in fails):
+        problems.append("%s: a line one tick short was not rejected" % label)
+    long = base + [base[-1][:]]
+    fails = check_width(long, width, label + ", long-line control")
+    if not any("wider than %d" % width in f for f in fails):
+        problems.append("%s: a line one tick long was not rejected" % label)
+    wrong = [r[:] for r in base]
+    wrong[-128:] = [r[:] for r in base[:128]]
+    fails = check_width(wrong, width, label + ", wrong-edge control")
+    if not any("first and last 128 pixels are the same picture" in f
+               for f in fails):
+        problems.append("%s: a repeated-edge picture was not rejected" % label)
+    return problems
 
 
 def main():
@@ -533,6 +566,16 @@ def main():
                                         % label)
                         say("FAIL %s" % label)
         for geometry in geometries:
+            if geometry in WIDE:
+                control = width_controls(WIDE[geometry],
+                                          "width control, %s" % geometry)
+                if control:
+                    problems.extend(control)
+                    say("FAIL width control, %s" % geometry)
+                else:
+                    say("ok   width control, %s: exact line accepted; "
+                        "short, long and wrong-edge controls rejected"
+                        % geometry)
             extra = dict(GEOMETRY[geometry])
             if "--full-frame" in sys.argv:
                 extra["TRACE_LEN"] = 11200

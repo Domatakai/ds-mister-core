@@ -2910,8 +2910,9 @@ python tools/check_ascal_stage.py --modes gapped --gap-len 2,3 \
 
 # 27. the 2048-column cap: ascal with OHRES(2048) driven at a normal
 #     1920-column NDS width and at the 2048-column cap; the trace must hold
-#     a full active line of that width with the picture at both edges and
-#     the output stage still one enabled clock behind
+#     an exact active line of that width with the picture at both edges,
+#     the width check must reject a short or long line and a wrong-edge
+#     picture, and the output stage must still be one enabled clock behind
 python tools/check_ascal_stage.py --modes plain \
            --geometry wide1920,wide2048
 
@@ -3032,8 +3033,10 @@ hand:
 
 The last step drives ascal with `OHRES => 2048` at a 1920-column and a
 2048-column active line, so the new NDS output width cap is simulated
-rather than only fitted. `check_width` requires a complete active run of
-that many ticks in the trace and a moving picture at both ends of it; the
+rather than only fitted. `check_width` requires an exact active run of that
+many ticks in the trace and a moving picture at both ends of it. Its
+synthetic controls require an exact line to pass and a line one tick short
+or long and a line whose last 128 pixels repeat the first 128 to fail. The
 head/stage comparison still holds in the same run.
 
 Each is under three minutes; the four default-frame muxes in one build are
@@ -3357,8 +3360,9 @@ by `OHRES(2048)` on the NDS instance; the modes above use at most 512
 active columns. The cap is exercised in simulation by
 `check_ascal_stage.py --modes plain --geometry wide1920,wide2048`, which
 instantiates ascal with `OHRES(2048)` at 1920 and 2048 active columns and
-checks a full active line with the picture at both edges and the output
-stage still one enabled clock behind. Hardware is not tested.
+checks an exact-width active line with the picture at both edges and the
+output stage still one enabled clock behind; controls reject a line one
+tick short or long and a repeated-edge picture. Hardware is not tested.
 
 ### The DS rows that do something
 
