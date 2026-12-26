@@ -87,6 +87,8 @@ nds-fix-s5,f3d8ba3632e7,5,off,8.0,ALL,on,on,on,ok,4159,39241,33355,3764240,-7.52
 nds-flop27-s2,df495b4e0290,2,off,8.0,ALL,on,on,on,ok,4149,37810,36488,4022972,-6.056,-40751.783,0.248,0.248,0.285,ascal:ascal|o_v_poly_t.b0[10],ascal:ascal|o_v_poly_pix.b[0],-0.416,5.831,0,100
 nds-fw-s2,491a57bb1805,2,off,8.0,ALL,on,on,on,ok,4191,41538,39810,4174324,-6.663,-27370.081,0.248,0.248,-0.581,,,,,,
 nds-fw-s4,491a57bb1805,4,off,8.0,ALL,on,on,on,ok,4191,41523,39822,4137856,-6.517,-23687.312,0.245,0.245,-0.338,,,,,,
+nds-fwcal-s2,46a654006bef,2,off,8.0,ALL,on,on,on,ok,4184,40087,37690,4130328,-5.241,-23276.332,0.248,0.242,0.262,,,,,,
+nds-fwcal-s4,46a654006bef,4,off,8.0,ALL,on,on,on,ok,4176,40137,37828,4147492,-5.257,-25929.171,0.249,0.200,0.163,,,,,,
 nds-hcpt-s2,2467d6e5f1fe,2,off,8.0,ALL,on,on,on,ok,4161,38978,38065,3983724,-5.378,-33073.886,0.250,0.250,0.170,ascal:ascal|o_div[0][20],ascal:ascal|o_div[1][20],-0.476,5.886,0,100
 nds-hcpt-s4,2467d6e5f1fe,4,off,8.0,ALL,on,on,on,ok,4181,39457,38219,4033596,-5.951,-39583.643,0.245,0.245,-0.118,ascal:ascal|o_h_poly_use_adaptive,ascal:ascal|o_h_poly_phase.t1[10]~_Duplicate_2,-0.174,6.476,9,100
 nds-hdr-s4,dca8d3291a78,4,off,8.0,ALL,on,on,on,ok,4191,40283,38144,4037796,-5.300,-37641.902,0.244,0.200,0.038,altshift_taps:sm_d1_rtl_0|shift_taps_vuu:auto_generated|altsyncram_pr91:altsyncram5|ram_block6a4,vga_out:vga_scaler_out|altshift_taps:din1_rtl_0|shift_taps_quu:auto_generated|altsyncram_dr91:altsyncram4|ram_block5a0~porta_datain_reg29,-0.592,5.902,0,100
