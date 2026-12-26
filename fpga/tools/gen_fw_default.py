@@ -31,17 +31,16 @@ LANGUAGES = [
     ("Spanish",  5),
 ]
 # Touch calibration: ADC (x1,y1) at pixel (1,1), ADC (x2,y2) at
-# pixel (254,190).
-# nds_spi maps a stylus position to ADC as 0x100 + pixel*14, so these are the
-# values that mapping produces at those pixels.
-# the .sv's banner rule, built here so this file stays inside 79 columns
-HLINE = "//" + "=" * 76
+# pixel (254,190). nds_spi maps a stylus position to ADC as
+# 0x100 + pixel*14, so these are the values that mapping produces at those
+# pixels.
+ADC_X1, ADC_Y1 = 0x0100 + 1 * 14,   0x0100 + 1 * 14
+ADC_X2, ADC_Y2 = 0x0100 + 254 * 14, 0x0100 + 190 * 14
+SCR_X1, SCR_Y1 = 1, 1
+SCR_X2, SCR_Y2 = 254, 190
 
 # the .sv's banner rule, built here so this file stays inside 79 columns
 HLINE = "//" + "=" * 76
-
-ADC1, SCR1 = 0x0100 + 1 * 14, 1
-ADC2, SCR2 = 0x0100 + 254 * 14, 190
 
 
 def crc16(data, crc=0xFFFF):
@@ -67,14 +66,14 @@ def block(update_counter, language):
     b[0x1A:0x1C] = len(NICKNAME).to_bytes(2, "little")
     b[0x52] = 0                                    # alarm hour
     b[0x53] = 0                                    # alarm minute
-    b[0x58:0x5A] = ADC1.to_bytes(2, "little")      # touch adc (x1, y1)
-    b[0x5A:0x5C] = ADC1.to_bytes(2, "little")
-    b[0x5C] = SCR1                                 # touch screen (x1, y1)
-    b[0x5D] = SCR1
-    b[0x5E:0x60] = ADC2.to_bytes(2, "little")      # touch adc (x2, y2)
-    b[0x60:0x62] = ADC2.to_bytes(2, "little")
-    b[0x62] = SCR2 & 0xFF                          # touch screen (x2, y2)
-    b[0x63] = SCR2 & 0xFF
+    b[0x58:0x5A] = ADC_X1.to_bytes(2, "little")    # touch adc x1
+    b[0x5A:0x5C] = ADC_Y1.to_bytes(2, "little")    # touch adc y1
+    b[0x5C] = SCR_X1                               # touch screen x1
+    b[0x5D] = SCR_Y1                               # touch screen y1
+    b[0x5E:0x60] = ADC_X2.to_bytes(2, "little")    # touch adc x2
+    b[0x60:0x62] = ADC_Y2.to_bytes(2, "little")    # touch adc y2
+    b[0x62] = SCR_X2 & 0xFF                        # touch screen x2
+    b[0x63] = SCR_Y2 & 0xFF                        # touch screen y2
     # the language code, with bits 10/11/13/14/15 set: settings valid, no
     # setup prompt
     b[0x64:0x66] = (0xEC00 | language).to_bytes(2, "little")
@@ -84,8 +83,8 @@ def block(update_counter, language):
     b[0x6C:0x70] = b"\xff" * 4
     b[0x70:0x72] = update_counter.to_bytes(2, "little")
     b[0x72:0x74] = crc16(b[0x00:0x70]).to_bytes(2, "little")
-    b[0x74:0xFE] = b"\xff" * (0xFE - 0x74)     # no extended (iQue/DSi) data
-    b[0xFE:0x100] = crc16(b[0x74:0xFE]).to_bytes(2, "little")
+    b[0x74:0x100] = b"\xff" * (0x100 - 0x74)   # no extended (iQue/DSi) data,
+    # and no extended-data CRC at 0xFE: the area stays erased
     return bytes(b)
 
 
@@ -101,7 +100,9 @@ HEADER = [
     "//",
     "// English, 24-hour clock, nickname NDS, and a touch calibration"
     " matching the",
-    "// core's TSC2046 model (ADC 0x0100 at pixel 1, 0x0F00 at pixel 254).",
+    "// core's TSC2046 model: ADC (0x010E, 0x010E) at pixel (1, 1) and",
+    "// (0x0EE4, 0x0B64) at pixel (254, 190). The extended area 0x74..0xFF",
+    "// stays erased (no extended-data CRC at 0xFE).",
     "//",
     "// `lang` is the OSD \"Language\" row: the base image is English and the",
     "// language halfword at 0x64 together with the CRC16 that covers it"

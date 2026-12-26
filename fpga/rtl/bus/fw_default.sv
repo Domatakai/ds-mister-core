@@ -7,7 +7,9 @@
 // script, not this file.
 //
 // English, 24-hour clock, nickname NDS, and a touch calibration matching the
-// core's TSC2046 model (ADC 0x0100 at pixel 1, 0x0F00 at pixel 254).
+// core's TSC2046 model: ADC (0x010E, 0x010E) at pixel (1, 1) and
+// (0x0EE4, 0x0B64) at pixel (254, 190). The extended area 0x74..0xFF
+// stays erased (no extended-data CRC at 0xFE).
 //
 // `lang` is the OSD "Language" row: the base image is English and the
 // language halfword at 0x64 together with the CRC16 that covers it at 0x72
@@ -24,13 +26,13 @@ module fw_default (
 
 	// 512 bytes, most significant byte first; the RTL selects one with +:
 	wire [4095:0] image = {
-		512'h6e7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff,
 		512'hffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff,
-		512'hffffffffffffffffffffffff51590001ffffffff00000000001aec01bebe0ee40ee40101010e010e000000000000000000000000000000000000000000000000,
+		512'hffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff,
+		512'hffffffffffffffffffffffff47d90001ffffffff00000000001aec01befe0b640ee40101010e010e000000000000000000000000000000000000000000000000,
 		512'h0000000000000000000000000000000000000000000000000000000000000000000000000003000000000000000000000000000000530044004e000101000005,
-		512'h6e7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff,
 		512'hffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff,
-		512'hffffffffffffffffffffffff51590000ffffffff00000000001aec01bebe0ee40ee40101010e010e000000000000000000000000000000000000000000000000,
+		512'hffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff,
+		512'hffffffffffffffffffffffff47d90000ffffffff00000000001aec01befe0b640ee40101010e010e000000000000000000000000000000000000000000000000,
 		512'h0000000000000000000000000000000000000000000000000000000000000000000000000003000000000000000000000000000000530044004e000101000005
 	};
 
@@ -52,13 +54,13 @@ module fw_default (
 
 	function [15:0] lang_crc(input [2:0] l);
 		case (l)
-		3'd0: lang_crc = 16'h5159;  // English
-		3'd1: lang_crc = 16'h522C;  // Japanese
-		3'd2: lang_crc = 16'h54C6;  // French
-		3'd3: lang_crc = 16'h57B3;  // German
-		3'd4: lang_crc = 16'h5FF8;  // Italian
-		3'd5: lang_crc = 16'h5C8D;  // Spanish
-		default: lang_crc = 16'h5159;
+		3'd0: lang_crc = 16'h47D9;  // English
+		3'd1: lang_crc = 16'h44AC;  // Japanese
+		3'd2: lang_crc = 16'h4246;  // French
+		3'd3: lang_crc = 16'h4133;  // German
+		3'd4: lang_crc = 16'h4978;  // Italian
+		3'd5: lang_crc = 16'h4A0D;  // Spanish
+		default: lang_crc = 16'h47D9;
 		endcase
 	endfunction
 

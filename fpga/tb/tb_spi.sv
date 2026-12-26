@@ -344,11 +344,33 @@ module tb_spi;
 		check("the nickname reads back as NDS",
 		      b0 === 8'h4E && b1 === 8'h00);
 
-		fw_reset;
-		xfer(8'h03, rx); xfer(8'h03, rx); xfer(8'hFE, rx); xfer(8'h58, rx);
-		xfer(8'h00, b0); xfer(8'h00, b1);
-		$display("   calib = %h %h", b0, b1);
-		check("the touch calibration matches the TSC model", b0 === 8'h0E && b1 === 8'h01);
+		// both calibration points, GBATEK's layout: 0x58 adc x1, 0x5A adc y1,
+		// 0x5C screen x1, 0x5D screen y1, 0x5E adc x2, 0x60 adc y2, 0x62 screen
+		// x2, 0x63 screen y2. The TSC model maps pixel p to 0x100 + p*14, so
+		// the points are that mapping at (1, 1) and (254, 190).
+		fw_seq(18'h3FE58, 12);
+		$display("   calib x1=%h y1=%h x2=%h y2=%h scr=%h,%h,%h,%h",
+		         {seq[1], seq[0]}, {seq[3], seq[2]}, {seq[7], seq[6]},
+		         {seq[9], seq[8]}, seq[4], seq[5], seq[10], seq[11]);
+		check("the first touch calibration point matches the TSC model",
+		      {seq[1], seq[0]} === 16'h010E && {seq[3], seq[2]} === 16'h010E &&
+		      seq[4] === 8'd1 && seq[5] === 8'd1);
+		check("and the second point reaches pixel (254, 190)",
+		      {seq[7], seq[6]} === 16'h0EE4 && {seq[9], seq[8]} === 16'h0B64 &&
+		      seq[10] === 8'd254 && seq[11] === 8'd190);
+
+		// no extended (iQue/DSi) data: 0x74..0xFF stays erased, including the
+		// two bytes at 0xFE where an extended-data CRC would sit
+		fw_seq(18'h3FE74, 140);
+		begin : ext_blank
+			integer j;
+			reg blank;
+			blank = 1'b1;
+			for (j = 0; j < 140; j = j + 1)
+				if (seq[j] !== 8'hFF) blank = 1'b0;
+			check("the extended area 0x74..0xFF stays erased, no CRC at 0xFE",
+			      blank === 1'b1);
+		end
 
 		// beyond the modelled window the part looks erased
 		fw_reset;
