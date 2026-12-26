@@ -8084,7 +8084,7 @@ and D on). The rows `nds-fwcal-s4` and `nds-fwcal-s2` are in `fits.csv`.
 
 | fit | LABs | ALMs | regs | `emu` setup | TNS | hold | worst hold | `pll_hdmi` | rbf |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| both bank writes captured | 4,176 | 40,137 | 37,828 | -5.257 | -25,929.171 | +0.249 | +0.200 | +0.163 | 4,147,492 |
+| both bank writes captured, fwcal | 4,176 | 40,137 | 37,828 | -5.257 | -25,929.171 | +0.249 | +0.200 | +0.163 | 4,147,492 |
 | nds-fwcal-s2 | 4,184 | 40,087 | 37,690 | -5.241 | -23,276.332 | +0.248 | +0.242 | +0.262 | 4,130,328 |
 
 Seed 4 uses 4,176 of 4,191 LABs (15 free), 40,137 ALMs, 37,828 registers
@@ -8127,3 +8127,68 @@ ns on `FPGA_CLK2_50` at seed 2. Against the RTC fix tree `18e46a8ff2bb`
 The label `both bank writes captured` moves from the RTC fix seed 4 row
 to the calibration fix seed 4 row. The RTC fix row is `both bank writes
 captured, rtcfix`.
+
+### TSC2046 conversion mode and temperature channels (2026-12-26)
+
+The TSC2046 tree (fingerprint `d8b5dcca5377`) decodes command bit 3
+(conversion mode) and bit 2 (reference select) in `spi.sv`. An 8-bit
+conversion returns the top 8 bits of the 12-bit word with the low nibble
+zeroed, so the 8-bit result sits right after the dummy bit in the same
+16-bit reply stream. Differential mode defines only channels 1, 3, 4 and
+5 (Y, Z1, Z2, X); the single-ended-only channels (temperature 0 and 7,
+battery, AUX) read `FFFh` in differential mode. The temperature channels
+now model a 25 C diode pair: TEMP0 = `2E9h` (600 mV against the DS's
+3.3 V reference) and TEMP1 = `378h` (the same diode at 91x current; the
+143-LSB gap reads about 300 K by GBATEK's uncalibrated formula). `tb_spi`
+checks the temperature readings, differential gating and 8-bit replies.
+The README touchscreen paragraph is updated to match.
+
+Both fits ran from fresh scratch copies `nds-tsc-s4` and `nds-tsc-s2`
+(SEED 4 and SEED 2, TDS off, effort 8.0, `ALL` processors, retiming, P
+and D on). The rows `nds-tsc-s4` and `nds-tsc-s2` are in `fits.csv`.
+
+| fit | LABs | ALMs | regs | `emu` setup | TNS | hold | worst hold | `pll_hdmi` | rbf |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| both bank writes captured | 4,186 | 40,189 | 37,559 | -4.901 | -31,411.267 | +0.245 | +0.245 | +0.078 | 4,110,924 |
+| nds-tsc-s2 | 4,184 | 40,163 | 37,443 | -5.573 | -33,417.899 | +0.163 | +0.163 | +0.345 | 4,136,476 |
+
+Seed 4 uses 4,186 of 4,191 LABs (5 free), 40,189 ALMs, 37,559 registers
+and a 4,110,924-byte rbf, in 50:45. Seed 2 uses 4,184 LABs (7 free),
+40,163 ALMs, 37,443 registers and a 4,136,476-byte rbf, in 50:22. Both
+keep 377 RAM blocks, 66 DSP blocks and 2,886,436 block memory bits.
+
+Setup slack per clock, in ns:
+
+| clock | TSC2046 fix, seed 4 | TSC2046 fix, seed 2 |
+|---|---:|---:|
+| `emu` | -4.901 | -5.573 |
+| `pll_hdmi` | +0.078 | +0.345 |
+| `h2f_user0_clk` | +3.658 | +3.484 |
+| `FPGA_CLK1_50` | +6.976 | +6.729 |
+| `FPGA_CLK2_50` | +11.388 | +10.854 |
+| `pll_audio` | +12.914 | +13.259 |
+| `FPGA_CLK3_50` | +18.459 | +18.523 |
+
+Hold slack per clock, in ns:
+
+| clock | TSC2046 fix, seed 4 | TSC2046 fix, seed 2 |
+|---|---:|---:|
+| `emu` | +0.245 | +0.163 |
+| `pll_hdmi` | +0.254 | +0.163 |
+| `pll_audio` | +0.298 | +0.293 |
+| `FPGA_CLK1_50` | +0.270 | +0.339 |
+| `FPGA_CLK2_50` | +0.341 | +0.273 |
+| `h2f_user0_clk` | +0.417 | +0.380 |
+| `FPGA_CLK3_50` | +0.515 | +0.474 |
+
+Both seeds close `pll_hdmi`: seed 4 at +0.078 ns and seed 2 at +0.345
+ns. `emu` setup is red at both (-4.901 and -5.573). Hold passes at all
+clocks; the worst hold is +0.245 ns on `emu` at seed 4 and +0.163 ns on
+`emu` and `pll_hdmi` at seed 2. Against the calibration fix tree
+`46a654006bef` (4,176 LABs at seed 4, 4,184 at seed 2), seed 4 grows by
+10 LABs and seed 2 keeps the same count; the ALM counts move by +52 and
++76.
+
+The label `both bank writes captured` moves from the calibration fix seed
+4 row to the TSC2046 fix seed 4 row. The calibration fix row is `both
+bank writes captured, fwcal`.
