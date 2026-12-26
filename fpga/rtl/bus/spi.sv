@@ -32,10 +32,18 @@
 // real; writes stay volatile and are not uploaded back to the HPS.
 //
 // **Touchscreen — TSC2046.**  Command byte MSB first: start bit 7, channel
-// 4-6, 8/12-bit, single/differential. X/Y come from input_mapper's stylus
-// position through the same calibration the synthesised firmware advertises, so
-// a game's readback and its calibration agree; a released panel reports 000h
-// for X and FFFh for Y, per GBATEK.
+// 4-6, bit 3 conversion mode (0 = 12-bit, 1 = 8-bit) and bit 2 reference
+// select (0 = differential, 1 = single-ended), per GBATEK. An 8-bit conversion
+// zeroes the low nibble of the 12-bit word, so its 8 bits sit right after the
+// reply's dummy bit in the same 16-bit stream. X/Y come from input_mapper's
+// stylus position through the same calibration the synthesised firmware
+// advertises, so a game's readback and its calibration agree; a released
+// panel reports 000h for X and FFFh for Y. Differential mode defines only
+// channels 1, 3, 4 and 5 (Y, Z1, Z2, X); the single-ended-only channels
+// (temperature 0/7, battery, AUX) read FFFh in differential mode. The two
+// temperature channels model a 25 C diode pair: TEMP0 = 2E9h (600 mV against
+// the 3.3 V reference), TEMP1 = 378h (the same diode at 91x current; the
+// 143-LSB gap reads about 300 K by GBATEK's uncalibrated formula).
 //
 // **Power management.**  Index byte (bit 7 = direction) then a data byte:
 // register 0 (amplifiers, backlights, LEDs), 1 (battery status), 2-3
@@ -227,17 +235,34 @@ module nds_spi (
 	// live 12-bit sample when it is the host device.
 	wire [11:0] aux_adc = mic_in;
 
-	reg [2:0]  ts_ch  = 3'd0;
+	reg [2:0]  ts_ch   = 3'd0;
+	reg        ts_8bit = 1'b0;   // command bit 3: 1 = 8-bit conversion
+	reg        ts_ser  = 1'b0;   // command bit 2: 1 = single-ended
+
+	// Temperature: a diode pair at 25 C. TEMP0 is the diode at 20 uA (600 mV
+	// against the DS's 3.3 V reference), TEMP1 the same diode at 91x current.
+	// GBATEK's uncalibrated formula, K = (TEMP1 - TEMP0) * 8568 / 4096, reads
+	// the 143-LSB gap as about 300 K.
+	localparam [11:0] TS_TEMP0 = 12'h2E9;
+	localparam [11:0] TS_TEMP1 = 12'h378;
 
 	// the selected channel's word, read as a mux for the same reason as
-	// pm_byte above (x_adc / y_adc / aux_adc were 10036 as function reads)
+	// pm_byte above (x_adc / y_adc / aux_adc were 10036 as function reads).
+	// Differential mode defines only channels 1, 3, 4 and 5 (Y, Z1, Z2, X),
+	// so the single-ended-only channels read FFFh while ts_ser is low.
 	wire [11:0] ts_word = (ts_ch == 3'd1) ? y_adc :
 	                      (ts_ch == 3'd5) ? x_adc :
-	                      (ts_ch == 3'd2) ? 12'h000 :                        // battery sensor, GNDed
-	                      (ts_ch == 3'd3) ? (touch_down ? 12'hE00 : 12'hFFF) : // Z1
-	                      (ts_ch == 3'd4) ? (touch_down ? 12'h100 : 12'hFFF) : // Z2
-	                      (ts_ch == 3'd6) ? aux_adc :                        // microphone
-	                      12'h800;                                           // temperature
+	                      (ts_ch == 3'd2) ? (ts_ser ? 12'h000 : 12'hFFF) :
+	                      (ts_ch == 3'd3) ? (touch_down ? 12'hE00 : 12'hFFF) :
+	                      (ts_ch == 3'd4) ? (touch_down ? 12'h100 : 12'hFFF) :
+	                      (ts_ch == 3'd6) ? (ts_ser ? aux_adc : 12'hFFF) :
+	                      (ts_ch == 3'd0) ? (ts_ser ? TS_TEMP0 : 12'hFFF) :
+	                                        (ts_ser ? TS_TEMP1 : 12'hFFF);
+
+	// 8-bit conversion: the top 8 bits of the 12-bit word go right after the
+	// reply's dummy bit (the low nibble zeroes, as melonDS does), so the same
+	// 16-bit reply stream carries both modes.
+	wire [11:0] ts_out = ts_8bit ? {ts_word[11:4], 4'b0000} : ts_word;
 
 	//------------------------------------------------------------------
 	// transfer engine
@@ -366,8 +391,10 @@ module nds_spi (
 				end
 			end
 			default: begin
-				ts_cmd <= b[7];
-				ts_ch  <= b[6:4];
+				ts_cmd  <= b[7];
+				ts_ch   <= b[6:4];
+				ts_8bit <= b[3];
+				ts_ser  <= b[2];
 			end
 			endcase
 		end
@@ -381,6 +408,7 @@ module nds_spi (
 			tx <= 16'h0000; rx <= 8'h00; irq_r <= 1'b0;
 			prep <= 1'b0; prep_d <= 1'b0; rep_wait <= 1'b0;
 			start_pend <= 1'b0; pend_byte <= 8'h00; ts_cmd <= 1'b0;
+			ts_8bit <= 1'b0; ts_ser <= 1'b0;
 			fw_ptr <= 18'd0; fw_mode <= FW_NONE; fw_phase <= FW_CMD;
 			fw_abytes <= 3'd0; fw_idpos <= 2'd0;
 			fw_wel <= 1'b0; fw_wip <= 1'b0; fw_dummy <= 1'b0;
@@ -470,7 +498,7 @@ module nds_spi (
 					                         fw_dummy, fw_byte, fw_status), 8'h00};
 					D_POWER: tx <= {pm_byte, 8'h00};
 					default: if (ts_cmd)
-						tx <= {1'b0, ts_word, 3'b000};
+						tx <= {1'b0, ts_out, 3'b000};
 					endcase
 					rep_wait <= 1'b0;
 				end else

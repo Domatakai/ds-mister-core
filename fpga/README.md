@@ -649,7 +649,13 @@ hold it behaves as it would on hardware.
   return `FFh`, as an erased part does.
 * **Touchscreen.**  The TSC2046 command byte (start bit, channel, 8/12-bit,
   single/differential) is decoded for X, Y, both pressure channels, the
-  battery sensor, the microphone and temperature. X and Y come from
+  battery sensor, the microphone and temperature. An 8-bit conversion
+  returns the top 8 bits of the 12-bit result (the low nibble zeroed, so
+  the 8-bit value sits right after the dummy bit). Differential mode
+  defines only channels 1, 3, 4 and 5 (Y, Z1, Z2, X); the
+  single-ended-only channels (temperature, battery, AUX) read `FFFh` in
+  differential mode. The temperature channels return a fixed 25 °C diode
+  pair (`2E9h` for TEMP0 and `378h` for TEMP1). X and Y come from
   `input_mapper`'s stylus position through exactly the calibration the
   synthesised firmware advertises, so a game's readback and its settings
   agree; a released panel reports `000h` for X and `FFFh` for Y, per

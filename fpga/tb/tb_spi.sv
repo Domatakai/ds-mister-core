@@ -476,6 +476,60 @@ module tb_spi;
 		      ({b0[6:0], b1[7:3]}) === 12'h123);
 		mic_in = 12'h400;
 
+		// temperature channels: a 25 C diode pair in single-ended mode
+		select_dev(2'd2);
+		xfer(8'h85, rx);                       // TEMP0, 12-bit, single-ended
+		xfer(8'h00, b0); xfer(8'h00, b1);
+		check("TEMP0 reads the 25 C diode value",
+		      {b0[6:0], b1[7:3]} === 12'h2E9);
+		select_dev(2'd2);
+		xfer(8'hF5, rx);                       // TEMP1, 12-bit, single-ended
+		xfer(8'h00, b0); xfer(8'h00, b1);
+		check("and TEMP1 reads its 91x-current value",
+		      {b0[6:0], b1[7:3]} === 12'h378);
+
+		// differential mode defines only channels 1, 3, 4 and 5: the
+		// single-ended-only channels read FFFh; X still measures
+		select_dev(2'd2);
+		xfer(8'h80, rx);                       // TEMP0, 12-bit, differential
+		xfer(8'h00, b0); xfer(8'h00, b1);
+		check("temperature reads FFFh in differential mode",
+		      {b0[6:0], b1[7:3]} === 12'hFFF);
+		select_dev(2'd2);
+		xfer(8'hE0, rx);                       // AUX, 12-bit, differential
+		xfer(8'h00, b0); xfer(8'h00, b1);
+		check("and so does the microphone channel",
+		      {b0[6:0], b1[7:3]} === 12'hFFF);
+		touch_down = 1'b1;                    // press the panel again
+		touch_x = 9'd100;
+		touch_y = 8'd50;
+		repeat (2) @(posedge clk);
+		select_dev(2'd2);
+		xfer(8'hD0, rx);                       // X, 12-bit, differential
+		xfer(8'h00, b0); xfer(8'h00, b1);
+		check("differential X still reads the stylus position",
+		      {b0[6:0], b1[7:3]} === 12'h678);
+
+		// 8-bit mode: the top 8 bits of the word sit right after the dummy
+		// bit, and the rest of the reply stream is zero
+		select_dev(2'd2);
+		xfer(8'h9D, rx);                       // Y, 8-bit, single-ended
+		xfer(8'h00, b0); xfer(8'h00, b1);
+		check("8-bit Y keeps the top 8 bits of the conversion",
+		      {b0[6:0], b1[7]} === 8'h3B && b0[7] === 1'b0);
+		check("and pads the rest of the reply with zeros",
+		      b1[6:0] === 7'd0);
+		select_dev(2'd2);
+		xfer(8'hD8, rx);                       // X, 8-bit, differential
+		xfer(8'h00, b0); xfer(8'h00, b1);
+		check("8-bit differential X reads 0x67",
+		      {b0[6:0], b1[7]} === 8'h67 && b1[6:0] === 7'd0);
+		select_dev(2'd2);
+		xfer(8'h8D, rx);                       // TEMP0, 8-bit, single-ended
+		xfer(8'h00, b0); xfer(8'h00, b1);
+		check("8-bit TEMP0 keeps its top 8 bits",
+		      {b0[6:0], b1[7]} === 8'h2E);
+
 		//=============================================================
 		// 6. power management
 		//=============================================================
