@@ -19,7 +19,7 @@ reg clk = 0;
 always #10 clk = ~clk;
 
 reg        reset = 1;
-reg  [2:0] cfg = 3'd3;          // FLASH 512K (45PE40V6)
+reg  [3:0] cfg = 4'd3;          // FLASH 512K (45PE40V6)
 
 wire        resp, present;
 wire [7:0]  dout, chip_status;
@@ -252,6 +252,26 @@ initial begin
 	xfer(8'h00, s);
 	end_txn;
 	check("FLASH: identity still reads 20 20 13", d0 === 8'h20 && d1 === 8'h20 && s === 8'h13);
+
+	// the 256K, 1M and 8M FLASH parts answer their own capacity byte
+	cfg = 4'd10;                 // FLASH 256K (M45PE20)
+	repeat (2) @(negedge clk);
+	beg_txn;
+	xfer(8'h9F, r0);
+	xfer(8'h00, d0);
+	xfer(8'h00, d1);
+	xfer(8'h00, s);
+	end_txn;
+	check("FLASH 256K: identity reads 20 20 12", d0 === 8'h20 && d1 === 8'h20 && s === 8'h12);
+	cfg = 4'd11;                 // FLASH 8M (MX25L6445E)
+	repeat (2) @(negedge clk);
+	beg_txn;
+	xfer(8'h9F, r0);
+	xfer(8'h00, d0);
+	xfer(8'h00, d1);
+	xfer(8'h00, s);
+	end_txn;
+	check("FLASH 8M: identity reads 20 20 17", d0 === 8'h20 && d1 === 8'h20 && s === 8'h17);
 
 	if (errors == 0) $display("TB FLASH SAVE PASS");
 	else             $display("TB FLASH SAVE FAIL (%0d errors)", errors);

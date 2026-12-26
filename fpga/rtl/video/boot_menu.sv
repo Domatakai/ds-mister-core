@@ -148,10 +148,9 @@ module boot_menu (
 
 	// Save type the probe detected for the slot, in four cells. The letters
 	// name the family and the digits the size, exactly as the OSD row spells
-	// them out (EEPROM 512K, EEPROM 8K, FLASH 512K, FLASH 1M) -- too long for
-	// a 32 column row next to a title, a game code and a size. Code 0 is
-	// "no save chip": nothing is drawn, the same discipline as an undeclared
-	// ROM size.
+	// them out -- too long for a 32 column row next to a title, a game code
+	// and a size. Code 0 is "no save chip": nothing is drawn, the same
+	// discipline as an undeclared ROM size.
 	function [31:0] save_text;
 		input [3:0] rec;
 		begin
@@ -163,6 +162,11 @@ module boot_menu (
 			4'd4:    save_text = " F1M";
 			4'd5:    save_text = "FRAM";
 			4'd6:    save_text = "NAND";
+			4'd7:    save_text = "E.5K";
+			4'd8:    save_text = "E128";
+			4'd9:    save_text = "FR8K";
+			4'd10:   save_text = "F256";
+			4'd11:   save_text = " F8M";
 			default: save_text = "    ";
 			endcase
 		end

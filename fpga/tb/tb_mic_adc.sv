@@ -18,7 +18,7 @@ reg clk_adc = 0;
 always #10 clk_adc = ~clk_adc;          // 50 MHz, the converter's clock
 
 reg clk = 0;
-always #7.4599 clk = ~clk;              // 67.0274 MHz, clk_sys
+always #7.4599 clk = ~clk;              // 67.027964 MHz, clk_sys
 
 reg reset_adc = 1;
 reg reset = 1;

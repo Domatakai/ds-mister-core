@@ -1291,7 +1291,7 @@ The budget arithmetic, all measured rather than estimated:
 
 | | clocks |
 |---|---|
-| line period, native refresh (330 x 5 pixel CEs, 679 lines, 67.0274 MHz) | **1,650** |
+| line period, native refresh (330 x 5 pixel CEs, 679 lines, 67.027964 MHz) | **1,650** |
 | engine A's line: BG 425 + OBJ 330 + 3D merge 284 (`tb_renderer_2d`) | **1,039** (63%) |
 | engine B's line: the same minus the merge | **755** (46%) |
 | both lines through one renderer | **1,794 = 109%** |
@@ -2216,7 +2216,7 @@ them once; the refetch cost is real and the saving was not. Reverted.
 For `emu` setup the same holds. Its worst path at seed 4 ran from
 `arm9|insn[12]` to `arm9|r14_b[1][18]`, -8.409: an instruction bit reaching
 the link register's write enable and the bank behind it, inside one 14.9 ns
-cycle at 67.0274 MHz. Nothing settable from the `.qsf` shortens that --
+cycle at 67.027964 MHz. Nothing settable from the `.qsf` shortens that --
 timing-driven synthesis gets -7.774 at seed 2 and -8.254 at seed 1 and
 takes the video path with it.
 
@@ -4457,7 +4457,7 @@ memory maps, read against the RTL and the constraints file:
 
 | hardware | this core |
 |---|---|
-| ARM946E-S at 67.027964 MHz | 67.0274 MHz from the `pll` megafunction (`NDS.sdc`) |
+| ARM946E-S at 67.027964 MHz | 67.027964 MHz from the `pll` megafunction (`NDS.sdc`) |
 | ARM7TDMI at 33.513982 MHz, exactly half | half-rate CE off the same clock |
 | 4 MB main RAM, 16-bit bus | 4 MB at 0x0200_0000, one halfword a grant |
 | 96 KB WRAM: 64 KB ARM7 + 32 KB shared | both mapped, shared half allocated by WRAMCNT |
@@ -4477,7 +4477,7 @@ document is in our currency:
 - Hardware: a 16-bit bus at 33.514 MHz moves one halfword a cycle, so a
   32-bit word is two bus cycles, **59.7 ns**, when the controller pipelines
   consecutive accesses.
-- One-clock model: a fill of 8 words takes 91 clocks at 67.0274 MHz, which is
+- One-clock model: a fill of 8 words takes 91 clocks at 67.027964 MHz, which is
   11.4 clocks -- 5.7 bus cycles, **170 ns** -- per word, 2.9x the hardware's
   best case. Without the collector it is 16 clocks a word, 239 ns, 4x.
 - Nine-clock model: 34 clocks a word, 507 ns, 8.5x.

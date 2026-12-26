@@ -5,7 +5,7 @@
 //            rtl/cart/ddr_bus_bridge.sv
 //   vvp /tmp/tb_ddrb
 //
-// The core runs on the DS's 67.0274 MHz; the framework's DDR3 interface is
+// The core runs on the DS's 67.027964 MHz; the framework's DDR3 interface is
 // pinned to its 50 MHz reference, so every cart transaction crosses this
 // bridge. The two clocks here are deliberately not related by an integer
 // ratio (a 14.92 ns core clock against a 20 ns DDR clock), which is what
@@ -26,7 +26,7 @@
 
 module tb_ddr_bridge;
 
-	reg clk = 0;            // core: 67.0274 MHz
+	reg clk = 0;            // core: 67.027964 MHz
 	always #7.4599 clk = ~clk;
 
 	reg clk_ddr = 0;        // framework DDRAM reference: 50 MHz

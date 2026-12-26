@@ -17,7 +17,7 @@
 <text x="51" y="151" font-family="monospace" font-size="10.5" fill="#6b665e">Off / 8 MB / 16 MB / 32 MB</text>
 <circle cx="41" cy="164" r="2.3" fill="#8a857c"/>
 <text x="51" y="168" font-family="monospace" font-size="11.5" fill="#24211d">Save type</text>
-<text x="51" y="181" font-family="monospace" font-size="10.5" fill="#6b665e">Auto / EEPROM 512K / EEPROM 8K / FLASH 512K / FLASH 1M / FRAM / NAND</text>
+<text x="51" y="181" font-family="monospace" font-size="10.5" fill="#6b665e">Auto / EEPROM 0.5K-128K / FLASH 256K-8M / FRAM 8K-32K / NAND</text>
 <circle cx="41" cy="194" r="2.3" fill="#8a857c"/>
 <text x="51" y="198" font-family="monospace" font-size="11.5" fill="#24211d">Erase save data</text>
 <circle cx="41" cy="213" r="2.3" fill="#8a857c"/>

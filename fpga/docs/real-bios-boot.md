@@ -6,22 +6,24 @@ fallback while an image is absent.
 
 ## Status
 
-Phases 1-4 are in the RTL: the BIOS ROM block, the F3 / F4 loaders, the
-per-CPU bus decode, the reset-vector start and the HLE bypass, plus the
-256 KB firmware flash image in spare DDR3 and its SPI read path (F5).
-Phase 5 (status bits, acceptance) is not built, so real-BIOS boot is not
-yet validated on hardware. HLE boot stays the default while either BIOS
-image is absent. In simulation `tb_bios_boot` checks the top-level reset
-vectors and the HLE bypass, and `tb_spi` checks the firmware storage
-against a DDR3 model, and `tb_ddr_arb` checks the firmware requester.
-The BIOS ROM maps to 32 M10K blocks (262,144 block memory bits). With
-the firmware flash block the fit uses all 4,191 LABs at seed 4 (41,523
-ALMs, 39,822 registers, 4,137,856-byte rbf) and at seed 2 (41,538 ALMs,
-39,810 registers, 4,174,324 bytes). `emu` setup is -6.517 ns at seed 4
-and -6.663 ns at seed 2; `pll_hdmi` is red at both, -0.338 ns and
--0.581 ns (`AREA.md`, `reports/fits.csv`).
+Phases 1-5 are in the RTL: the BIOS ROM block, the F3 / F4 loaders, the
+per-CPU bus decode, the reset-vector start and the HLE bypass, the 256 KB
+firmware flash image in spare DDR3 and its SPI read path (F5), and the
+OSD rows. Status bits `[28]` (ARM7 BIOS) and `[29]` (ARM9 BIOS) are
+wired; `[90]` stays reserved. Real-BIOS boot is not yet validated on
+hardware, so HLE boot stays the default while either BIOS image is
+absent. In simulation `tb_bios_boot` checks the top-level reset vectors
+and the HLE bypass, `tb_spi` checks the firmware storage against a DDR3
+model, and `tb_ddr_arb` checks the firmware requester. The BIOS ROM maps
+to 32 M10K blocks (262,144 block memory bits). With the firmware flash
+block the current fitted tree (`d8b5dcca5377`) uses 4,186 of 4,191 LABs
+at seed 4 (40,189 ALMs, 37,559 registers, 4,110,924-byte rbf, `emu`
+setup -4.901 ns, `pll_hdmi` +0.078 ns) and 4,184 LABs at seed 2 (40,163
+ALMs, 37,443 registers, 4,136,476 bytes, `emu` setup -5.573 ns,
+`pll_hdmi` +0.345 ns). `AREA.md` and `reports/fits.csv` record the rows
+`nds-tsc-s4` and `nds-tsc-s2`.
 
-## Implemented so far (Phases 1-4)
+## Implemented so far (Phases 1-5)
 
 - `rtl/bus/bios_rom.sv` stores a 16 KB ARM7 image and a 16 KB ARM9 image
   (the ARM9 dump may be 4 KB or 16 KB; the ARM7 dump must be 16 KB).
@@ -29,8 +31,9 @@ and -6.663 ns at seed 2; `pll_hdmi` is red at both, -0.338 ns and
   when the last accepted word lands. Reads are registered.
 - `NDS.sv` rows `P5F3,BIN,Load ARM7 BIOS;`, `P5F4,BIN,Load ARM9 BIOS;`
   and `P5F5,BIN,Load firmware;` are the F3 / F4 / F5 loaders; the menu
-  version is `v,2`. Both BIOS images and both *Firmware* rows (`[28]`,
-  `[29]`) are needed for `bios_boot`.
+  version is `v,2`. The two BIOS *Firmware* rows (`[28]` ARM7, `[29]`
+  ARM9) must both select the `.bin` options and both images must complete
+  for `bios_boot`; `[90]` is reserved.
 - `main_bus.sv` decodes BIOS per CPU: ARM7 at `0x00000000..0x00003FFF`,
   ARM9 at `0xFFFF0000..0xFFFF3FFF`. The other CPU's window reads 0, writes
   are ignored, and an absent image keeps the NOP fill for HLE boot. ARM9
@@ -70,7 +73,7 @@ and -6.663 ns at seed 2; `pll_hdmi` is red at both, -0.338 ns and
   registers; the seed 4 fit adds 32 RAM blocks, 5 LABs and 139 ALMs. The
   first map failed with `Error (276003)` while the four arrays were left as
   registers; one registered read per image pair lets Quartus infer them.
-  The Phase 4 `fw_flash` block has not been through a full Quartus fit yet.
+  The `fw_flash` block is in the fitted tree (`d8b5dcca5377`).
 
 ## Target behaviour (hardware reference)
 
@@ -171,15 +174,17 @@ and -6.663 ns at seed 2; `pll_hdmi` is red at both, -0.338 ns and
 
 ## Phase 5 — integration and acceptance
 
-- Wire status `[28]`, `[29]` and `[90]`; remove them from `_unused`; update
-  `CONF_STR` wording and the OSD Lab tree.
-- Update the README status list, OSD table and bring-up checklist, and the
-  evidence line for the "HLE BIOS and user-supplied BIOS boot" row in
-  `src/lib/parity.ts`; run `node tools/gen-parity.mjs --check`.
-- Add new benches to the simulation section of the README so
-  `tools/run_benches.py` picks them up; run
-  `python tools/preflight.py --fast`.
-- Hardware acceptance:
+- Status bits `[28]` (ARM7 BIOS) and `[29]` (ARM9 BIOS) are wired and
+  select the real images; `[90]` stays reserved, because the firmware
+  image is the F5 load and needs no row bit. `CONF_STR` wording, the OSD
+  Lab tree, the README status list, OSD table and bring-up checklist, and
+  the evidence line for the "HLE BIOS and user-supplied BIOS boot" row in
+  `src/lib/parity.ts` are updated; `node tools/gen-parity.mjs --check`
+  passes.
+- The new benches are in the simulation section of the README so
+  `tools/run_benches.py` picks them up; `python tools/preflight.py --fast`
+  passes.
+- Hardware acceptance remains open:
   1. Without images selected, HLE boot is unchanged (existing checks pass).
   2. With both BIOS images and firmware, no cart: both CPUs run from the
      BIOS vectors, no SWI traps to HLE, BIOS health/settings screen shows.
@@ -192,16 +197,17 @@ and -6.663 ns at seed 2; `pll_hdmi` is red at both, -0.338 ns and
 
 ## Open questions and risks
 
-- File delivery: confirm which mechanism sends `bios7.bin`, `bios9.bin`
-  and `firmware.bin` before building the loader.
+- File delivery is resolved: the F3/F4/F5 loaders carry the images; the
+  remaining validation is on hardware.
 - Firmware validation: the real BIOS checks header CRCs and may reject a
   modified settings block.
 - DDR3 arbitration for firmware reads under SPI bit timing: this is
   checked only against a behavioural DDR3 model, not on hardware.
 - BIOS read timing and protection if a title or the BIOS depends on them.
-- Area: the firmware-flash tree uses all 4,191 LABs at both seeds (no
-  spare): 41,523 ALMs of 41,910 (99%) at seed 4 and 41,538 (99%) at
-  seed 2. `pll_hdmi` is red at both (-0.338 ns at seed 4, -0.581 ns at
-  seed 2). The margin is gone; a later change needs a cut or a reduced
-  build.
+- Area: the current fitted tree (`d8b5dcca5377`) uses 4,186 of 4,191
+  LABs at seed 4 (5 free) and 4,184 at seed 2 (7 free), with 40,189 /
+  40,163 ALMs, 37,559 / 37,443 registers and a 4,110,924 / 4,136,476-byte
+  rbf. `emu` setup is red at both (-4.901 ns at seed 4, -5.573 ns at
+  seed 2) and `pll_hdmi` closes at both (+0.078 ns and +0.345 ns). The
+  margin is thin; a later change needs a cut or a reduced build.
 - Copyright: dumps are user-supplied and stay out of the repository.

@@ -1,11 +1,11 @@
 //============================================================================
 // NDS MiSTer Test — CPU clock enables
 //
-// The DS clocks the ARM9 at 67.0274 MHz and the ARM7 at 33.513982 MHz — a 2:1
+// The DS clocks the ARM9 at 67.027964 MHz and the ARM7 at 33.513982 MHz — a 2:1
 // ratio, and the ratio is what the software depends on: the ARM7 does the
 // I/O, the sound and the DMA while the ARM9 runs the game, and a game that
 // finds the ARM7 twice as fast as it should be finds its handshakes twice as
-// fast too. clk_sys *is* the ARM9's 67.0274 MHz (the PLL in NDS.sv), so in
+// fast too. clk_sys *is* the ARM9's 67.027964 MHz (the PLL in NDS.sv), so in
 // Normal mode the ARM9 runs on every cycle at its nominal rate and the ARM7
 // on every second one at exactly half of it — the pattern is the hardware's
 // ratio, not a scale factor:
@@ -17,7 +17,7 @@
 //              2:1 pattern the other way up (the only way a fixed clk_sys can
 //              give the ARM7 *more* cycles than the ARM9)
 //
-// Both rates are therefore nominal — 67.0274 MHz for the ARM9 and 33.513982
+// Both rates are therefore nominal — 67.027964 MHz for the ARM9 and 33.513982
 // for the ARM7 — with no scale factor anywhere in the CPU domain. (Before the
 // PLL landed this ran from CLK_50M and both cores were 0.746 of nominal; and
 // before *this* module existed both ran on every cycle, giving them a 1:1

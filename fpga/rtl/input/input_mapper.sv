@@ -127,13 +127,13 @@ assign pressed[11] = btn_y;
 // Stylus cursor: step timing with hold acceleration
 //   base 4 ms/step (250 px/s), after ~1 s held: 1 ms/step (1000 px/s)
 //------------------------------------------------------------------
-// clk_sys is the DS's 67.0274 MHz, so a 4 ms step is 268,110 cycles and the
-// accelerated 1 ms step is 67,027. The acceleration point has always been
+// clk_sys is the DS's 67.027964 MHz, so a 4 ms step is 268,112 cycles and
+// the accelerated 1 ms step is 67,028. The acceleration point has always been
 // 0.1 s (the 24-bit hold counter cannot hold a whole second at either clock),
 // which is what this preserves.
-localparam STEP_BASE = 24'd268_110; // cycles per step
-localparam STEP_FAST = 24'd67_027;  // accelerated: 1 ms/step
-localparam ACCEL_AFTER = 24'd6_700_000; // 0.1 s of hold
+localparam STEP_BASE = 24'd268_112; // cycles per step
+localparam STEP_FAST = 24'd67_028;  // accelerated: 1 ms/step
+localparam ACCEL_AFTER = 24'd6_702_796; // 0.1 s of hold
 
 wire stick_right = $signed(stick0[7:0])   >  $signed(8'd40);
 wire stick_left  = $signed(stick0[7:0])   < -$signed(8'd40);

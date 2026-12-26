@@ -7,7 +7,7 @@
 //            rtl/mem/mem_arbiter.sv, rtl/cart/cheat_engine.sv, ...
 //   vvp /tmp/tb_clk
 //
-// The DS runs the ARM9 at 67.0274 MHz and the ARM7 at 33.5137 MHz: a 2:1
+// The DS runs the ARM9 at 67.027964 MHz and the ARM7 at 33.513982 MHz: a 2:1
 // clock ratio. `cpu_ce` produces it as a pattern of enables on this core's
 // single clk_sys domain, and `cpu_ce_bridge` is what makes a gated core able
 // to use the bus at all (main_bus answers a master once and blocks it until it
@@ -42,7 +42,7 @@ module tb_cpu_clk;
 localparam integer WINDOW = 1024;      // enable-pattern window, in clk_sys cycles
 
 reg clk = 0;
-always #7.4599 clk = ~clk;             // 67.0274 MHz, the clock the core runs on
+always #7.4599 clk = ~clk;             // 67.027964 MHz, the clock the core runs on
 
 reg        reset9 = 1;    // the two cores are parked independently, so one can
 reg        reset7 = 1;    // run alone (the other is held down, not fetching)

@@ -10,11 +10,11 @@
 // periods long for that mode's CE divider N, the hsync run and the number of
 // vsync lines must be the widths the mode's standard asks for, and the rate
 // that falls out of it must land within 500 ppm of the target. The clock is
-// the core's real one — the DS's 67.0274 MHz — because every pixel CE is a
+// the core's real one — the DS's 67.027964 MHz — because every pixel CE is a
 // divider of it.
 //
 // The frame length is *counted in clocks*, not timed with $realtime: Icarus
-// rounds a real delay to its time precision, so the 7.4599275 ns half period
+// rounds a real delay to its time precision, so the 7.45957 ns half period
 // comes out a few tens of ppm fast and every printed rate would inherit that
 // error. Counting is exact. The sync widths are measured the same way, from
 // the pixel enables: one contiguous hsync run, and vsync's lines counted as
@@ -24,10 +24,10 @@
 
 module tb_video_timing;
 
-localparam real F_CLK = 67.0274e6; // the PLL's output, and clk_sys
+localparam real F_CLK = 67.027964e6; // the PLL's output, and clk_sys
 
 reg clk = 0;
-always #7.45992 clk = ~clk; // 67.0274 MHz (the PLL's output)
+always #7.4599 clk = ~clk; // 67.027964 MHz (the PLL's output)
 
 reg reset = 1;
 reg [1:0] vmode = 0;

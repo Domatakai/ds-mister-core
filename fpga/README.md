@@ -49,7 +49,8 @@ is written down rather than left to be discovered:
   bounding box a pixel per cycle, and a divided vertex takes about 120
   clocks, so a dense mesh still overruns the hardware's per-vertex budget.
 - **M4, sound, saves and the cartridge** — the sixteen SPU channels, the AUXSPI
-  probe with the emulated chip behind it (EEPROM and FRAM read *and* write),
+  probe with the emulated chip behind it (EEPROM, FRAM and FLASH parts read
+  *and* write),
   the MT-32-pi MIDI link and the system I/O a firmware boot needs are in.
   The SPU's sound-capture block (`0x4000508`..`0x400051F`) is in:
   `SNDCAP0CNT`/`SNDCAP1CNT`, both DAD registers and the write-only LEN
@@ -66,10 +67,10 @@ is written down rather than left to be discovered:
   need `SOUNDCNT` bit 15 set. The erase
   row runs the chip's own SPI commands: WREN plus chip erase (60h) for
   FLASH, and WREN plus page WR of `FFh` with WIP waits for EEPROM/FRAM.
-  Missing: the two FLASH parts' *upper* address space (they carry data
-  below 64 KB — see `tb_flash_save` — and read `FFh` above it), NAND saves
-  (the OSD row exists, but the probe finds no chip), `.sav` persistence,
-  and the `0x0555`/`0x0AAA` cart unlock sequence.
+  Missing: the address space above 64 KB on the parts larger than that
+  (they carry data below 64 KB — see `tb_flash_save` — and read `FFh`
+  above it), NAND saves (the OSD row exists, but the probe finds no chip),
+  `.sav` persistence, and the `0x0555`/`0x0AAA` cart unlock sequence.
 - **M5, sensors** — the microphone is Off / R3 button / Host device. Host
   device is the board's LTC2308 converter, one channel at 48 kHz, which is the
   only input path there is: the HPS has no audio capture, so a USB microphone
@@ -264,12 +265,12 @@ its `SWI` state, exactly as it would keep it waiting on slow memory
 SWI outside the bank, CpuSet on each side, and the ARM7 calling with `ce7`
 at half rate).
 
-`clk_sys` is the DS's own 67.0274 MHz, out of a PLL: [`rtl/pll.v`](rtl/pll.v)
+`clk_sys` is the DS's own 67.027964 MHz, out of a PLL: [`rtl/pll.v`](rtl/pll.v)
 multiplies the framework's 50 MHz reference up with a fractional-VCO
 MegaWizard PLL in direct mode (`rtl/pll/pll_0002.v`, `derive_pll_clocks` in
 `NDS.sdc`), and the machine stays in reset until `locked` is high. That is
 what makes the CPU domain nominal rather than scaled: the ARM9 runs at its
-real 67.0274 MHz, and the ARM7's enable is exactly half of it, 33.513982 MHz.
+real 67.027964 MHz, and the ARM7's enable is exactly half, 33.513982 MHz.
 The DDR3 side is the one thing that stays behind, on the 50 MHz reference the
 framework's DDRAM IP and its PHY phase were generated for —
 [`rtl/cart/ddr_bus_bridge.sv`](rtl/cart/ddr_bus_bridge.sv) is the single
@@ -314,7 +315,7 @@ counts that same clock without following the ARM9's enable.
 
 Two things deliberately stay on absolute time. The RTC is a Seiko S-35180
 that counts its own crystal, so its one-second divider is fed from a
-free-running reference (`clk_sys`/2 = 33.5137 MHz, independent of the OSD
+free-running reference (`clk_sys`/2 = 33.513982 MHz, independent of the OSD
 overclock row) and does not move when the CPU domain does — a clock chip that
 lost time with the ARM7 would be a bug, not emulation. Where it starts
 counting is the one thing the user chooses: **Firmware → RTC source** seeds
@@ -323,7 +324,7 @@ core's own reset date. And the 48 kHz audio
 path keeps its rate: the SPU's sample counters are what set pitch, and they
 run on their own dividers — the channel state at `clk_sys`/4 = 16.756991 MHz
 (the DS's own 33.513982/2) and a 48 kHz mix tick accumulated against
-67.0274 MHz — so neither the overclock row nor the ARM7's enable can detune a
+67.027964 MHz — so neither the overclock row nor the ARM7's enable can detune a
 game by even a cent. What the ARM7 actually needs from the audio side —
 ARM7-only registers, bus-paced fetches — the fabric already gives it.
 
@@ -508,7 +509,7 @@ the renderer and it does not fit either: halving `D3_CHUNK` to 32 beats
 costs the merge four grant latencies (284 -> 312 clocks, 1,067 of 1,280) and
 the fitter answers `pll_hdmi` -0.228, so a parameter change alone moves the
 video domain 0.27 ns. A sanity pass against
-GBATEK's DS data found the functional spec intact -- 67.0274 MHz ARM9 with
+GBATEK's DS data found the functional spec intact -- 67.027964 MHz ARM9 with
 the ARM7 at half, 4 MB, 656 KB of VRAM in the same nine banks, 2 KB palette
 and OAM, two 256x192 screens at 59.8261 Hz, 8 KB/4 KB four-way 32-byte-line
 caches, 16
@@ -975,11 +976,18 @@ does:
 - **Each slot's save type is measured, not remembered.** A DS cartridge
   cannot tell you one: the header has no save-type field. A real cart is
   classified by probing its AUXSPI interface (GBATEK, *DS Cartridge
-  Backup*), so that is what the core does: `rtl/cart/save_spi.sv` is the
-  chip the slot describes — ST M95512, M95640, 45PE40V6, 45PE80V6 or the
-  Ramtron FM25L256 — and `rtl/cart/save_probe.sv` walks the same sequence a
-  real M4 would. The answer, not the OSD row, is what the menu draws in
-  columns 28..31 as `AUTO`, `E512`, `E8K`, `F512`, `F1M`, `FRAM` or `NAND`.
+  Backup*), so that is what the core does: `rtl/cart/save_spi.sv` holds the
+  chip the slot describes — EEPROM 0.5K (M95040), 8K (M95640), 512K
+  (M95512) and 128K, FRAM 8K and 32K (FM25L256), FLASH 256K (M45PE20),
+  512K (45PE40V6), 1M (45PE80V6) and 8M (MX25L6445E), plus the NAND
+  record that is not SPI backup memory — and `rtl/cart/save_probe.sv`
+  walks the sequence a real M4 would: the RDSR top nibble picks the 0.5K
+  part, the RDID capacity byte picks the FLASH size, a 16-bit signature
+  read-back separates the 24-bit 128K part from the 16-bit EEPROM/FRAM
+  families, address mirrors pick 8K from 32K from 64K, and the WIP bit
+  tells EEPROM from FRAM. The answer, not the OSD row, is what the menu
+  draws in columns 28..31 as `E512`, `E8K`, `E.5K`, `E128`, `F256`,
+  `F512`, `F1M`, `F8M`, `FR8K`, `FRAM`, `NAND` (blank for none).
   The row still *seeds* the cart: it says which game is being loaded, so
   the probe has a part to interrogate, and it edits the active slot's game.
   Two consequences are drawn rather than hidden: `AUTO` (no part) shows
@@ -991,9 +999,10 @@ does:
 - **A save image loads into the cart's chip.** `rtl/cart/save_file.sv` takes
   the `.sav` the HPS downloads — recognised by the file's own extension
   through `ioctl_file_ext`, not by a guessed index — and writes both bytes of
-  every word into the chip's memory. The chip backs 64 KB of a FLASH part, so
-  a longer `.sav` loads its first 64 KB and the rest is dropped, which is the
-  chip's own documented truncation. Writing the save back out is **not**
+  every word into the chip's memory. The chip backs only the first 64 KB of
+  a part larger than that (EEPROM 128K and the FLASH sizes), so a longer
+  `.sav` loads its first 64 KB and the rest is dropped, which is the chip's
+  own documented truncation. Writing the save back out is **not**
   built: it needs a second read port on that memory, which infers a second
   64 KB array and puts the design 164 combinational nodes past the device's
   limit (83,984 against 83,820). Sharing the one port instead leaves the
@@ -1003,9 +1012,10 @@ does:
   over briefly while the probe is idle: FLASH gets WREN then chip erase
   (60h) and waits for WIP; EEPROM and FRAM have no erase command, so WREN
   plus WR (02h) of `FFh` writes the capacity, page by page with WIP waits
-  for EEPROM and one streaming transaction for FRAM. `tb_cart_slot`
-  checks the 64 KB FLASH erase, the EEPROM 8 KB boundary and the 32 KB
-  FRAM stream.
+  for EEPROM and one streaming transaction for FRAM. The 0.5K EEPROM uses
+  its 8+1-bit commands (02h low half, 0Ah high half) and the 128K EEPROM
+  its 24-bit address. `tb_cart_slot` checks the FLASH window erase, the
+  EEPROM 0.5K/8K/128K windows and the FRAM 8K/32K streams.
 - **A download fills the lowest empty slot**, or overwrites in rotation
   once all four are full, and the new game boots straight away as before.
 - **The slot list survives a core reset** (it is in the cart, not in the
@@ -1160,7 +1170,7 @@ fpga/
                               capacity detection, CPU window bridge,
                               four 64 MB game slots + ROM header titles
                                                           [SIM-VERIFIED]
-    cart/ddr_bus_bridge.sv    the cart's 67.0274 <-> 50 MHz crossing:
+    cart/ddr_bus_bridge.sv    the cart's 67.027964 <-> 50 MHz crossing:
                               one 64-bit line per transaction, level ack
                                                           [SIM-VERIFIED]
     cart/cheat_engine.sv      Action Replay DS parser (GBATEK types
@@ -1193,7 +1203,7 @@ fpga/
                           (2:1 / 1:1 / 1:2), the same program run on each
                           core, and the ARM7's own cycles at half rate
                                                           [SIM-VERIFIED]
-  tb/tb_ddr_bridge.sv     the cart's 67.0274 <-> 50 MHz crossing: one line
+  tb/tb_ddr_bridge.sv     the cart's 67.027964 <-> 50 MHz crossing: one line
                           per transaction, held strobes, level ack
                                                           [SIM-VERIFIED]
   tb/tb_sys_clk.sv        system I/O on the ARM7's clock: a timer counts one
@@ -1933,7 +1943,7 @@ those macros the same tree needs
 flow, not a regression. Success criteria are:
 
 - `output_files/NDS.rbf` exists (GENERATE_RBF_FILE is on),
-- TimeQuest reports no failing paths on the 67.0274 MHz `clk_sys` domain
+- TimeQuest reports no failing paths on the 67.027964 MHz `clk_sys` domain
   (`derive_pll_clocks` covers the core PLL as well as the framework's
   HDMI/audio PLLs; `NDS.sdc` + `sys/sys_top.sdc` are both registered) or on
   the 50 MHz `FPGA_CLK2_50` that the DDR3 side and the bridge's DDR half
@@ -2262,9 +2272,9 @@ cd fpga
 # 1. video timing — all three refresh modes
 iverilog -g2012 -o /tmp/tb_vt tb/tb_video_timing.sv rtl/video/video_timing.sv
 vvp /tmp/tb_vt
-# tb_video_timing: native   330x679 -> 59.8272 Hz, 98304 active px, 1120350 clocks
-# tb_video_timing: 59.95    344x650 -> 59.9530 Hz, 98304 active px, 1118000 clocks
-# tb_video_timing: 60.00    331x675 -> 59.9999 Hz, 98304 active px, 1117125 clocks
+# tb_video_timing: native   330x679 -> 59.8277 Hz, 98304 active px, 1120350 clocks
+# tb_video_timing: 59.95    344x650 -> 59.9535 Hz, 98304 active px, 1118000 clocks
+# tb_video_timing: 60.00    331x675 -> 60.0004 Hz, 98304 active px, 1117125 clocks
 # tb_video_timing: PASS
 
 # 2. dual-screen composer — layouts, swap, rotation, clip, lid blackout
@@ -2517,7 +2527,7 @@ iverilog -g2012 -o /tmp/tb_swi_share tb/tb_swi_share.sv \
 vvp /tmp/tb_swi_share
 # TB SWI_SHARE PASS
 
-# 3f. DDR3 clock-domain bridge — the core's 67.0274 MHz against the
+# 3f. DDR3 clock-domain bridge — the core's 67.027964 MHz against the
 #     framework's 50 MHz DDRAM reference (deliberately not an integer ratio):
 #     a read returns the line the model served, a write arrives with its byte
 #     enables, RD/WE are held under BUSY and the read waits for DOUT_READY,
@@ -2777,9 +2787,11 @@ vvp /tmp/tb_menu
 # TB BOOT MENU PASS
 
 # 22. save probe — the RDSR/RDID/RD path of GBATEK against the emulated
-#     chip, once per modelled part: EEPROM 64K and 8K are split by the
-#     address mirror and told from FRAM by the WIP bit, FLASH 512K and 1M
-#     by the RDID capacity byte, and a NAND or empty record by open bus
+#     chip, once per modelled part: the 0.5K EEPROM by its F0h status,
+#     FLASH 256K/512K/1M/8M by the RDID capacity byte, EEPROM 64K/8K and
+#     FRAM 8K/32K by the address mirrors and the WIP bit, the 128K EEPROM
+#     by the 16/24-bit read-back split, and a NAND or empty record by open
+#     bus
 iverilog -g2012 -o /tmp/tb_probe tb/tb_save_probe.sv \
          rtl/cart/save_spi.sv rtl/cart/save_probe.sv
 vvp /tmp/tb_probe
@@ -3295,7 +3307,7 @@ this core added:
 | **Screens** | screen layout **Vertical / Horizontal / Top only / Bottom only** (the DS's own arrangement is the default), rotation 0-270, swap screens, aspect, **Backlight Dim / Low / Medium / High / Brightest** (the panel gain the DS's backlight steps map to), scanlines, refresh rate Native 59.82 / 59.95 / 60.00, video output HDMI 256x384 / CRT 240p side by side / CRT 240p single / CRT 31 kHz, video filter Off / Soft / Smooth / Sharp, **LCD colour** Original / DS LCD / Vivid / Warm / Cool / Grayscale |
 | **Sound** | master volume, **Sound output Stereo / Mono / Headphones** (the DS Settings wording), SPU sync, I²S latency 1 / 2 / 4 frames, audio filter Off / Warm / Bright / Bass, stereo width Off / Soft / Strong |
 | **Touch & Pad** | stylus cursor Off / D-pad / Left stick / Pointer (USB or Bluetooth mouse, trackpad, pen tablet), **Touchpad stylus Off / Absolute** (a DualShock 4 or DualSense touchpad, or any light gun, in MiSTer's Light Gun mode), stylus tap L2 / R2 / L3 / R3, **Lid close Ignore / L2+R2 / L3+R3**, **Microphone Off / Button / Host device** (Host device samples the board ADC at 48 kHz; the mic has to be wired to the ADC pins), rumble pak, **motion pak Off / On** (slot-2 Motion Pack on the sticks), face + shoulder swaps, pad profile |
-| **Firmware** | **ARM7 BIOS HLE / bios7.bin**, **ARM9 BIOS HLE / bios9.bin**, **Firmware HLE / firmware.bin** (row only: the OSD status bit is not wired yet), **Language English / Japanese / French / German / Italian / Spanish**, **Auto-start Manual / Auto**, **RTC source Internal / Host**, region, **Load ARM7 BIOS** (F3), **Load ARM9 BIOS** (F4) and **Load firmware** (F5) file loaders |
+| **Firmware** | **ARM7 BIOS HLE / bios7.bin**, **ARM9 BIOS HLE / bios9.bin**, **Firmware HLE / firmware.bin** (the image comes from F5; status bit `[90]` stays reserved), **Language English / Japanese / French / German / Italian / Spanish**, **Auto-start Manual / Auto**, **RTC source Internal / Host**, region, **Load ARM7 BIOS** (F3), **Load ARM9 BIOS** (F4) and **Load firmware** (F5) file loaders |
 | **System** | core speed 100 / 150 / 200 / Max %, CPU overclock Normal / ARM7 ×2 / ARM7 ×4, **auto overclock On / Off** (per game — see below), frameskip, auto frameskip, rewind buffer, **input replay Off / Record / Play**. A `Diagnostics` header row follows with FPS, frame graph, bus LEDs, log level and **Disable all cheats** |
 | **MIDI** | MT-32-pi link, MIDI volume 0–100% for the return path, internal demo stream, Pi LCD on screen, LCD size 1x / 2x, corner Top left / Top right / Bottom left / Bottom right, synth MT-32 / SoundFont, SoundFont bank 0-7 |
 
@@ -3334,14 +3346,14 @@ picture the core has always drawn, and three for a CRT.
 
 | Mode | Active | Pixel CE | Line | Frame |
 |---|---|---|---|---|
-| HDMI 256x384 | 256x384 | /5, 13.405 MHz | 330 x 679 | 59.8272 Hz |
-| CRT 240p side by side | 512x240 | /6, 11.171 MHz | 710, 15.734 kHz | 59.8256 Hz |
-| CRT 240p single | 256x240 | /10, 6.703 MHz | 426, 15.734 kHz | 59.8256 Hz |
-| CRT 31 kHz | 256x384 | /5, 13.405 MHz | 426, 31.468 kHz | 59.8256 Hz |
+| HDMI 256x384 | 256x384 | /5, 13.406 MHz | 330 x 679 | 59.8277 Hz |
+| CRT 240p side by side | 512x240 | /6, 11.171 MHz | 710, 15.734 kHz | 59.8261 Hz |
+| CRT 240p single | 256x240 | /10, 6.703 MHz | 426, 15.734 kHz | 59.8261 Hz |
+| CRT 31 kHz | 256x384 | /5, 13.406 MHz | 426, 31.468 kHz | 59.8261 Hz |
 
 Those are the numbers `tb_video_timing` measures, not estimates: for each
 row it counts the active pixels, the clocks in a frame and the rate that
-falls out of them (1,120,380 clocks at 67.0274 MHz is 59.8256 Hz) and
+falls out of them (1,120,380 clocks at 67.027964 MHz is 59.8261 Hz) and
 fails on a 0.05 Hz difference.
 
 Every mode runs at the DS's own 59.826 Hz, so the machine keeps its speed

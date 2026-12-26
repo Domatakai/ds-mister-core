@@ -342,12 +342,13 @@ wire        rd_busy = c_busy[reg_addr[7:4]];
 //------------------------------------------------------------------
 // Ticks
 //
-// The core now runs on the DS's 67.0274 MHz, so the two rates fall out exactly:
+// The core now runs on the DS's 67.027964 MHz, so the two rates fall out
+// exactly:
 //
-//   half-rate domain   16.756991 MHz = 67.0274 / 4, a plain divider (the DS's
-//                      own 33.513982 / 2)
+//   half-rate domain   16.756991 MHz = 67.027964 / 4, a plain divider (the
+//                      DS's own 33.513982 / 2)
 //   sample tick        exactly 48 kHz, the rate the audio path runs at, by
-//                      accumulating 48000 against 67027400
+//                      accumulating 48000 against 67027964
 //------------------------------------------------------------------
 reg  [1:0] hdiv  = 2'd0;
 reg        htick = 1'b0;
@@ -361,8 +362,8 @@ always @(posedge clk) begin
 	htick <= (hdiv == 2'd3);
 
 	atick <= 1'b0;
-	if (asum >= 27'd67_027_400) begin
-		aacc  <= asum - 27'd67_027_400;
+	if (asum >= 27'd67_027_964) begin
+		aacc  <= asum - 27'd67_027_964;
 		atick <= 1'b1;
 	end else begin
 		aacc <= asum;

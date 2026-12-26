@@ -150,16 +150,16 @@ module sys_io (
 	// real-time clock (4000138h) and SPI bus (40001C0h/40001C2h)
 	//------------------------------------------------------------------
 	// One second for the RTC out of its own crystal, by way of the free-running
-	// 33.5137 MHz reference -- deliberately *not* the timer tick: the ARM7 may
-	// be overclocked from the OSD without the clock chip losing time. 33,513,700
-	// reference ticks is the second (the DS's ARM7 clock, which is clk_sys/2).
+	// 33.513982 MHz reference -- deliberately *not* the timer tick: the ARM7 may
+	// be overclocked from the OSD without the clock chip losing time.
+	// 33,513,982 reference ticks is the second (the DS's ARM7 clock, clk_sys/2).
 	reg  [25:0] rtc_div = 26'd0;
 	reg         rtc_sec = 1'b0;
 
 	always @(posedge clk) begin
 		rtc_sec <= 1'b0;
 		if (tick33) begin
-			if (rtc_div == 26'd33_513_699) begin
+			if (rtc_div == 26'd33_513_981) begin
 				rtc_div <= 26'd0;
 				rtc_sec <= 1'b1;
 			end else

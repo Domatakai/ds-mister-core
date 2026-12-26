@@ -84,7 +84,7 @@ module cart_slot (
 	// OSD row: it records into the active slot, and the slot's own record is
 	// what the core will use once the save path exists.
 	input             erase_save,
-	input       [2:0] save_type,
+	input       [3:0] save_type,
 
 	// Save file (see save_file): a .sav download fills the chip's memory.
 	input      [31:0] ioctl_file_ext,
@@ -131,7 +131,7 @@ reg  [7:0]  caps [0:3];         // 4 slots x header byte 0x14 (capacity)
 // boot jumps there instead of running a BIOS, so the CPU needs no image.
 reg  [31:0] entry9 [0:3];
 reg  [31:0] entry7 [0:3];
-reg  [15:0] saves = 16'd0;      // 4 slots x 4 bits (0..6 = OSD save type)
+reg  [15:0] saves = 16'd0;      // 4 slots x 4 bits (0..11 = OSD save type)
 
 assign slot_valid = valid;
 assign load_slot  = wr_slot;
@@ -167,24 +167,23 @@ wire        probe_cs, probe_slot;
 wire  [7:0] probe_din;
 wire        chip_cs, chip_slot, chip_resp;
 wire  [7:0] chip_din, chip_dout, chip_status;
-wire  [2:0] det_type;
+wire  [3:0] det_type;
 wire        det_valid, det_done;
 
 reg  [1:0]  pslot = 2'd0;      // slot the probe is looking at
-reg  [15:0] dets = 16'd0;      // per slot: {1'b1, type} once probed
+reg  [19:0] dets = 20'd0;      // per slot: {1'b1, type[3:0]} once probed
 reg  [15:0] pseed = 16'd0;     // per slot: the record the verdict was measured against
-reg  [2:0]  probe_seed = 3'd0; // the record the running probe was launched on
-reg  [2:0]  chip_cfg = 3'd0;   // which part the cart currently holds
+reg  [3:0]  probe_seed = 4'd0; // the record the running probe was launched on
+reg  [3:0]  chip_cfg = 4'd0;   // which part the cart currently holds
 reg         probe_go = 0;
 reg         probing = 0;
 
 wire [3:0]  seed_w = saves[{pslot, 2'b00} +: 4];
-wire [2:0]  seed_i = seed_w[2:0];
-wire [3:0]  det_w  = dets[{pslot, 2'b00} +: 4];
+wire [4:0]  det_w  = dets[pslot * 5 +: 5];
 wire [3:0]  psd_w  = pseed[{pslot, 2'b00} +: 4];
 // a slot is probed once per record it is given: a verdict that disagrees
 // with the record is a measurement, not a reason to probe again forever
-wire        need_probe = valid[pslot] && (!det_w[3] || psd_w[2:0] != seed_i);
+wire        need_probe = valid[pslot] && (!det_w[4] || psd_w != seed_w);
 
 // clearing the slots also abandons a probe in flight: the chip is taken back
 // to its idle state instead of being left mid-transaction, which would block
@@ -199,12 +198,15 @@ wire  [7:0] sav_ld_byte;
 // real SPI command set, in its own transactions while the probe is idle.
 // FLASH gets WREN then chip erase (60h), and the wait is the chip's WIP bit.
 // EEPROM and FRAM have no erase command, so the same WREN + WR (02h) path
-// writes FFh over the capacity: page by page for EEPROM (32 or 128 bytes,
-// waiting for WIP between pages), one stream for FRAM (no page limit).
-wire [3:0]  det_boot  = dets[{boot_slot, 2'b00} +: 4];
+// writes FFh over the backed window: page by page for EEPROM (16, 32, 128 or
+// 256 bytes, waiting for WIP between pages), one stream for FRAM (no page
+// limit). The 0.5K EEPROM uses its 8+1-bit commands (02h low half, 0Ah high
+// half) and the 128K EEPROM its 24-bit address.
+wire [4:0]  det_boot  = dets[boot_slot * 5 +: 5];
 wire [3:0]  save_boot = saves[{boot_slot, 2'b00} +: 4];
-wire  [2:0] save_kind = det_boot[3] ? det_boot[2:0] : save_boot[2:0];
-wire        erase_ok  = (save_kind != 3'd0) && (save_kind <= 3'd5);
+wire  [3:0] save_kind = det_boot[4] ? det_boot[3:0] : save_boot;
+// 0 = Auto, 6 = NAND (not SPI backup memory), 1..11 are the SPI parts
+wire        erase_ok  = (save_kind != 4'd0) && (save_kind != 4'd6);
 reg         erase_d = 1'b0;
 
 localparam ERP_WREN = 1'b0, ERP_MAIN = 1'b1;
@@ -216,26 +218,39 @@ reg         er_slot = 1'b0;
 reg  [7:0]  er_din = 8'hFF;
 reg  [2:0]  er_state = ERS_IDLE;
 reg         er_stage = ERP_WREN;
-reg  [2:0]  er_kind = 3'd0;
+reg  [3:0]  er_kind = 4'd0;
 reg  [8:0]  er_pg = 9'd0;
 reg  [15:0] er_txidx = 16'd0;
-wire        er_flash = (er_kind == 3'd3) || (er_kind == 3'd4);
-wire  [8:0] er_last_pg = (er_kind == 3'd1) ? 9'd511 :
-                         (er_kind == 3'd2) ? 9'd255 : 9'd0;
+wire        er_flash = (er_kind == 4'd3) || (er_kind == 4'd4) ||
+                       (er_kind == 4'd10) || (er_kind == 4'd11);
+wire  [8:0] er_last_pg = (er_kind == 4'd1) ? 9'd511 :
+                         (er_kind == 4'd2) ? 9'd255 :
+                         (er_kind == 4'd7) ? 9'd31 :
+                         (er_kind == 4'd8) ? 9'd255 : 9'd0;
 wire [15:0] er_last = (er_stage == ERP_WREN || er_flash) ? 16'd0 :
-                      (er_kind == 3'd1) ? 16'd130 :
-                      (er_kind == 3'd2) ? 16'd34 : 16'd32770;
-wire [15:0] er_pbase = (er_kind == 3'd1) ?
-                           {er_pg[8:1], er_pg[0], 7'b0} :
-                       (er_kind == 3'd2) ?
-                           {3'b0, er_pg[7:3], er_pg[2:0], 5'b0} : 16'd0;
+                      (er_kind == 4'd1) ? 16'd130 :
+                      (er_kind == 4'd2) ? 16'd34 :
+                      (er_kind == 4'd5) ? 16'd32770 :
+                      (er_kind == 4'd9) ? 16'd8194 :
+                      (er_kind == 4'd7) ? 16'd17 : 16'd259;
+wire [23:0] er_base = (er_kind == 4'd1) ? {8'd0, er_pg[8:0], 7'b0} :
+                      (er_kind == 4'd2) ? {8'd0, er_pg[7:0], 5'b0} :
+                      (er_kind == 4'd7) ? {20'd0, er_pg[3:0], 4'b0} :
+                      (er_kind == 4'd8) ? {7'd0, er_pg[7:0], 8'd0} : 24'd0;
 wire        erase_go = erase_save && !erase_d && !er_own && !probing &&
                        erase_ok;
 wire [7:0]  er_byte = (er_stage == ERP_WREN) ? 8'h06 :
                        er_flash ? 8'h60 :
-                       (er_txidx == 16'd0) ? 8'h02 :
-                       (er_txidx == 16'd1) ? er_pbase[15:8] :
-                       (er_txidx == 16'd2) ? er_pbase[7:0] : 8'hFF;
+                       (er_txidx == 16'd0) ?
+                           ((er_kind == 4'd7 && er_pg[4]) ? 8'h0A : 8'h02) :
+                       (er_kind == 4'd7) ?
+                           ((er_txidx == 16'd1) ? er_base[7:0] : 8'hFF) :
+                       (er_kind == 4'd8) ?
+                           ((er_txidx == 16'd1) ? er_base[23:16] :
+                            (er_txidx == 16'd2) ? er_base[15:8] :
+                            (er_txidx == 16'd3) ? er_base[7:0] : 8'hFF) :
+                       (er_txidx == 16'd1) ? er_base[15:8] :
+                       (er_txidx == 16'd2) ? er_base[7:0] : 8'hFF;
 
 always @(posedge clk) begin
 	erase_d <= erase_save;
@@ -247,7 +262,7 @@ always @(posedge clk) begin
 		er_din   <= 8'hFF;
 		er_state <= ERS_IDLE;
 		er_stage <= ERP_WREN;
-		er_kind  <= 3'd0;
+		er_kind  <= 4'd0;
 		er_pg    <= 9'd0;
 		er_txidx <= 16'd0;
 	end else begin
@@ -351,10 +366,10 @@ save_probe u_probe (
 
 // the menu shows what was detected; a slot with no chip, or one not yet
 // probed, shows nothing at all rather than a guess
-wire [3:0] sd0 = dets[3]  ? {1'b0, dets[2:0]}  : 4'd0;
-wire [3:0] sd1 = dets[7]  ? {1'b0, dets[6:4]}  : 4'd0;
-wire [3:0] sd2 = dets[11] ? {1'b0, dets[10:8]} : 4'd0;
-wire [3:0] sd3 = dets[15] ? {1'b0, dets[14:12]} : 4'd0;
+wire [3:0] sd0 = dets[4]  ? dets[3:0]   : 4'd0;
+wire [3:0] sd1 = dets[9]  ? dets[8:5]   : 4'd0;
+wire [3:0] sd2 = dets[14] ? dets[13:10] : 4'd0;
+wire [3:0] sd3 = dets[19] ? dets[18:15] : 4'd0;
 assign slot_save_det = {sd3, sd2, sd1, sd0};
 
 // The cart holds one part at a time -- the one the slot under the probe calls
@@ -364,13 +379,13 @@ assign slot_save_det = {sd3, sd2, sd1, sd0};
 // would describe a part that never existed.
 always @(posedge clk) begin
 	if (reset || slot_clear) begin
-		probe_seed <= 3'd0;
-		chip_cfg   <= 3'd0;
+		probe_seed <= 4'd0;
+		chip_cfg   <= 4'd0;
 	end else if (erase_go) begin
 		chip_cfg   <= save_kind;
 	end else if (probe_go) begin
-		probe_seed <= seed_i;
-		chip_cfg   <= seed_i;
+		probe_seed <= seed_w;
+		chip_cfg   <= seed_w;
 	end
 end
 
@@ -385,14 +400,14 @@ always @(posedge clk) begin
 	if (reset || slot_clear) begin
 		pslot   <= 2'd0;
 		probing <= 1'b0;
-		dets    <= 16'd0;
+		dets    <= 20'd0;
 		pseed   <= 16'd0;
 	end else begin
 		if (det_done) begin
 			// a verdict for a slot that was just forgotten describes nothing
 			if (valid[pslot]) begin
-				dets[{pslot, 2'b00} +: 4]  <= {1'b1, det_type};
-				pseed[{pslot, 2'b00} +: 4] <= {1'b0, probe_seed};
+				dets[pslot * 5 +: 5]       <= {1'b1, det_type};
+				pseed[{pslot, 2'b00} +: 4] <= probe_seed;
 			end
 			pslot   <= pslot + 2'd1;
 			probing <= 1'b0;
@@ -407,7 +422,7 @@ always @(posedge clk) begin
 		// a download fills this slot with a new game, so whatever was
 		// detected there described the previous one: drop it and re-probe
 		if (rom_dl && !dl_d2) begin
-			dets[{free_slot, 2'b00} +: 4]  <= 4'd0;
+			dets[free_slot * 5 +: 5]       <= 5'd0;
 			pseed[{free_slot, 2'b00} +: 4] <= 4'd0;
 		end
 	end
@@ -460,7 +475,7 @@ wire        pf_hit   = pf_valid && (req_line == pf_line);
 // line_no, wr_ptr, fifo write side, cart_loaded and the tail flush:
 // everything lives in one always block so no signal is multi-driven.
 //------------------------------------------------------------------
-reg [2:0]  save_type_d = 3'd0;
+reg [3:0]  save_type_d = 4'd0;
 reg [15:0] pack [0:3];
 reg  [1:0] pack_idx = 0;
 reg [28:0] line_no = 0;
@@ -501,7 +516,7 @@ always @(posedge clk) begin
 		caps[free_slot] <= 8'hFF;   // unknown until 0x14 arrives
 		entry9[free_slot] <= 32'h0000_0000;
 		entry7[free_slot] <= 32'h0000_0000;
-		saves[{free_slot, 2'b00} +: 4] <= {1'b0, save_type};   // the probe re-runs
+		saves[{free_slot, 2'b00} +: 4] <= save_type;   // the probe re-runs
 	end else begin
 		// ROM download finished: this slot now holds a game
 		if (dl_d && !rom_dl) begin
@@ -582,7 +597,7 @@ always @(posedge clk) begin
 	// per-game setting the core remembers, not something read from the ROM.
 	save_type_d <= save_type;
 	if (valid[boot_slot] && save_type != save_type_d)
-		saves[{boot_slot, 2'b00} +: 4] <= {1'b0, save_type};
+		saves[{boot_slot, 2'b00} +: 4] <= save_type;
 end
 
 //------------------------------------------------------------------

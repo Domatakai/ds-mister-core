@@ -19,28 +19,42 @@
 //   3 FLASH 512K   ST 45PE40V6   512 KB, 24-bit address, 256-byte pages
 //   4 FLASH 1M     ST 45PE80V6     1 MB, 24-bit address, 256-byte pages
 //   5 FRAM 32K     Ramtron FM25L256 32 KB, 16-bit address, no page limit
+//   6 NAND         (not SPI backup memory: never present)
+//   7 EEPROM 0.5K  ST M95040-W    512 B, 8+1-bit address, 16-byte pages
+//   8 EEPROM 128K  Explorers of Sky 128 KB, 24-bit address, 256-byte pages
+//   9 FRAM 8K      (GBATEK)        8 KB, 16-bit address, no page limit
+//  10 FLASH 256K   ST M45PE20    256 KB, 24-bit address, 256-byte pages
+//  11 FLASH 8M     MX25L6445E    8 MB, 24-bit address, 256-byte pages
 //
-// Data lives in a 64 KB block RAM, which holds every EEPROM and FRAM above
-// whole — and that is exactly what the capacity mirror test needs (an
-// address past the chip's end reads back the low address it folds onto).
-// The two FLASH parts are larger than that, so they answer their identity —
-// manufacturer 20h, memory type 20h, capacity 13h for 4 Mbit and 14h for
-// 8 Mbit — and back the first 64 KB of their address space in the same RAM:
-// programmed bytes read back, 256-byte page wrap is enforced, and 4 KB, 32 KB,
-// 64 KB sector erase and chip erase write FFh over the range. Above 64 KB the
-// part reads FFh and drops programs, which is a documented truncation rather
-// than silently aliasing onto low memory.
+// Data lives in a 64 KB block RAM. Every EEPROM and FRAM part up to 64 KB
+// fits whole, and that is what the capacity mirror test needs (an address
+// past the chip's end reads back the low address it folds onto). Parts
+// larger than 64 KB — EEPROM 128K and the four FLASH sizes — answer their
+// identity where GBATEK gives one (FLASH: manufacturer 20h, memory type 20h,
+// capacity 12h 256 KB, 13h 512 KB, 14h 1 MB, 17h 8 MB) and back the first
+// 64 KB of their address space in the same RAM: programmed bytes read back,
+// the page wrap is enforced, and the FLASH sector/chip erase writes FFh over
+// the window. Above 64 KB their backed window reads FFh and drops programs,
+// which is a documented truncation rather than silently aliasing onto low
+// memory; addresses past the part's capacity still fold onto the mirror the
+// probe measures.
 //
-// Status register (GBATEK): bit 7 SRWD, bits 6..4 000, bits 3..2 WP, bit 1
-// WEL, bit 0 WIP. FRAM never raises WIP; EEPROM and FLASH do, which is the
-// one bit that tells FRAM from EEPROM over the bus. The program time is
-// scaled (512 cycles, ~10 us) rather than the real few milliseconds.
+// The 0.5K EEPROM uses the 8+1-bit protocol: the ninth address bit travels
+// in bit 3 of the command (03h/02h low half, 0Bh/0Ah high half), followed by
+// one address byte. Its status register has bits 4..7 tied to one, which is
+// the F0h pattern the probe uses to tell it from the 16-bit parts.
+//
+// Status register (GBATEK): bit 7 SRWD, bits 6..4 000 (1111 on the 0.5K),
+// bits 3..2 WP, bit 1 WEL, bit 0 WIP. FRAM never raises WIP; EEPROM and
+// FLASH do, which is the one bit that tells FRAM from EEPROM over the bus.
+// The program time is scaled (512 cycles, ~10 us) rather than the real few
+// milliseconds.
 //============================================================================
 module save_spi (
 	input             clk,
 	input             reset,
 
-	input      [2:0]  cfg,      // OSD save type: which part the cart holds
+	input      [3:0]  cfg,      // OSD save type: which part the cart holds
 	input             cs_n,     // chip select, low for a whole transaction
 	input      [7:0]  din,      // MOSI byte for this slot
 	input             slot,     // one-cycle: shift a byte through the chip
@@ -60,32 +74,45 @@ module save_spi (
 	output            wrote     // one cycle: the chip programmed a byte
 );
 
-	localparam [2:0] T_EEP64 = 3'd1, T_EEP8 = 3'd2,
-	                 T_FL512 = 3'd3, T_FL1M = 3'd4, T_FRAM = 3'd5;
+	localparam [3:0] T_EEP64 = 4'd1, T_EEP8 = 4'd2,
+	                 T_FL512 = 4'd3, T_FL1M = 4'd4, T_FRAM32 = 4'd5,
+	                 T_NAND = 4'd6, T_EEP512B = 4'd7, T_EEP128 = 4'd8,
+	                 T_FRAM8 = 4'd9, T_FL256 = 4'd10, T_FL8M = 4'd11;
 
-	wire is_flash = (cfg == T_FL512) || (cfg == T_FL1M);
-	wire is_eep   = (cfg == T_EEP64) || (cfg == T_EEP8);
-	wire is_fram  = (cfg == T_FRAM);
+	wire is_flash  = (cfg == T_FL256) || (cfg == T_FL512) ||
+	                 (cfg == T_FL1M)  || (cfg == T_FL8M);
+	wire is_fram   = (cfg == T_FRAM8) || (cfg == T_FRAM32);
+	wire is_eep    = (cfg == T_EEP64) || (cfg == T_EEP8) ||
+	                 (cfg == T_EEP512B) || (cfg == T_EEP128);
+	wire is_eep512 = (cfg == T_EEP512B);
+	wire is_eep128 = (cfg == T_EEP128);
 	assign present = is_flash | is_eep | is_fram;
 
 	// capacity in bytes, and the mask its addresses fold through
-	wire [20:0] cap = (cfg == T_EEP64) ? 21'd65536 :
-	                  (cfg == T_EEP8)  ? 21'd8192 :
-	                  (cfg == T_FL512) ? 21'd524288 :
-	                  (cfg == T_FL1M)  ? 21'd1048576 :
-	                  (cfg == T_FRAM)  ? 21'd32768 : 21'd0;
-	wire [20:0] cap_mask = cap - 21'd1;
+	wire [23:0] cap = (cfg == T_EEP512B) ? 24'h000200 :
+	                  (cfg == T_EEP8)    ? 24'h002000 :
+	                  (cfg == T_FRAM8)   ? 24'h002000 :
+	                  (cfg == T_FRAM32)  ? 24'h008000 :
+	                  (cfg == T_EEP64)   ? 24'h010000 :
+	                  (cfg == T_EEP128)  ? 24'h020000 :
+	                  (cfg == T_FL256)   ? 24'h040000 :
+	                  (cfg == T_FL512)   ? 24'h080000 :
+	                  (cfg == T_FL1M)    ? 24'h100000 :
+	                  (cfg == T_FL8M)    ? 24'h800000 : 24'd0;
+	wire [23:0] cap_mask = cap - 24'd1;
 
 	// page size - 1: EEPROM and FLASH wrap a write inside one page, FRAM has
 	// no pages at all
-	wire [15:0] page_mask = (cfg == T_EEP64) ? 16'd127 :
-	                        (cfg == T_EEP8)  ? 16'd31 :
-	                        is_flash         ? 16'd255 : 16'd0;
-	wire [2:0]  naddr = is_flash ? 3'd3 : 3'd2;   // address bytes
+	wire [15:0] page_mask = (cfg == T_EEP512B) ? 16'd15 :
+	                        (cfg == T_EEP8)    ? 16'd31 :
+	                        (cfg == T_EEP64)   ? 16'd127 :
+	                        (is_eep128 || is_flash) ? 16'd255 : 16'd0;
+	wire [2:0]  naddr = is_eep512 ? 3'd1 :
+	                    (is_flash || is_eep128) ? 3'd3 : 3'd2; // address bytes
 
-	// FLASH window and erase engine. Only the first 64 KB of a FLASH part is
-	// backed by the block RAM; above that the part answers FFh and drops
-	// programs, so a truncated image stays predictable.
+	// FLASH window and erase engine. Only the first 64 KB of a part larger
+	// than that is backed by the block RAM; above it the part answers FFh
+	// and drops programs, so a truncated image stays predictable.
 	reg         rd_win   = 1'b1;   // the staged byte came from inside the window
 	reg         win_sel  = 1'b1;   // window flag for the byte being fetched
 	reg         erasing  = 1'b0;
@@ -136,7 +163,8 @@ module save_spi (
 	reg         wip = 0;
 	reg  [1:0]  wp = 0;
 	reg  [9:0]  wcnt = 0;
-	wire [7:0]  sr = {1'b0, 3'b000, wp, wel, wip};
+	wire [3:0]  sr_hi = is_eep512 ? 4'hF : 4'h0;
+	wire [7:0]  sr = {sr_hi, wp, wel, wip};
 	assign status_o = sr;
 
 	//------------------------------------------------------------------
@@ -155,20 +183,33 @@ module save_spi (
 	reg  [7:0]  ans_p = 8'hFF;
 	reg         stage = 1'b0;
 
-	// address of the byte being shifted, and the one after it
-	wire [15:0] mask16   = cap_mask[15:0];
-	wire [23:0] addr_nxt = {addr[15:0], din};
-	wire [15:0] idx_cur  = addr[15:0] & mask16;
-	wire [15:0] idx_nxt  = addr_nxt[15:0] & mask16;
+	// effective address inside the backed window: capped for mirrors, and
+	// inside the 64 KB RAM only while the high byte is zero
+	wire [23:0] eff_cur = addr & cap_mask;
+	wire [15:0] idx_cur = eff_cur[15:0];
+	wire        win_cur = (eff_cur[23:16] == 8'd0);
+
+	// address after an address byte: the 0.5K part takes one byte and its
+	// ninth bit from command bit 3, the others shift MSB first
+	wire [23:0] addr_step = is_eep512 ? {15'd0, cmd[3], din}
+	                                  : {addr[15:0], din};
+	wire [23:0] eff_step  = addr_step & cap_mask;
+	wire [15:0] idx_step  = eff_step[15:0];
+	wire        win_step  = (eff_step[23:16] == 8'd0);
+
+	wire [23:0] addr_inc  = addr + 24'd1;
+	wire [23:0] eff_inc   = addr_inc & cap_mask;
+	wire [15:0] idx_inc   = eff_inc[15:0];
+	wire        win_inc   = (eff_inc[23:16] == 8'd0);
 
 	// erase range: the sector size names its own mask, the chip erase is the
 	// whole backed window
 	wire [15:0] emask = (erase_kind == 2'd0) ? 16'h0FFF :
 	                    (erase_kind == 2'd1) ? 16'h7FFF : 16'hFFFF;
 	wire [15:0] ebase = (erase_kind == 2'd3) ? 16'd0
-	                                         : ({8'd0, addr_nxt[15:0]} & ~emask);
+	                                         : ({8'd0, addr_step[15:0]} & ~emask);
 	wire [15:0] elast = (erase_kind == 2'd3) ? 16'hFFFF
-	                                         : ({8'd0, addr_nxt[15:0]} | emask);
+	                                         : ({8'd0, addr_step[15:0]} | emask);
 	wire        erase_go = erase_pend &&
 	                       (erase_kind == 2'd3 || (ph == 2'd1 && aleft == 3'd1));
 
@@ -179,11 +220,14 @@ module save_spi (
 
 	// RDID: manufacturer, memory type, capacity, then FFh. EEPROM and FRAM
 	// do not answer RDID at all, they leave the bus pulled high.
+	wire [7:0] id_cap = (cfg == T_FL256) ? 8'h12 :
+	                    (cfg == T_FL512) ? 8'h13 :
+	                    (cfg == T_FL1M)  ? 8'h14 :
+	                    (cfg == T_FL8M)  ? 8'h17 : 8'hFF;
 	wire [7:0] id_byte = !is_flash ? 8'hFF :
 	                     (idleft == 2'd3) ? 8'h20 :
 	                     (idleft == 2'd2) ? 8'h20 :
-	                     (idleft == 2'd1) ? ((cfg == T_FL1M) ? 8'h14 : 8'h13) :
-	                                        8'hFF;
+	                     (idleft == 2'd1) ? id_cap : 8'hFF;
 
 	// the byte this slot is answered with, from the state before the slot.
 	// With no chip fitted the bus is pulled high, which is what an open bus
@@ -196,7 +240,8 @@ module save_spi (
 			case (cmd)
 			8'h05:   ans = sr;                        // RDSR
 			8'h9F:   ans = id_byte;                   // RDID
-			8'h03:   ans = (is_flash && !rd_win) ? 8'hFF : rd_byte; // RD
+			8'h03,
+			8'h0B:   ans = rd_win ? rd_byte : 8'hFF;  // RD (0Bh = 0.5K high half)
 			default: ans = 8'hFF;
 			endcase
 		end else ans = 8'hFF;
@@ -205,11 +250,11 @@ module save_spi (
 	// A different part in the cart is a fresh part: nothing of the previous
 	// chip's transaction (enable latch, program time, address phase) carries
 	// over to it.
-	reg  [2:0]  cfg_l = 3'd0;
+	reg  [3:0]  cfg_l = 4'd0;
 	wire        part_chg = (cfg != cfg_l);
 
 	always @(posedge clk) begin
-		cfg_l  <= reset ? 3'd0 : cfg;
+		cfg_l  <= reset ? 4'd0 : cfg;
 		resp   <= 1'b0;
 		wr_en  <= 1'b0;
 		cs_d   <= cs_n;
@@ -289,52 +334,67 @@ module save_spi (
 				8'h01: begin ph <= 2'd2; end                // WRSR
 				8'h03,
 				8'h02: begin ph <= 2'd1; aleft <= naddr; addr <= 24'd0; end
+				8'h0B,
+				8'h0A: begin
+					// 0.5K high-half read/write; other parts discard
+					if (is_eep512) begin
+						ph <= 2'd1; aleft <= 3'd1; addr <= 24'd0;
+					end else ph <= 2'd3;
+				end
 				8'h20,
 				8'h52,
 				8'hD8: begin
-					ph      <= 2'd1;
-					aleft   <= 3'd3;
-					addr    <= 24'd0;
-					erase_kind <= (din == 8'h20) ? 2'd0 : (din == 8'h52) ? 2'd1 : 2'd2;
-					erase_pend <= wel;      // an erase without WREN does nothing
+					if (is_flash) begin
+						ph      <= 2'd1;
+						aleft   <= 3'd3;
+						addr    <= 24'd0;
+						erase_kind <= (din == 8'h20) ? 2'd0 : (din == 8'h52) ? 2'd1 : 2'd2;
+						erase_pend <= wel;      // an erase without WREN does nothing
+					end else ph <= 2'd3;
 				end
 				8'h60,
 				8'hC7: begin             // chip erase: no address, window only
-					erase_kind <= 2'd3;
-					erase_pend <= wel;
-					addr    <= 24'd0;
-					ph      <= 2'd3;
+					if (is_flash) begin
+						erase_kind <= 2'd3;
+						erase_pend <= wel;
+						addr    <= 24'd0;
+						ph      <= 2'd3;
+					end else ph <= 2'd3;
 				end
 				default: ph <= 2'd3;
 				endcase
 			end
 			2'd1: begin      // address byte, most significant first
-				addr <= {addr[15:0], din};
+				addr <= addr_step;
 				if (aleft == 3'd1) begin
 					ph      <= 2'd2;
-					ridx    <= idx_nxt;
+					ridx    <= idx_step;
 					pf      <= 2'd1;
-					win_sel <= (addr_nxt[23:16] == 8'h00);
+					win_sel <= win_step;
 				end else begin
 					aleft <= aleft - 3'd1;
 				end
 			end
 			2'd2: begin      // data byte
 				case (cmd)
-				8'h03: begin // RD: answer from rd_byte, walk on (FLASH inside window)
-					addr    <= addr + 24'd1;
-					ridx    <= (idx_cur + 16'd1) & mask16;
+				8'h03,
+				8'h0B: begin // RD: answer from rd_byte, walk on (inside window)
+					addr    <= addr_inc;
+					ridx    <= idx_inc;
 					pf      <= 2'd1;
-					win_sel <= (addr[23:16] == 8'h00);
+					win_sel <= win_inc;
 				end
-				8'h02: begin // WR: store this byte, then the next
-					if (wel && (!is_flash || addr[23:16] == 8'h00)) begin
-						wr_en   <= 1'b1;
-						wr_idx  <= idx_cur;
-						wr_byte <= din;
+				8'h02,
+				8'h0A: begin // WR: store this byte, then the next
+					if (cmd == 8'h02 || is_eep512) begin
+						if (wel && win_cur) begin
+							wr_en   <= 1'b1;
+							wr_idx  <= idx_cur;
+							wr_byte <= din;
+						end
+						if (wel) wrpend <= 1'b1;
+						addr <= {8'd0, wr_wrap};
 					end
-					if (wel) wrpend <= 1'b1;
-					addr <= wr_wrap;
 				end
 				8'h9F: begin // RDID: four bytes, then FFh
 					if (idleft != 2'd0) idleft <= idleft - 2'd1;

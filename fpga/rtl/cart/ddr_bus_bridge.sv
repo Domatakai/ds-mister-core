@@ -3,7 +3,7 @@
 //
 // The framework's DDR3 interface is generated for a 50 MHz reference: its PLL
 // and its PHY phase are tuned for DDRAM_CLK = CLK_50M, and feeding it the
-// core's 67.0274 MHz would move the DDR clock with it and take the capture
+// core's 67.027964 MHz would move the DDR clock with it and take the capture
 // window with it. So the cart keeps the framework clock on its DDR side, while
 // everything that owns DDR3 *state* — the download drain, the window read, the
 // 64-line FIFO — runs with the core. This module is the one place the two
@@ -28,7 +28,7 @@
 // the bus itself uses, applied across the clock boundary.
 //============================================================================
 module ddr_bus_bridge (
-	input             clk,          // core clock (67.0274 MHz)
+	input             clk,          // core clock (67.027964 MHz)
 	input             reset,
 
 	// ---- core side (cart_slot's DDRAM port) ----

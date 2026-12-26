@@ -35,7 +35,7 @@ wire  [7:0] ld_byte;
 wire        chip_wrote;
 
 // chip side
-reg  [2:0] cfg = 3'd1;          // EEPROM 512K (M95512): 16-bit addresses, 64 KB
+reg  [3:0] cfg = 4'd1;          // EEPROM 512K (M95512): 16-bit addresses, 64 KB
 reg        cs_n = 1, slot = 0;
 reg  [7:0] din = 8'h00;
 wire [7:0] dout, chip_status;

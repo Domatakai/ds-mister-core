@@ -7,10 +7,10 @@
 // the DS's own frame rate whichever output is in use.
 //
 //   vmode  mode                     active    CE   point rate    line rate
-//     0    HDMI 256x384 stacked     256x384   /5   13.40548 MHz  totals below
-//     1    CRT 240p side by side    512x240   /6   11.17123 MHz  15.734 kHz
-//     2    CRT 240p single screen   256x240   /10   6.70274 MHz  15.734 kHz
-//     3    CRT 31 kHz               256x384   /5   13.40548 MHz  31.468 kHz
+//     0    HDMI 256x384 stacked     256x384   /5   13.405593 MHz totals below
+//     1    CRT 240p side by side    512x240   /6   11.171327 MHz 15.734 kHz
+//     2    CRT 240p single screen   256x240   /10  6.702796 MHz  15.734 kHz
+//     3    CRT 31 kHz               256x384   /5   13.405593 MHz 31.468 kHz
 //
 // In modes 1 and 2 the 192-line picture sits centred in 240 active lines and
 // the composer paints the 24-line bands above and below black. Mode 1 puts the
@@ -18,12 +18,12 @@
 // screen at once; mode 2 shows one screen at a time.
 //
 // HDMI totals come from the OSD "Refresh rate" row:
-//   native  330 x 679 -> 59.8272 Hz (DS native is 59.8261, +18 ppm)
-//   59.95   344 x 650 -> 59.9530 Hz
-//   60.00   331 x 675 -> 59.9999 Hz
+//   native  330 x 679 -> 59.8277 Hz (DS native is 59.8261, +27 ppm)
+//   59.95   344 x 650 -> 59.9535 Hz
+//   60.00   331 x 675 -> 60.0004 Hz
 // CRT totals are fixed, because a 15 kHz standard has no equivalent choice:
 //   mode 1  710 x 263 at /6  -> 59.8261 Hz
-//   mode 2  426 x 263 at /10 -> 59.8270 Hz
+//   mode 2  426 x 263 at /10 -> 59.8261 Hz
 //   mode 3  426 x 526 at /5  -> 59.8261 Hz
 //
 // hsync widths are chosen to land in the standard windows at each point rate
@@ -67,8 +67,8 @@ wire [9:0] hs_end = (vmode == 2'd1) ? 10'd604 : (vmode == 2'd2) ? 10'd312 :
 wire [9:0] vs_beg = (vmode == 2'd0) ? 10'd408 : (vmode == 2'd3) ? 10'd388 : 10'd244;
 wire [9:0] vs_end = (vmode == 2'd0) ? 10'd412 : (vmode == 2'd3) ? 10'd391 : 10'd247;
 
-// Single-cycle enable on the last count: 67.0274/5 = 13.40548 MHz,
-// /6 = 11.17123 MHz, /10 = 6.70274 MHz. >= rather than == so an OSD mode
+// Single-cycle enable on the last count: 67.027964/5 = 13.405593 MHz,
+// /6 = 11.171327 MHz, /10 = 6.702796 MHz. >= rather than == so an OSD mode
 // change that shortens the divider re-locks instead of stalling.
 wire [3:0] ce_max = (vmode == 2'd1) ? 4'd5 : (vmode == 2'd2) ? 4'd9 : 4'd4;
 reg  [3:0] ce_div = 0;

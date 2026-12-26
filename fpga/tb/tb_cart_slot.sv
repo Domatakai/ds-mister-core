@@ -46,7 +46,7 @@ wire win_valid;
 wire [15:0] win_data;
 
 reg erase_save = 0;
-reg [2:0] save_type = 0;
+reg [3:0] save_type = 0;
 wire save_req, save_wr;
 wire [24:0] save_addr;
 wire [15:0] save_din;
@@ -129,7 +129,7 @@ end
 integer wd;
 task wait_det;
 	input [1:0] s;
-	input [2:0] want;
+	input [3:0] want;
 	begin
 		wd = 0;
 		while (slot_save_det[{s, 2'b00} +: 4] !== {1'b0, want} && wd < 40000) begin
@@ -557,13 +557,115 @@ initial begin
 	repeat (8) @(posedge clk);
 	check("clear drops every detected type", slot_save_det === 16'd0);
 
+	// ------------------------------------------------ new save families
+	// Each one is seeded through the OSD row, classified by the probe and
+	// cleared through the chip's own command path.
+	slot_clear = 1;
+	repeat (3) @(negedge clk);
+	slot_clear = 0;
+	repeat (4) @(posedge clk);
+
+	save_type = 4'd7;               // EEPROM 0.5K (8+1-bit address)
+	set_title("HALFK GAME  ");
+	set_code("AKIE");
+	load_rom(8'd8);
+	wait_det(2'd0, 4'd7);
+	check("the probe classifies EEPROM 0.5K", slot_save_det[3:0] === 4'd7);
+	dut.u_chip.mem[0]   = 8'hAA;
+	dut.u_chip.mem[255] = 8'hBB;
+	dut.u_chip.mem[256] = 8'hCC;
+	dut.u_chip.mem[511] = 8'hDD;
+	dut.u_chip.mem[512] = 8'hEE;
+	@(negedge clk); erase_save = 1;
+	@(negedge clk); erase_save = 0;
+	repeat (40000) @(posedge clk);
+	check("erase row clears both 256-byte halves of the 0.5K part",
+	      dut.u_chip.mem[0] === 8'hFF && dut.u_chip.mem[255] === 8'hFF &&
+	      dut.u_chip.mem[256] === 8'hFF && dut.u_chip.mem[511] === 8'hFF &&
+	      dut.u_chip.mem[512] === 8'hEE);
+
+	slot_clear = 1;
+	repeat (3) @(negedge clk);
+	slot_clear = 0;
+	repeat (4) @(posedge clk);
+	save_type = 4'd8;               // EEPROM 128K (24-bit address)
+	set_title("BIGGAME     ");
+	set_code("AOLE");
+	load_rom(8'd8);
+	wait_det(2'd0, 4'd8);
+	check("the probe classifies EEPROM 128K", slot_save_det[3:0] === 4'd8);
+	dut.u_chip.mem[0]     = 8'h11;
+	dut.u_chip.mem[65535] = 8'h22;
+	@(negedge clk); erase_save = 1;
+	@(negedge clk); erase_save = 0;
+	repeat (420000) @(posedge clk);
+	check("erase row clears the 64 KB window of the 128K EEPROM",
+	      dut.u_chip.mem[0] === 8'hFF && dut.u_chip.mem[65535] === 8'hFF &&
+	      dut.chip_status[0] === 1'b0);
+
+	slot_clear = 1;
+	repeat (3) @(negedge clk);
+	slot_clear = 0;
+	repeat (4) @(posedge clk);
+	save_type = 4'd9;               // FRAM 8K
+	set_title("FRAM8 GAME  ");
+	set_code("AFCJ");
+	load_rom(8'd8);
+	wait_det(2'd0, 4'd9);
+	check("the probe classifies FRAM 8K", slot_save_det[3:0] === 4'd9);
+	dut.u_chip.mem[0]    = 8'h33;
+	dut.u_chip.mem[8191] = 8'h44;
+	dut.u_chip.mem[8192] = 8'h55;
+	@(negedge clk); erase_save = 1;
+	@(negedge clk); erase_save = 0;
+	repeat (30000) @(posedge clk);
+	check("erase row streams the 8 KB FRAM to FF",
+	      dut.u_chip.mem[0] === 8'hFF && dut.u_chip.mem[8191] === 8'hFF &&
+	      dut.u_chip.mem[8192] === 8'h55);
+
+	slot_clear = 1;
+	repeat (3) @(negedge clk);
+	slot_clear = 0;
+	repeat (4) @(posedge clk);
+	save_type = 4'd10;              // FLASH 256K
+	set_title("FLASH256    ");
+	set_code("ABYE");
+	load_rom(8'd8);
+	wait_det(2'd0, 4'd10);
+	check("the probe classifies FLASH 256K", slot_save_det[3:0] === 4'd10);
+	dut.u_chip.mem[0]     = 8'h66;
+	dut.u_chip.mem[65535] = 8'h77;
+	@(negedge clk); erase_save = 1;
+	@(negedge clk); erase_save = 0;
+	repeat (75000) @(posedge clk);
+	check("erase row clears the FLASH 256K window",
+	      dut.u_chip.mem[0] === 8'hFF && dut.u_chip.mem[65535] === 8'hFF);
+
+	slot_clear = 1;
+	repeat (3) @(negedge clk);
+	slot_clear = 0;
+	repeat (4) @(posedge clk);
+	save_type = 4'd11;              // FLASH 8M
+	set_title("FLASH8M     ");
+	set_code("AVAV");
+	load_rom(8'd8);
+	wait_det(2'd0, 4'd11);
+	check("the probe classifies FLASH 8M", slot_save_det[3:0] === 4'd11);
+	dut.u_chip.mem[0]     = 8'h88;
+	dut.u_chip.mem[65535] = 8'h99;
+	@(negedge clk); erase_save = 1;
+	@(negedge clk); erase_save = 0;
+	repeat (75000) @(posedge clk);
+	check("erase row clears the FLASH 8M window",
+	      dut.u_chip.mem[0] === 8'hFF && dut.u_chip.mem[65535] === 8'hFF);
+
 	if (errors == 0) $display("tb_cart_slot: PASS");
 	else             $display("tb_cart_slot: FAIL (%0d errors)", errors);
 	$finish;
 end
 
 initial begin
-	#10_000_000;
+	#50_000_000;
 	$display("tb_cart_slot: FAIL — timeout");
 	$finish;
 end

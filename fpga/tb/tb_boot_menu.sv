@@ -335,6 +335,13 @@ initial begin
 	repeat (2) @(posedge clk);
 	probe(9'd224, 10'd80, B, "no save chip detected: column stays empty");
 	probe(9'd232, 10'd80, B, "no save chip detected: second cell stays empty");
+	// the wider save family set has its own four-cell labels
+	slot_save[3:0] = 4'd8;          // EEPROM 128K
+	repeat (2) @(posedge clk);
+	probe(9'd224, 10'd80, W, "save E128: E fills its top row");
+	probe(9'd228, 10'd80, W, "save E128: E ends at its fifth pixel");
+	probe(9'd248, 10'd80, B, "save E128: 8 top-left is bare");
+	probe(9'd249, 10'd80, W, "save E128: 8 inks its top row");
 
 	boot_count = 0;
 	pulse_a;

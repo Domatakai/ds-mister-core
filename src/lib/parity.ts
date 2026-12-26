@@ -142,7 +142,7 @@ export const PARITY: ParityGroup[] = [
       {
         name: "HLE BIOS and user-supplied BIOS boot",
         status: "In progress",
-        evidence: "swi_hle.sv is nine calls (11h/14h only; 12h/15h ReadByCallback fall through); F3/F4 load 16 KB BIOS images into rtl/bus/bios_rom.sv and boot from the reset vectors with HLE bypassed; F5 loads the 256 KB firmware read-only into DDR3; Phase 5 status bits and hardware validation are still out",
+        evidence: "swi_hle.sv is nine calls (11h/14h only; 12h/15h ReadByCallback fall through); F3/F4 load 16 KB BIOS images into rtl/bus/bios_rom.sv and boot from the reset vectors with HLE bypassed; F5 loads the 256 KB firmware read-only into DDR3; status bits [28]/[29] are wired (bit [90] reserved) and hardware validation is still out",
         milestone: "M1",
       },
       {

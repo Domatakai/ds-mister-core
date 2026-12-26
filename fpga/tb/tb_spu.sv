@@ -40,7 +40,7 @@
 module tb_spu;
 
 	reg clk = 0;
-	always #7.4599 clk = ~clk; // 67.0274 MHz: the core's own clock (the PLL)
+	always #7.4599 clk = ~clk; // 67.027964 MHz: the core's own clock (the PLL)
 
 	reg reset = 1;
 

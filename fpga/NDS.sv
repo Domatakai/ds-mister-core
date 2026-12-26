@@ -127,7 +127,7 @@ assign BUTTONS   = 0;
 // menu names games from their own headers. Further extensions would be
 // packed three characters each ("NDSBIN"), with no separator.
 //------------------------------------------------------------------
-localparam [21543:0] CONF_STR = {   // 2693 string bytes, the 6-char `BUILD_DATE
+localparam [22023:0] CONF_STR = {   // 2753 string bytes, the 6-char `BUILD_DATE
                                     // (sys/build_id.tcl: %y%m%d) included
                                     // (tools/confstr_len.py checks the width)
 "NDS MiSTer Test;;",
@@ -136,7 +136,7 @@ localparam [21543:0] CONF_STR = {   // 2693 string bytes, the 6-char `BUILD_DATE
 "P1F1,NDS;",
 "P1O[89:88],Slot-2 RAM expansion,Off,8 MB,16 MB,32 MB;",
 "P1-;",
-"h0P1O[4:2],Save type,Auto,EEPROM 512K,EEPROM 8K,FLASH 512K,FLASH 1M,FRAM,NAND;",
+"h0P1O[103:100],Save type,Auto,EEPROM 0.5K,EEPROM 8K,EEPROM 512K,EEPROM 128K,FLASH 256K,FLASH 512K,FLASH 1M,FLASH 8M,FRAM 8K,FRAM 32K,NAND;",
 "h0P1T[126],Erase save data;",
 "h1P1T[124],Boot menu;",
 "h1P1T[123],Clear game slots;",
@@ -364,7 +364,9 @@ hps_io #(.CONF_STR(CONF_STR), .WIDE(1), .VDNUM(1)) hps_io
 wire        reset_core    = RESET | status[0] | buttons[1];
 wire        soft_reset    = status[127];
 wire        erase_save    = status[126];
-wire  [2:0] save_type     = status[4:2];
+wire  [3:0] save_type     = status[103:100]; // Auto, EEPROM 0.5K/8K/512K/128K,
+                                              // FLASH 256K/512K/1M/8M, FRAM 8K/32K,
+                                              // NAND (codes 0..11, see save_spi)
 wire [1:0]  ram_exp       = status[89:88]; // Slot-2 RAM expansion: Off,8,16,
                                           // 32 MB at 0x09000000 when on
 wire  [2:0] scr_layout    = status[7:5];
@@ -470,12 +472,12 @@ wire slot_clear = clear_action & ~clear_bit_d;
 //------------------------------------------------------------------
 // Clocks
 //
-// The core runs on the DS's own 67.0274 MHz, out of the PLL. That is the
+// The core runs on the DS's own 67.027964 MHz, out of the PLL. That is the
 // ARM9's clock and the ARM7's 33.513982 MHz is exactly half of it, so the 2:1
 // `cpu_ce` produces is the hardware's ratio rather than a scaled one — the
 // whole point of moving off CLK_50M. Derived from it by clock enable:
 //
-//   clk_sys   67.0274 MHz — ARM9 every cycle, ARM7 every second cycle
+//   clk_sys   67.027964 MHz — ARM9 every cycle, ARM7 every second cycle
 //   clk_pix   13.4055 MHz — pixel CE (/5) for the 256x384 stacked frame
 //
 // The one part of the machine that does not move is the DDR3 interface: the
@@ -541,16 +543,16 @@ wire reset = reset_hold;
 
 //------------------------------------------------------------------
 // Video path. The OSD "Video output" row picks the scan structure:
-//   vmode 0  HDMI 256x384 stacked,   CE 67.0274/5 = 13.40548 MHz
-//   vmode 1  CRT 240p side by side,  512x240, CE /6  = 11.17123 MHz
-//   vmode 2  CRT 240p single,        256x240, CE /10 = 6.70274 MHz
+//   vmode 0  HDMI 256x384 stacked,   CE 67.027964/5 = 13.405593 MHz
+//   vmode 1  CRT 240p side by side,  512x240, CE /6  = 11.171327 MHz
+//   vmode 2  CRT 240p single,        256x240, CE /10 = 6.702796 MHz
 //   vmode 3  CRT 31 kHz,             256x384, CE /5
 // HDMI totals come from the "Refresh rate" row:
-//   Native  330 x 679 -> 59.8272 Hz  (DS native is 59.8261, +18 ppm)
-//   59.95   344 x 650 -> 59.9530 Hz
-//   60.00   331 x 675 -> 59.9999 Hz
+//   Native  330 x 679 -> 59.8277 Hz  (DS native is 59.8261, +27 ppm)
+//   59.95   344 x 650 -> 59.9535 Hz
+//   60.00   331 x 675 -> 60.0004 Hz
 // The CRT modes own fixed totals (710x263, 426x263, 426x526) that land on
-// 59.8256 Hz, so the machine keeps the DS's frame rate in every mode; the
+// 59.8261 Hz, so the machine keeps the DS's frame rate in every mode; the
 // arithmetic and the sync windows are in rtl/video/video_timing.sv.
 //------------------------------------------------------------------
 // HDMI totals come from the "Refresh rate" row; the CRT modes have fixed
@@ -1017,7 +1019,7 @@ assign any_slot    = |slot_valid;
 
 // The DDR3 side of the cart runs on the framework's own reference clock
 // (`clk_ddr`), because the DDRAM IP's PLL and PHY phase are generated for
-// 50 MHz and would move with the core's 67.0274 MHz. `ddr_bus_bridge` is the
+// 50 MHz and would move with the core's 67.027964 MHz. `ddr_bus_bridge` is the
 // single crossing between the two domains.
 wire        cart_ddr_rd, cart_ddr_we, cart_ddr_ack, cart_ddr_busy;
 wire [28:0] cart_ddr_addr;
@@ -2047,7 +2049,7 @@ audio_filter audio_filter (
 //------------------------------------------------------------------
 wire [15:0] mt32_i2s_l, mt32_i2s_r;
 
-// 48 kHz tick for the MIDI bit clock: 48000 against the 67.0274 MHz core
+// 48 kHz tick for the MIDI bit clock: 48000 against the 67.027964 MHz core
 // clock, accumulated so the baud period carries no rounding error (1536 ticks
 // per bit at 31.25 kbaud).
 reg  [26:0] midi_acc  = 27'd0;
@@ -2055,8 +2057,8 @@ reg         midi_tick = 1'b0;
 wire [26:0] midi_acc_n = midi_acc + 27'd48000;
 always @(posedge clk_sys) begin
 	midi_tick <= 1'b0;
-	if (midi_acc_n >= 27'd67_027_400) begin
-		midi_acc  <= midi_acc_n - 27'd67_027_400;
+	if (midi_acc_n >= 27'd67_027_964) begin
+		midi_acc  <= midi_acc_n - 27'd67_027_964;
 		midi_tick <= 1'b1;
 	end else begin
 		midi_acc <= midi_acc_n;

@@ -89,7 +89,7 @@ module sdram_ctrl (
 	output           SDRAM_nWE
 );
 
-// Timings are for clk_sys = 67.0274 MHz (14.92 ns a cycle), the DS's own
+// Timings are for clk_sys = 67.027964 MHz (14.92 ns a cycle), the DS's own
 // clock. Each wait below is the JEDEC minimum rounded *up* to whole cycles:
 // the refresh interval is 8192 rows / 64 ms = 7.8125 us, and the FSM's
 // tRP/tRCD/tRFC counts are 3/3/7 cycles = 45/45/104 ns against 20/20/66 ns.

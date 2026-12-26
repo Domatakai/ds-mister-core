@@ -10,11 +10,13 @@
 //               7..4 all zero  -> EEPROM/FRAM (16-bit) or FLASH (24-bit)
 //               FFh            -> nothing fitted
 //   RDID (9Fh)  FFh FFh FFh FFh -> EEPROM or FRAM
-//               20h 20h 13h/14h -> FLASH, capacity byte 13h = 4 Mbit
-//                                  (512 KB), 14h = 8 Mbit (1 MB)
+//               20h 20h 12h..17h -> FLASH, capacity byte 12h = 2 Mbit
+//                                  (256 KB), 13h = 4 Mbit (512 KB),
+//                                  14h = 8 Mbit (1 MB), 17h = 64 Mbit (8 MB)
 //   RD (03h)    the address bus is probed for mirrors, which tells an 8 KB
 //               part from a 32 KB one from a 64 KB one: an address past the
-//               end folds back onto the low address it aliases
+//               end folds back onto the low address it aliases. A 24-bit
+//               read separates the 128 KB EEPROM from the 64 KB one.
 //   RDSR again  EEPROM raises WIP while a page programs, FRAM never does --
 //               the one bit that separates the two 16-bit families
 //
@@ -37,16 +39,18 @@ module save_probe (
 	input             resp,
 
 	// result
-	output reg [2:0]  det_type,   // OSD save-type code: 0 = nothing detected
+	output reg [3:0]  det_type,   // OSD save-type code: 0 = nothing detected
 	output reg        valid,      // a probe has completed since reset
 	output reg        done,       // one-cycle pulse when it does
 	output reg [7:0]  seen_status,
 	output reg [31:0] seen_id,    // RDID bytes, most significant first
-	output reg [1:0]  seen_cap    // 0 unknown, 1 8K, 2 32K, 3 64K
+	output reg [2:0]  seen_cap    // 0 unknown, 1 8K, 2 32K, 3 64K, 4 128K
 );
 
-	localparam [2:0] T_EEP64 = 3'd1, T_EEP8 = 3'd2,
-	                 T_FL512 = 3'd3, T_FL1M = 3'd4, T_FRAM = 3'd5;
+	localparam [3:0] T_EEP64 = 4'd1, T_EEP8 = 4'd2,
+	                 T_FL512 = 4'd3, T_FL1M = 4'd4, T_FRAM32 = 4'd5,
+	                 T_NAND = 4'd6, T_EEP512B = 4'd7, T_EEP128 = 4'd8,
+	                 T_FRAM8 = 4'd9, T_FL256 = 4'd10, T_FL8M = 4'd11;
 
 	localparam [7:0] SIG0 = 8'h5A, SIG1 = 8'hC3;
 
@@ -199,34 +203,44 @@ module save_probe (
 	// script — the GBATEK sequence, one engine operation per step
 	//------------------------------------------------------------------
 	localparam [3:0] S_IDLE = 4'd0, S_ISSUE = 4'd1, S_WAIT = 4'd2;
-	localparam [3:0]
-		P_RDSR  = 4'd1, P_RDID = 4'd2, P_RD0 = 4'd3, P_WREN = 4'd4,
-		P_WR0   = 4'd5, P_POLL = 4'd6, P_RD8K = 4'd7, P_RD32K = 4'd8,
-		P_WREN2 = 4'd9, P_REST = 4'd10, P_POLL2 = 4'd11, P_SETTLE = 4'd12;
+	localparam [4:0]
+		P_RDSR  = 5'd1, P_RDID = 5'd2, P_RD0 = 5'd3, P_WREN = 5'd4,
+		P_WR0   = 5'd5, P_POLL = 5'd6, P_RD8K = 5'd7, P_RD32K = 5'd8,
+		P_WREN2 = 5'd9, P_REST = 5'd10, P_POLL2 = 5'd11, P_SETTLE = 5'd12,
+		P_RDSTRAY = 5'd13, P_RDBACK = 5'd14, P_WREN3 = 5'd15,
+		P_REST_STRAY = 5'd16, P_POLL3 = 5'd17;
 
 	reg  [3:0]  ps = S_IDLE;
-	reg  [3:0]  step = P_RDSR;
+	reg  [4:0]  step = P_RDSR;
 	reg  [1:0]  bc = 2'd0;        // bytes captured in this step
 	reg  [7:0]  b0 = 8'hFF, b1 = 8'hFF;
 	reg  [7:0]  id0 = 8'hFF, id1 = 8'hFF, id2 = 8'hFF, id3 = 8'hFF;
 	reg  [7:0]  orig0 = 8'hFF, orig1 = 8'hFF;
+	reg  [7:0]  stray_orig = 8'hFF;
 	reg  [11:0] poll = 12'd0;
 	reg         wip_seen = 1'b0;
 
 	// classification, once the measurements are in
-	reg [2:0]   verdict;
+	reg [3:0]   verdict;
 	always @(*) begin
-		if (seen_status == 8'hFF)                    verdict = 3'd0; // open bus
-		else if (seen_status[7:4] == 4'hF)           verdict = 3'd0; // 8+1-bit, unmodelled
+		if (seen_status == 8'hFF)                    verdict = 4'd0; // open bus
+		else if (seen_status[7:4] == 4'hF)           verdict = T_EEP512B; // 0.5K
 		else if (id2 != 8'hFF) begin                                  // FLASH
-			if      (id2 == 8'h13)                   verdict = T_FL512;
-			else if (id2 == 8'h14)                   verdict = T_FL1M;
-			else                                     verdict = 3'd0;
+			case (id2)
+			8'h12:   verdict = T_FL256;
+			8'h13:   verdict = T_FL512;
+			8'h14:   verdict = T_FL1M;
+			8'h17:   verdict = T_FL8M;
+			default: verdict = 4'd0;
+			endcase
 		end else begin
-			if      (seen_cap == 2'd1)               verdict = wip_seen ? T_EEP8 : 3'd0;
-			else if (seen_cap == 2'd2)               verdict = wip_seen ? 3'd0 : T_FRAM;
-			else if (seen_cap == 2'd3)               verdict = wip_seen ? T_EEP64 : 3'd0;
-			else                                     verdict = 3'd0;
+			case (seen_cap)
+			3'd1:    verdict = wip_seen ? T_EEP8 : T_FRAM8;
+			3'd2:    verdict = wip_seen ? 4'd0 : T_FRAM32;
+			3'd3:    verdict = wip_seen ? T_EEP64 : 4'd0;
+			3'd4:    verdict = wip_seen ? T_EEP128 : 4'd0;
+			default: verdict = 4'd0;
+			endcase
 		end
 	end
 
@@ -248,7 +262,7 @@ module save_probe (
 				default: id3 <= rx;
 				endcase
 			end
-			P_POLL, P_POLL2: seen_status <= rx;
+			P_POLL, P_POLL2, P_POLL3: seen_status <= rx;
 			default: ;
 			endcase
 		end
@@ -258,7 +272,7 @@ module save_probe (
 			if (start) begin
 				step      <= P_RDSR;
 				bc        <= 2'd0;
-				seen_cap  <= 2'd0;
+				seen_cap  <= 3'd0;
 				wip_seen  <= 1'b0;
 				seen_id   <= 32'hFFFF_FFFF;
 				seen_status <= 8'hFF;
@@ -281,22 +295,29 @@ module save_probe (
 			P_RDSR: begin
 				op_cmd   <= 8'h05;
 				op_count <= 3'd1;
-				ps <= S_WAIT;
 			end
 			P_RDID: begin
 				op_cmd   <= 8'h9F;
 				op_count <= 3'd4;
-				ps <= S_WAIT;
+			end
+			P_RDSTRAY: begin
+				op_cmd   <= 8'h03;
+				op_addr  <= 24'h00005A;
+				op_naddr <= 3'd3;
+				op_count <= 3'd1;
 			end
 			P_RD0: begin
 				op_cmd   <= 8'h03;
 				op_naddr <= 3'd2;
 				op_count <= 3'd2;
-				ps <= S_WAIT;
 			end
-			P_WREN, P_WREN2: begin
+			P_RDBACK: begin
+				op_cmd   <= 8'h03;
+				op_naddr <= 3'd2;
+				op_count <= 3'd2;
+			end
+			P_WREN, P_WREN2, P_WREN3: begin
 				op_cmd <= 8'h06;
-				ps <= S_WAIT;
 			end
 			P_WR0: begin
 				op_cmd   <= 8'h02;
@@ -305,7 +326,6 @@ module save_probe (
 				op_count <= 3'd2;
 				op_w0    <= SIG0;
 				op_w1    <= SIG1;
-				ps <= S_WAIT;
 			end
 			P_REST: begin
 				op_cmd   <= 8'h02;
@@ -314,30 +334,32 @@ module save_probe (
 				op_count <= 3'd2;
 				op_w0    <= orig0;
 				op_w1    <= orig1;
-				ps <= S_WAIT;
 			end
-			P_POLL, P_POLL2: begin
+			P_REST_STRAY: begin
+				op_cmd   <= 8'h02;
+				op_wr    <= 1'b1;
+				op_naddr <= 3'd3;
+				op_addr  <= 24'h00005A;
+				op_count <= 3'd1;
+				op_w0    <= stray_orig;
+			end
+			P_POLL, P_POLL2, P_POLL3: begin
 				op_cmd   <= 8'h05;
 				op_count <= 3'd1;
-				ps <= S_WAIT;
 			end
 			P_RD8K: begin
 				op_cmd   <= 8'h03;
 				op_addr  <= 24'h002000;
 				op_naddr <= 3'd2;
 				op_count <= 3'd2;
-				ps <= S_WAIT;
 			end
 			P_RD32K: begin
 				op_cmd   <= 8'h03;
 				op_addr  <= 24'h008000;
 				op_naddr <= 3'd2;
 				op_count <= 3'd2;
-				ps <= S_WAIT;
 			end
-			default: begin
-				ps <= S_WAIT;
-			end
+			default: ;
 			endcase
 			go <= 1'b1;
 			bc <= 2'd0;
@@ -351,13 +373,17 @@ module save_probe (
 				P_RDSR: begin
 					seen_status <= b0;
 					if (b0 == 8'hFF)                 step <= P_SETTLE; // no chip
-					else if (b0[7:4] == 4'hF)        step <= P_SETTLE; // 8+1-bit
+					else if (b0[7:4] == 4'hF)        step <= P_SETTLE; // 0.5K
 					else                             step <= P_RDID;
 				end
 				P_RDID: begin
 					seen_id <= {id0, id1, id2, id3};
 					if (id2 != 8'hFF)                step <= P_SETTLE; // FLASH: ID is the size
-					else                             step <= P_RD0;
+					else                             step <= P_RDSTRAY;
+				end
+				P_RDSTRAY: begin
+					stray_orig <= b0;
+					step       <= P_RD0;
 				end
 				P_RD0: begin
 					orig0 <= b0;
@@ -372,22 +398,35 @@ module save_probe (
 				P_POLL: begin
 					if (b0[0]) begin                 // still programming
 						wip_seen <= 1'b1;
-						if (poll == 12'd2047) step <= P_RD8K;
+						if (poll == 12'd2047) step <= P_RDBACK;
 						else begin
 							poll <= poll + 12'd1;
 							step <= P_POLL;
 						end
 					end else begin
+						step <= P_RDBACK;
+					end
+				end
+				// A 16-bit part gives the signature back to a 16-bit read.
+				// A 24-bit part consumes the probe's first data byte as the
+				// third address byte, so the two capture bytes cannot be the
+				// signature: that is the 128K EEPROM (the only 24-bit backup
+				// part without a JEDEC id).
+				P_RDBACK: begin
+					if (b0 == SIG0 && b1 == SIG1) begin
 						step <= P_RD8K;
+					end else begin
+						seen_cap <= 3'd4;
+						step     <= P_WREN3;
 					end
 				end
 				P_RD8K: begin
-					if (b0 == SIG0 && b1 == SIG1) seen_cap <= 2'd1;
+					if (b0 == SIG0 && b1 == SIG1) seen_cap <= 3'd1;
 					step <= (b0 == SIG0 && b1 == SIG1) ? P_WREN2 : P_RD32K;
 				end
 				P_RD32K: begin
-					if (b0 == SIG0 && b1 == SIG1) seen_cap <= 2'd2;
-					else                          seen_cap <= 2'd3;
+					if (b0 == SIG0 && b1 == SIG1) seen_cap <= 3'd2;
+					else                          seen_cap <= 3'd3;
 					step <= P_WREN2;
 				end
 				P_WREN2: step <= P_REST;
@@ -399,6 +438,19 @@ module save_probe (
 					if (b0[0] && poll != 12'd2047) begin
 						poll <= poll + 12'd1;
 						step <= P_POLL2;
+					end else begin
+						step <= P_SETTLE;
+					end
+				end
+				P_WREN3: step <= P_REST_STRAY;
+				P_REST_STRAY: begin
+					poll <= 12'd0;
+					step <= P_POLL3;
+				end
+				P_POLL3: begin
+					if (b0[0] && poll != 12'd2047) begin
+						poll <= poll + 12'd1;
+						step <= P_POLL3;
 					end else begin
 						step <= P_SETTLE;
 					end
@@ -424,7 +476,7 @@ module save_probe (
 			done     <= 1'b0;
 			bc       <= 2'd0;
 			valid    <= 1'b0;
-			seen_cap <= 2'd0;
+			seen_cap <= 3'd0;
 			wip_seen <= 1'b0;
 			poll     <= 12'd0;
 			seen_id  <= 32'hFFFF_FFFF;

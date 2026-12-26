@@ -33,7 +33,7 @@
 module tb_sys_clk;
 
 	reg clk = 0;
-	always #7.4599 clk = ~clk;      // 67.0274 MHz clk_sys (the PLL output)
+	always #7.4599 clk = ~clk;      // 67.027964 MHz clk_sys (the PLL output)
 
 	reg  [1:0] mode = 2'd0;
 	wire       ce9, ce7;

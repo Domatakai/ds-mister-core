@@ -649,7 +649,7 @@ wire sio_we  = sio_acc && m_wr;
 // The RTC is an S-35180 with its own crystal: a second is a second whatever
 // the CPU domain is doing, so its divider is fed from a free-running
 // reference rather than from the ARM7's enable. clk_sys is the DS's
-// 67.0274 MHz, so that reference is simply clk/2 = 33.5137 MHz — exactly the
+// 67.027964 MHz, so that reference is simply clk/2 = 33.513982 MHz — the
 // ARM7's nominal clock, independent of the OSD overclock row — and no
 // fractional accumulator is needed any more.
 reg ref_div = 1'b0;

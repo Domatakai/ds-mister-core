@@ -13,7 +13,7 @@
 module tb_input_mapper;
 
 reg clk = 0;
-always #7.4599 clk = ~clk; // 67.0274 MHz: the core's own clock (the PLL)
+always #7.4599 clk = ~clk; // 67.027964 MHz: the core's own clock (the PLL)
 
 reg reset = 1;
 reg [31:0] joy0 = 0, joy1 = 0;
@@ -114,7 +114,7 @@ initial begin
 		reg [8:0] x0;
 		x0 = touch_x;
 		joy0 = 32'h0000_0001; // Right held
-		repeat (300_000) @(posedge clk); // > 1 base step (4 ms = 268110 cycles)
+		repeat (300_000) @(posedge clk); // > 1 base step (4 ms = 268112 cycles)
 		check("stylus d-pad: cursor moves right", touch_x > x0);
 		joy0 = 32'h0000_1000; // tap = L2
 		repeat (3) @(posedge clk);
