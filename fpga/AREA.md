@@ -8149,7 +8149,7 @@ and D on). The rows `nds-tsc-s4` and `nds-tsc-s2` are in `fits.csv`.
 
 | fit | LABs | ALMs | regs | `emu` setup | TNS | hold | worst hold | `pll_hdmi` | rbf |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| both bank writes captured | 4,186 | 40,189 | 37,559 | -4.901 | -31,411.267 | +0.245 | +0.245 | +0.078 | 4,110,924 |
+| both bank writes captured, tsc | 4,186 | 40,189 | 37,559 | -4.901 | -31,411.267 | +0.245 | +0.245 | +0.078 | 4,110,924 |
 | nds-tsc-s2 | 4,184 | 40,163 | 37,443 | -5.573 | -33,417.899 | +0.163 | +0.163 | +0.345 | 4,136,476 |
 
 Seed 4 uses 4,186 of 4,191 LABs (5 free), 40,189 ALMs, 37,559 registers
@@ -8192,3 +8192,62 @@ clocks; the worst hold is +0.245 ns on `emu` at seed 4 and +0.163 ns on
 The label `both bank writes captured` moves from the calibration fix seed
 4 row to the TSC2046 fix seed 4 row. The calibration fix row is `both
 bank writes captured, fwcal`.
+
+### Save families, real-BIOS doc and clock constants (2026-12-26)
+
+The save families tree (fingerprint `674d21193271`) adds the missing
+save chips to the model, probe and erase engine, widens the OSD save row
+to 12 entries, refreshes `docs/real-bios-boot.md` to the fitted tree,
+and corrects the clock constants to the GBATEK rates and dividers. The
+`save_spi` rewrite, the 4-bit probe and the 4-bit save records are
+smaller than the 7-entry version they replace, so the fit drops.
+
+Both fits ran from fresh scratch copies `nds-save-s4` and `nds-save-s2`
+(SEED 4 and SEED 2, TDS off, effort 8.0, `ALL` processors, retiming, P
+and D on). The rows `nds-save-s4` and `nds-save-s2` are in `fits.csv`.
+
+| fit | LABs | ALMs | regs | `emu` setup | TNS | hold | worst hold | `pll_hdmi` | rbf |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| both bank writes captured | 4,126 | 38,430 | 36,117 | -5.185 | -39,285.714 | +0.244 | +0.183 | +0.171 | 4,086,560 |
+| nds-save-s2 | 4,112 | 38,390 | 36,088 | -5.298 | -36,846.917 | +0.249 | +0.249 | +0.311 | 4,090,008 |
+
+Seed 4 uses 4,126 of 4,191 LABs (65 free), 38,430 ALMs, 36,117
+registers and a 4,086,560-byte rbf, in 47:43. Seed 2 uses 4,112 LABs
+(79 free), 38,390 ALMs, 36,088 registers and a 4,090,008-byte rbf, in
+48:49. Both keep 377 RAM blocks, 66 DSP blocks and 2,886,436 block
+memory bits.
+
+Setup slack per clock, in ns:
+
+| clock | save families, seed 4 | save families, seed 2 |
+|---|---:|---:|
+| `emu` | -5.185 | -5.298 |
+| `pll_hdmi` | +0.171 | +0.311 |
+| `h2f_user0_clk` | +3.803 | +2.831 |
+| `FPGA_CLK1_50` | +6.078 | +6.862 |
+| `FPGA_CLK2_50` | +10.578 | +10.417 |
+| `pll_audio` | +14.292 | +14.414 |
+| `FPGA_CLK3_50` | +18.810 | +18.485 |
+
+Hold slack per clock, in ns:
+
+| clock | save families, seed 4 | save families, seed 2 |
+|---|---:|---:|
+| `emu` | +0.244 | +0.249 |
+| `pll_hdmi` | +0.183 | +0.254 |
+| `pll_audio` | +0.269 | +0.274 |
+| `FPGA_CLK1_50` | +0.344 | +0.368 |
+| `FPGA_CLK2_50` | +0.338 | +0.353 |
+| `h2f_user0_clk` | +0.416 | +0.419 |
+| `FPGA_CLK3_50` | +0.387 | +0.502 |
+
+Both seeds close `pll_hdmi`: seed 4 at +0.171 ns and seed 2 at +0.311
+ns. `emu` setup is red at both (-5.185 and -5.298). Hold passes at all
+clocks; the worst hold is +0.183 ns on `pll_hdmi` at seed 4 and +0.249
+ns on `emu` at seed 2. Against the TSC2046 fix tree `d8b5dcca5377`
+(4,186 LABs at seed 4, 4,184 at seed 2), seed 4 drops 60 LABs and seed 2
+drops 72; the ALM counts move by -1,759 and -1,773.
+
+The label `both bank writes captured` moves from the TSC2046 fix seed 4
+row to the save families seed 4 row. The TSC2046 fix row is `both bank
+writes captured, tsc`.

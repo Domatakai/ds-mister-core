@@ -16,12 +16,12 @@ absent. In simulation `tb_bios_boot` checks the top-level reset vectors
 and the HLE bypass, `tb_spi` checks the firmware storage against a DDR3
 model, and `tb_ddr_arb` checks the firmware requester. The BIOS ROM maps
 to 32 M10K blocks (262,144 block memory bits). With the firmware flash
-block the current fitted tree (`d8b5dcca5377`) uses 4,186 of 4,191 LABs
-at seed 4 (40,189 ALMs, 37,559 registers, 4,110,924-byte rbf, `emu`
-setup -4.901 ns, `pll_hdmi` +0.078 ns) and 4,184 LABs at seed 2 (40,163
-ALMs, 37,443 registers, 4,136,476 bytes, `emu` setup -5.573 ns,
-`pll_hdmi` +0.345 ns). `AREA.md` and `reports/fits.csv` record the rows
-`nds-tsc-s4` and `nds-tsc-s2`.
+block the current fitted tree (`674d21193271`) uses 4,126 of 4,191 LABs
+at seed 4 (38,430 ALMs, 36,117 registers, 4,086,560-byte rbf, `emu`
+setup -5.185 ns, `pll_hdmi` +0.171 ns) and 4,112 LABs at seed 2 (38,390
+ALMs, 36,088 registers, 4,090,008 bytes, `emu` setup -5.298 ns,
+`pll_hdmi` +0.311 ns). `AREA.md` and `reports/fits.csv` record the rows
+`nds-save-s4` and `nds-save-s2`.
 
 ## Implemented so far (Phases 1-5)
 
@@ -73,7 +73,7 @@ ALMs, 37,443 registers, 4,136,476 bytes, `emu` setup -5.573 ns,
   registers; the seed 4 fit adds 32 RAM blocks, 5 LABs and 139 ALMs. The
   first map failed with `Error (276003)` while the four arrays were left as
   registers; one registered read per image pair lets Quartus infer them.
-  The `fw_flash` block is in the fitted tree (`d8b5dcca5377`).
+  The `fw_flash` block is in the fitted tree (`674d21193271`).
 
 ## Target behaviour (hardware reference)
 
@@ -204,10 +204,10 @@ ALMs, 37,443 registers, 4,136,476 bytes, `emu` setup -5.573 ns,
 - DDR3 arbitration for firmware reads under SPI bit timing: this is
   checked only against a behavioural DDR3 model, not on hardware.
 - BIOS read timing and protection if a title or the BIOS depends on them.
-- Area: the current fitted tree (`d8b5dcca5377`) uses 4,186 of 4,191
-  LABs at seed 4 (5 free) and 4,184 at seed 2 (7 free), with 40,189 /
-  40,163 ALMs, 37,559 / 37,443 registers and a 4,110,924 / 4,136,476-byte
-  rbf. `emu` setup is red at both (-4.901 ns at seed 4, -5.573 ns at
-  seed 2) and `pll_hdmi` closes at both (+0.078 ns and +0.345 ns). The
+- Area: the current fitted tree (`674d21193271`) uses 4,126 of 4,191
+  LABs at seed 4 (65 free) and 4,112 at seed 2 (79 free), with 38,430 /
+  38,390 ALMs, 36,117 / 36,088 registers and a 4,086,560 / 4,090,008-byte
+  rbf. `emu` setup is red at both (-5.185 ns at seed 4, -5.298 ns at
+  seed 2) and `pll_hdmi` closes at both (+0.171 ns and +0.311 ns). The
   margin is thin; a later change needs a cut or a reduced build.
 - Copyright: dumps are user-supplied and stay out of the repository.
