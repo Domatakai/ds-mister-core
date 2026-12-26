@@ -1340,11 +1340,12 @@ the fit, so the rule is:
   the check; a tree whose second seed is red passes with the exception
   printed, so the state of the release is on every run rather than in memory.
 
-The current strict tree (`9f6adf7b032d`) is green at both seeds: seed 4
-reads `pll_hdmi` +0.360 and seed 2 +0.399, with 64 and 70 free LABs;
-seed 4 uses 4,127 of 4,191 LABs (AREA.md, *Strict6f: 2048-wide scaler
-line buffers*). It sets the NDS scaler to `OHRES(2048)`, so the output
-width cap is 2048 columns (was 2304); the ascal stage check drives ascal
+The current tree (`18e46a8ff2bb`, the RTC command and hour format fix)
+is green at both seeds: seed 4 reads `pll_hdmi` +0.058 and seed 2
++0.209, with 13 and 15 free LABs; seed 4 uses 4,178 of 4,191 LABs
+(AREA.md, *RTC command bytes and hour format fix*). It keeps the strict6f
+change that sets the NDS scaler to `OHRES(2048)`, so the output width
+cap is 2048 columns (was 2304); the ascal stage check drives ascal
 with `OHRES(2048)` at 1920 and 2048 columns. A 9-bit polyphase encoding
 was fitted at both seeds and rejected: it added LAB sites (4,189 and 4,191)
 and missed `pll_hdmi` at both seeds (-0.039 and -0.035 ns), so that
@@ -1900,11 +1901,11 @@ records, 01:14:57 in the release run through `build.bat`, on 5:39:59
 and 3:52:27 of CPU (`NUM_PARALLEL_PROCESSORS ALL` is set). A
 build with the ten macros above and `PLACEMENT_EFFORT_MULTIPLIER 8.0` at
 seed 4, the seed `NDS.qsf` holds, fits: the last full compile of this
-tree reports **4,127 of 4,191 LABs**, 38,531 ALMs, `emu` setup -6.201,
-hold +0.244 (worst hold +0.202) and a 4,070,500-byte `NDS.rbf`, with no
-fitter or assembler error; `pll_hdmi` closes at +0.360 ns. The seed 2
-confirmation uses 4,121 LABs, 38,439 ALMs and closes `pll_hdmi` at
-+0.399 ns. The
+tree reports **4,178 of 4,191 LABs**, 39,745 ALMs, `emu` setup -5.405,
+hold +0.250 (worst hold +0.250) and a 4,151,432-byte `NDS.rbf`, with no
+fitter or assembler error; `pll_hdmi` closes at +0.058 ns. The seed 2
+confirmation uses 4,176 LABs, 39,511 ALMs and closes `pll_hdmi` at
++0.209 ns. The
 2026-11-09 release run of the
 same settings recorded 4,138 LABs, a 3,783,032-byte `NDS.rbf`, 18 fitter
 warnings,
@@ -2126,10 +2127,10 @@ the BIOS vectors and bypasses the SWI HLE bank; the 256 KB firmware image
 (F5) lives in spare DDR3 and the SPI flash serves it across
 `00000h..3FFFFh`, with writes remaining volatile. The BIOS ROM block costs
 32 M10K blocks (262,144 block memory bits). With the firmware storage
-block the fit uses 4,127 of 4,191 LABs at seed 4 and 4,121 at seed 2:
-38,531 ALMs, 36,830 registers and a 4,070,500-byte `NDS.rbf` at seed
-4, and 38,439 ALMs, 36,885 registers and 4,050,860 bytes at seed 2.
-Both seeds close `pll_hdmi` (+0.360 ns at seed 4 and +0.399 ns at seed
+block the fit uses 4,178 of 4,191 LABs at seed 4 and 4,176 at seed 2:
+39,745 ALMs, 37,920 registers and a 4,151,432-byte `NDS.rbf` at seed
+4, and 39,511 ALMs, 36,764 registers and 4,121,192 bytes at seed 2.
+Both seeds close `pll_hdmi` (+0.058 ns at seed 4 and +0.209 ns at seed
 2) and `emu` remains red; `AREA.md` records the tree and the margins.
 Real-BIOS boot is not hardware-validated yet.
 With a USB-Blaster attached, `jtag.cdf` (generated at compile time) can

@@ -7933,7 +7933,7 @@ processors, retiming, P and D on). The rows `nds-strict6f-s4` and
 
 | fit | LABs | ALMs | regs | `emu` setup | TNS | hold | worst hold | `pll_hdmi` | rbf |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| both bank writes captured | 4,127 | 38,531 | 36,830 | -6.201 | -41,674.991 | +0.244 | +0.202 | +0.360 | 4,070,500 |
+| both bank writes captured, strict6f | 4,127 | 38,531 | 36,830 | -6.201 | -41,674.991 | +0.244 | +0.202 | +0.360 | 4,070,500 |
 | nds-strict6f-s2 | 4,121 | 38,439 | 36,885 | -5.702 | -41,297.945 | +0.248 | +0.248 | +0.399 | 4,050,860 |
 
 Seed 4 uses 4,127 of 4,191 LABs (64 free), 38,531 ALMs (92%), 36,830
@@ -7997,3 +7997,70 @@ The label `both bank writes captured` moves from the strict6c seed 4 row
 to the strict6f seed 4 row. The strict6c row is `both bank writes
 captured, strict6c`.
 
+
+### RTC command bytes and hour format fix (2026-12-25)
+
+The RTC fix tree (fingerprint `18e46a8ff2bb`) makes `nds_rtc` decode the
+command bytes real DS software sends and keep the hour register in the
+part's own format (GBATEK, melonDS). Command field bits 6:4 use the
+forward values: status 1 = 0, alarm 1 = 1, date and time = 2, clock
+adjustment = 3, status 2 = 4, alarm 2 = 5, time = 6 and free = 7. Reads
+are `0x86`, `0x96`, `0xA6`, `0xB6`, `0xC6`, `0xD6`, `0xE6` and `0xF6`;
+writes clear bit 7. Command 1 is three alarm 1 bytes only while status 2
+bit 2 is set, and the one-byte shared frequency register (the alarm 1
+minute byte) otherwise. Bit 6 of the hour register is PM in both modes:
+read-only and set for 12..23 in 24-hour mode, read/write with 12 o'clock
+as `00h` in 12-hour mode. A mode switch converts the BCD hour, and the
+second tick counts and wraps in the selected mode. No other design input
+changed.
+
+Both fits ran from fresh scratch copies `nds-rtcfix-s4` and
+`nds-rtcfix-s2` (SEED 4 and SEED 2, TDS off, effort 8.0, `ALL`
+processors, retiming, P and D on). The rows `nds-rtcfix-s4` and
+`nds-rtcfix-s2` are in `fits.csv`.
+
+| fit | LABs | ALMs | regs | `emu` setup | TNS | hold | worst hold | `pll_hdmi` | rbf |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| both bank writes captured | 4,178 | 39,745 | 37,920 | -5.405 | -19,698.312 | +0.250 | +0.250 | +0.058 | 4,151,432 |
+| nds-rtcfix-s2 | 4,176 | 39,511 | 36,764 | -5.284 | -36,878.459 | +0.249 | +0.249 | +0.209 | 4,121,192 |
+
+Seed 4 uses 4,178 of 4,191 LABs (13 free), 39,745 ALMs, 37,920
+registers and a 4,151,432-byte rbf, in 54:53. Seed 2 uses 4,176 LABs
+(15 free), 39,511 ALMs, 36,764 registers and a 4,121,192-byte rbf, in
+52:21. Both keep 377 RAM blocks, 66 DSP blocks and 2,886,436 block
+memory bits.
+
+Setup slack per clock, in ns:
+
+| clock | RTC fix, seed 4 | RTC fix, seed 2 |
+|---|---:|---:|
+| `emu` | -5.405 | -5.284 |
+| `pll_hdmi` | +0.058 | +0.209 |
+| `h2f_user0_clk` | +2.734 | +3.198 |
+| `FPGA_CLK1_50` | +6.861 | +6.804 |
+| `FPGA_CLK2_50` | +6.230 | +9.772 |
+| `pll_audio` | +14.604 | +14.602 |
+| `FPGA_CLK3_50` | +18.814 | +18.482 |
+
+Hold slack per clock, in ns:
+
+| clock | RTC fix, seed 4 | RTC fix, seed 2 |
+|---|---:|---:|
+| `emu` | +0.250 | +0.249 |
+| `pll_hdmi` | +0.260 | +0.251 |
+| `pll_audio` | +0.264 | +0.348 |
+| `FPGA_CLK1_50` | +0.278 | +0.322 |
+| `FPGA_CLK2_50` | +0.394 | +0.338 |
+| `h2f_user0_clk` | +0.336 | +0.420 |
+| `FPGA_CLK3_50` | +0.461 | +0.457 |
+
+Both seeds close `pll_hdmi`: seed 4 at +0.058 ns and seed 2 at
++0.209 ns. `emu` setup is red at both (-5.405 and -5.284). Hold passes
+at all clocks; the worst hold is +0.250 ns on `emu` at seed 4 and
++0.249 ns on `emu` at seed 2. The RTC fix costs 51 LABs at seed 4 and
+55 at seed 2 against the strict6f tree `9f6adf7b032d` (4,127 and
+4,121).
+
+The label `both bank writes captured` moves from the strict6f seed 4 row
+to the RTC fix seed 4 row. The strict6f row is `both bank writes
+captured, strict6f`.
