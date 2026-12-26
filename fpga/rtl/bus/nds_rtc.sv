@@ -12,12 +12,25 @@
 // per byte. Command bits: 0 = 0, 1 = 1, 2 = 1, 3 = 0 (DSi extended command
 // when set), 4-6 = command number, 7 = parameter direction (0 write,
 // 1 read). Parameters follow, one byte at a time, over the same bus.
+// Command numbers are GBATEK's forward (LSB-first) values, which are the
+// bytes real DS software sends: 0x86 status 1, 0x96 alarm 1, 0xA6 date and
+// time, 0xB6 clock adjustment, 0xC6 status 2, 0xD6 alarm 2, 0xE6 time and
+// 0xF6 free register for reads (with 0x80 clear for writes).
 //
-//   0  status register 1     4  alarm 1 (dow, hour, minute)
-//   1  status register 2     5  alarm 2 (dow, hour, minute)
+//   0  status register 1     4  status register 2
+//   1  INT1 / alarm 1        5  alarm 2 (dow, hour, minute)
+//      (alarm 1 is three bytes while status 2 bit 2 is set; with that bit
+//       clear, command 1 is the one-byte frequency duty register, which
+//       shares the alarm 1 minute byte)
 //   2  date and time, 7 bytes (year, month, day, dow, hour, minute, second)
-//   3  time, 3 bytes (hour, minute, second)
-//   6  clock adjustment      7  free register
+//   3  clock adjustment      6  time, 3 bytes (hour, minute, second)
+//   7  free register
+//
+// The hour register is held as the part holds it: BCD hour in bits 0-5 and
+// bit 6 = PM (GBATEK: in 24-hour mode bit 6 is read-only and set for hours
+// 12..23; in 12-hour mode it is read/write and 12 o'clock is 00h). Changing
+// the 12/24-hour bit converts the hour between the two formats, as melonDS
+// does, and the seconds tick counts and wraps in whichever mode is selected.
 //
 // A read therefore shifts out a *snapshot*, taken when the command byte
 // completes — the real part latches the registers at that point, so a seconds
@@ -30,7 +43,8 @@
 // clock" path round-trips exactly.
 //
 // Not modelled: the alarm comparison and the /INT output (nothing this core
-// targets arms the RTC alarm), and the DSi extended register set.
+// targets arms the RTC alarm), the auto-clear of the read-only status flags,
+// and the DSi extended register set.
 //============================================================================
 module nds_rtc (
 	input             clk,
@@ -64,7 +78,7 @@ module nds_rtc (
 	//------------------------------------------------------------------
 	reg [7:0] sec = 8'h00;
 	reg [7:0] min = 8'h00;
-	reg [7:0] hr  = 8'h12;
+	reg [7:0] hr  = 8'h52;    // 12:00 in 24-hour mode: 0x12 plus the PM bit
 	reg [7:0] day = 8'h26;
 	reg [7:0] mon = 8'h10;
 	reg [7:0] yr  = 8'h26;
@@ -98,6 +112,37 @@ module nds_rtc (
 		(mon == 8'h04 || mon == 8'h06 || mon == 8'h09 || mon == 8'h11) ? 8'h30
 		                                                              : 8'h31;
 
+	// hour-register conversions between the two formats (bit 6 = PM)
+	function [7:0] h24_byte(input [7:0] h);
+		begin
+			h24_byte = h | ((h >= 8'h12) ? 8'h40 : 8'h00);
+		end
+	endfunction
+
+	function [7:0] h12_to_h24(input [7:0] h, input pm);
+		reg [7:0] t;
+		begin
+			t = h;
+			if (pm) begin
+				t = h + 8'h12;
+				if (t[3:0] >= 4'hA) t = t + 8'h06;
+			end
+			h12_to_h24 = t;
+		end
+	endfunction
+
+	function [7:0] h12_byte(input [7:0] h);
+		reg [7:0] t;
+		begin
+			if (h >= 8'h12) begin
+				t = h - 8'h12;
+				if (t[3:0] >= 4'hA) t = t - 8'h06;
+				h12_byte = t | 8'h40;
+			end else
+				h12_byte = h;
+		end
+	endfunction
+
 	//------------------------------------------------------------------
 	// One clocked block for the whole part
 	//------------------------------------------------------------------
@@ -130,14 +175,6 @@ module nds_rtc (
 	// status register 1 as the port reports it
 	wire [7:0] stat1 = {p_off, p_low, intr2, intr1, gp, mode24, 1'b0};
 
-	// hour as the selected mode reports it (12-hour: 00h..11h plus a PM flag,
-	// and 12 o'clock is 00h — GBATEK)
-	// 12-hour readback: bit 6 is PM, bits 0-5 the hour, and 12 o'clock is 00h.
-	// (The concatenation must be eight bits wide � a ninth bit silently drops
-	// the PM flag and shifts the hour.)
-	wire [7:0] hr12 = (hr >= 8'h12) ? (hr - 8'h12) : hr;
-	wire [7:0] hr_out = mode24 ? hr : {hr >= 8'h12, hr12[5:0]};
-
 	// (`pack_val`, the parameter byte the port shifts out, is the combinational
 	// mux after `cmd_now` below: it is not a function because the front end
 	// does not credit a function's read of these signals and reports each of
@@ -152,49 +189,63 @@ module nds_rtc (
 		input [7:0] d;
 		begin
 			case (c)
-			3'd0: begin
-				if (d[0]) begin            // bit 0: reset the part to defaults
-					mode24 <= 1'b1;
-					gp     <= 2'b00;
-				end else begin
-					mode24 <= d[1];
-					gp     <= d[3:2];
+			3'd0: begin                    // status register 1
+				if (i == 3'd0) begin
+					if (d[0]) begin        // bit 0: reset: 24-hour, gp = 0
+						if (!mode24)
+							hr <= h24_byte(h12_to_h24(hr[5:0], hr[6]));
+						mode24 <= 1'b1;
+						gp     <= 2'b00;
+					end else begin
+						if (d[1] != mode24) begin
+							if (d[1])
+								hr <= h24_byte(h12_to_h24(hr[5:0], hr[6]));
+							else
+								hr <= h12_byte(hr[5:0]);
+						end
+						mode24 <= d[1];
+						gp     <= d[3:2];
+					end
 				end
 			end
-			3'd1: stat2 <= d;
-			3'd2: begin
+			3'd1: begin                    // INT1: alarm 1 or frequency duty
+				if (stat2[2]) begin
+					case (i)
+					3'd0: alarm1_dow <= d;
+					3'd1: alarm1_hr  <= d;
+					default: alarm1_min <= d;
+					endcase
+				end else if (i == 3'd0)
+					alarm1_min <= d;       // shared with the minute byte
+			end
+			3'd2: begin                    // date and time, 7 bytes
 				case (i)
 				3'd0: yr  <= d;
 				3'd1: mon <= d[4:0];
 				3'd2: day <= d[5:0];
 				3'd3: dow <= d[2:0];
-				3'd4: hr  <= mode24 ? {2'b00, d[5:0]} :
-				            (d[6] ? ({1'b0, d[4:0]} + 8'h12) : {2'b00, d[5:0]});
+				3'd4: hr  <= mode24 ? h24_byte(d[5:0]) : (d & 8'h7F);
 				3'd5: min <= d[6:0];
 				default: sec <= d[6:0];
 				endcase
 			end
-			3'd3: begin
+			3'd3: if (i == 3'd0) clk_adj <= d;   // clock adjustment
+			3'd4: if (i == 3'd0) stat2 <= d;     // status register 2
+			3'd5: begin                          // alarm 2
 				case (i)
-				3'd0: hr  <= mode24 ? {2'b00, d[5:0]} :
-				            (d[6] ? ({1'b0, d[4:0]} + 8'h12) : {2'b00, d[5:0]});
+				3'd0: alarm2_dow <= d;
+				3'd1: alarm2_hr  <= d;
+				default: alarm2_min <= d;
+				endcase
+			end
+			3'd6: begin                          // time, 3 bytes
+				case (i)
+				3'd0: hr  <= mode24 ? h24_byte(d[5:0]) : (d & 8'h7F);
 				3'd1: min <= d[6:0];
 				default: sec <= d[6:0];
 				endcase
 			end
-			3'd4: case (i)
-			      3'd0: alarm1_dow <= d;
-			      3'd1: alarm1_hr  <= d;
-			      default: alarm1_min <= d;
-			      endcase
-			3'd5: case (i)
-			      3'd0: alarm2_dow <= d;
-			      3'd1: alarm2_hr  <= d;
-			      default: alarm2_min <= d;
-			      endcase
-			3'd6: clk_adj <= d;
-			3'd7: free_r  <= d;
-			default: ;
+			default: if (i == 3'd0) free_r <= d; // command 7: free register
 			endcase
 		end
 	endtask
@@ -206,12 +257,14 @@ module nds_rtc (
 	always @(*) begin
 		case (cmd_now)
 		3'd0: pack_val = {56'd0, stat1};
-		3'd1: pack_val = {56'd0, stat2};
-		3'd2: pack_val = {8'd0, sec, min, hr_out, {5'd0, dow}, day, mon, yr};
-		3'd3: pack_val = {40'd0, sec, min, hr_out};
-		3'd4: pack_val = {40'd0, alarm1_min, alarm1_hr, alarm1_dow};
+		3'd1: pack_val = stat2[2]
+		                 ? {40'd0, alarm1_min, alarm1_hr, alarm1_dow}
+		                 : {56'd0, alarm1_min};
+		3'd2: pack_val = {8'd0, sec, min, hr, {5'd0, dow}, day, mon, yr};
+		3'd3: pack_val = {56'd0, clk_adj};
+		3'd4: pack_val = {56'd0, stat2};
 		3'd5: pack_val = {40'd0, alarm2_min, alarm2_hr, alarm2_dow};
-		3'd6: pack_val = {56'd0, clk_adj};
+		3'd6: pack_val = {40'd0, sec, min, hr};
 		default: pack_val = {56'd0, free_r};
 		endcase
 	end
@@ -225,6 +278,11 @@ module nds_rtc (
 	wire rise = wr && !sck && wdata[1] && (cs || wdata[2]);
 	wire fall = wr &&  sck && !wdata[1] && cs;
 
+	// next hour and midnight wrap in the selected mode
+	wire [7:0] h_inc   = bcd_inc({2'b00, hr[5:0]});
+	wire       hr_wrap = mode24 ? (hr[5:0] == 6'h23)
+	                            : ((h_inc >= 8'h12) && hr[6]);
+
 	integer k;
 
 	always @(posedge clk) begin
@@ -235,7 +293,7 @@ module nds_rtc (
 			is_read <= 1'b0; cmd <= 3'd0; active <= 1'b0; pos <= 6'd0;
 			data_wr <= 1'b0; data_dir <= 1'b0; sck <= 1'b0; cs <= 1'b0;
 			// counters and configuration: the S-35180's own defaults
-			sec <= 8'h00; min <= 8'h00; hr <= 8'h12;
+			sec <= 8'h00; min <= 8'h00; hr <= 8'h52;
 			day <= 8'h26; mon <= 8'h10; yr <= 8'h26; dow <= 3'd1;
 			mode24 <= 1'b1; gp <= 2'b00;
 			intr1 <= 1'b0; intr2 <= 1'b0; p_low <= 1'b0; p_off <= 1'b0;
@@ -315,7 +373,8 @@ module nds_rtc (
 			if (rtc_load) begin
 				sec <= rtc_host[7:0];
 				min <= rtc_host[15:8];
-				hr  <= rtc_host[23:16];
+				hr  <= mode24 ? h24_byte(rtc_host[23:16])
+				              : h12_byte(rtc_host[23:16]);
 				day <= rtc_host[31:24];
 				mon <= rtc_host[39:32];
 				yr  <= rtc_host[47:40];
@@ -333,8 +392,7 @@ module nds_rtc (
 					sec <= 8'h00;
 					if (min == 8'h59) begin
 						min <= 8'h00;
-						if (hr == 8'h23) begin
-							hr  <= 8'h00;
+						if (hr_wrap) begin
 							dow <= (dow == 3'd6) ? 3'd0 : (dow + 3'd1);
 							if (day == dim) begin
 								day <= 8'h01;
@@ -345,8 +403,13 @@ module nds_rtc (
 									mon <= bcd_inc(mon);
 							end else
 								day <= bcd_inc(day);
-						end else
-							hr <= bcd_inc(hr);
+						end
+						if (mode24)
+							hr <= hr_wrap ? 8'h00 : h24_byte(h_inc);
+						else
+							hr <= (h_inc >= 8'h12)
+							      ? (hr[6] ? 8'h00 : 8'h40)
+							      : {hr[6], h_inc[5:0]};
 					end else
 						min <= bcd_inc(min);
 				end else

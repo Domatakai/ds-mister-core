@@ -3,9 +3,15 @@
 //
 // Drives the three-wire port exactly as the ARM7 firmware does: write
 // 4000138h to move chip select, clock and data, and read bit 0 back after
-// raising the clock. Checks the reset date, the 1 Hz counters and their BCD
-// rollover, the 12/24-hour readback, the write-then-readback path for the free
-// register, the date/time write path, and that a read snapshots the date.
+// raising the clock. Command bytes are the real ones the DS sends (GBATEK
+// forward order): 0x86 status 1, 0x96 alarm 1, 0xA6 date and time,
+// 0xB6 clock adjustment, 0xC6 status 2, 0xD6 alarm 2, 0xE6 time and
+// 0xF6 free register for reads, with bit 7 clear for writes. Checks the
+// reset date, the 1 Hz counters and their BCD rollover, the 12/24-hour
+// readback and switch with the PM flag in bit 6 (including 8 PM and 9 PM),
+// the write-then-readback path for the free register, alarm 1 depending
+// on status 2 bit 2, the date/time write path, and that a read snapshots
+// the date.
 //============================================================================
 `timescale 1ns/1ps
 
@@ -38,6 +44,12 @@ module tb_rtc;
 			else begin $display("FAIL %0s", name); errors = errors + 1; end
 		end
 	endtask
+
+	// Real write-side command bytes (read adds 0x80): fixed code 0110 in
+	// bits 3:0, command field in bits 6:4.
+	localparam [7:0] C_STAT1 = 8'h06, C_ALM1  = 8'h16, C_DATE = 8'h26,
+	                 C_CADJ  = 8'h36, C_STAT2 = 8'h46, C_ALM2 = 8'h56,
+	                 C_TIME  = 8'h66, C_FREE  = 8'h76;
 
 	// ---- one port write ----
 	task port_wr;
@@ -116,14 +128,22 @@ module tb_rtc;
 		end
 	endtask
 
-	// start a command: chip select up, command byte, then parameters
-	task cmd_start;
-		input [2:0] c;
-		input       rd;
+	// send one literal command byte
+	task cmd_send;
+		input [7:0] b;
 		begin
 			cs_down;
 			cs_up;
-			tx_byte({rd, c[2:0], 1'b0, 1'b1, 1'b1, 1'b0});
+			tx_byte(b);
+		end
+	endtask
+
+	// start a command from its write-side byte plus the read flag
+	task cmd_start;
+		input [7:0] c;
+		input       rd;
+		begin
+			cmd_send(c | (rd ? 8'h80 : 8'h00));
 		end
 	endtask
 
@@ -131,7 +151,7 @@ module tb_rtc;
 
 	// read a command's parameter bytes
 	task read_params;
-		input [2:0] c;
+		input [7:0] c;
 		begin
 			cmd_start(c, 1'b1);
 			rx_byte(b0);
@@ -142,12 +162,29 @@ module tb_rtc;
 			rx_byte(b5);
 			rx_byte(b6);
 			cs_down;
-			$display("   cmd %0d -> %h %h %h %h %h %h %h", c, b0, b1, b2, b3, b4, b5, b6);
+			$display("   cmd %h -> %h %h %h %h %h %h %h", c, b0, b1, b2, b3, b4, b5, b6);
+		end
+	endtask
+
+	// read by sending an exact read command byte, as the DS does
+	task read_raw;
+		input [7:0] b;
+		begin
+			cmd_send(b);
+			rx_byte(b0);
+			rx_byte(b1);
+			rx_byte(b2);
+			rx_byte(b3);
+			rx_byte(b4);
+			rx_byte(b5);
+			rx_byte(b6);
+			cs_down;
+			$display("   raw %h -> %h %h %h %h %h %h %h", b, b0, b1, b2, b3, b4, b5, b6);
 		end
 	endtask
 
 	task write_params;
-		input [2:0] c;
+		input [7:0] c;
 		input [7:0] v0, v1, v2, v3, v4, v5, v6;
 		input integer n;
 		begin
@@ -180,67 +217,144 @@ module tb_rtc;
 		reset = 0;
 		repeat (2) @(posedge clk);
 
-		// ---- 1. reset state ----
-		read_params(3'd0);
+		// ---- 1. reset state and the real command bytes ----
+		read_raw(8'h86);
+		check("0x86 reads status 1", b0 === 8'h02);
+		read_raw(8'hC6);
+		check("0xC6 reads status 2", b0 === 8'h00);
+		read_raw(8'hA6);
+		check("0xA6 reads date and time",
+		      b0 === 8'h26 && b1 === 8'h10 && b2 === 8'h26 &&
+		      b4 === 8'h52 && b5 === 8'h00 && b6 === 8'h00);
+		read_raw(8'hE6);
+		check("0xE6 reads the time", b0 === 8'h52 && b1 === 8'h00 && b2 === 8'h00);
+		read_raw(8'hB6);
+		check("0xB6 reads clock adjustment", b0 === 8'h00);
+		read_raw(8'h96);
+		check("0x96 reads the shared frequency byte when status 2 bit 2 is clear",
+		      b0 === 8'h80);
+		read_raw(8'hD6);
+		check("0xD6 reads alarm 2", b0 === 8'h80 && b1 === 8'h80 && b2 === 8'h80);
+		read_raw(8'hF6);
+		check("0xF6 reads the free register", b0 === 8'h00);
+
+		read_params(C_STAT1);
 		check("status 1 reports 24-hour mode", b0[1] === 1'b1);
 		check("status 1 has no power-off flag", b0[7] === 1'b0);
 		check("and no interrupt flags", b0[5:4] === 2'b00);
 
-		read_params(3'd2);
+		read_params(C_DATE);
 		check("reset date is 2026-10-26", b0 === 8'h26 && b1 === 8'h10 && b2 === 8'h26);
-		check("reset time is 12:00:00", b4 === 8'h12 && b5 === 8'h00 && b6 === 8'h00);
+		check("reset time is 12:00:00 with the 24-hour PM bit",
+		      b4 === 8'h52 && b5 === 8'h00 && b6 === 8'h00);
 		check("day of week is in range", b3[2:0] <= 3'd6);
+
+		// 12 o'clock is 00h with PM in 12-hour mode
+		write_params(C_STAT1, 8'h00, 0, 0, 0, 0, 0, 0, 1);
+		read_params(C_TIME);
+		check("12-hour mode reads 12:00 as 00h PM", b0 === 8'h40 && b1 === 8'h00);
+		write_params(C_STAT1, 8'h02, 0, 0, 0, 0, 0, 0, 1);
+		read_params(C_TIME);
+		check("switching back reads 12h with the PM bit", b0 === 8'h52 && b1 === 8'h00);
 
 		// ---- 2. the counters ----
 		tick(61);
-		read_params(3'd3);
-		check("61 seconds advances to 12:01:01", b0 === 8'h12 && b1 === 8'h01 && b2 === 8'h01);
+		read_params(C_TIME);
+		check("61 seconds advances to 12:01:01", b0 === 8'h52 && b1 === 8'h01 && b2 === 8'h01);
 
 		tick(59 * 60);
-		read_params(3'd3);
-		check("59 more minutes advances the hour", b0 === 8'h13 && b1 === 8'h00 && b2 === 8'h01);
+		read_params(C_TIME);
+		check("59 more minutes advances the hour", b0 === 8'h53 && b1 === 8'h00 && b2 === 8'h01);
 
 		// ---- 3. write then read back: free register and a full date ----
-		write_params(3'd7, 8'h5A, 0, 0, 0, 0, 0, 0, 1);
-		read_params(3'd7);
-		check("free register round-trips", b0 === 8'h5A);
+		write_params(C_FREE, 8'h5A, 0, 0, 0, 0, 0, 0, 1);
+		read_raw(8'hF6);
+		check("free register round-trips through 0x76/0xF6", b0 === 8'h5A);
 
 		// 2026-10-31 23:59:59, then one tick must roll into November
-		write_params(3'd2, 8'h26, 8'h10, 8'h31, 8'h05, 8'h23, 8'h59, 8'h59, 7);
-		read_params(3'd2);
+		write_params(C_DATE, 8'h26, 8'h10, 8'h31, 8'h05, 8'h23, 8'h59, 8'h59, 7);
+		read_params(C_DATE);
 		check("a written date reads back", b0 === 8'h26 && b1 === 8'h10 && b2 === 8'h31);
-		check("a written time reads back", b4 === 8'h23 && b5 === 8'h59 && b6 === 8'h59);
+		check("a written time reads back", b4 === 8'h63 && b5 === 8'h59 && b6 === 8'h59);
 
 		tick(1);
-		read_params(3'd2);
+		read_params(C_DATE);
 		check("midnight rolls the day and month", b2 === 8'h01 && b1 === 8'h11 && b3 === 3'd6);
 		check("midnight rolls the time to 00:00:00", b4 === 8'h00 && b5 === 8'h00 && b6 === 8'h00);
 
 		// February in a leap year: 2028-02-28 23:59:59 -> 29th, then 01 March
-		write_params(3'd2, 8'h28, 8'h02, 8'h28, 8'h01, 8'h23, 8'h59, 8'h59, 7);
+		write_params(C_DATE, 8'h28, 8'h02, 8'h28, 8'h01, 8'h23, 8'h59, 8'h59, 7);
 		tick(1);
-		read_params(3'd2);
+		read_params(C_DATE);
 		check("2028 is a leap year: February has 29 days", b2 === 8'h29 && b1 === 8'h02);
 		tick(24 * 60 * 60);
-		read_params(3'd2);
+		read_params(C_DATE);
 		check("the 29th rolls into March", b2 === 8'h01 && b1 === 8'h03);
 
 		// ---- 4. 12-hour mode ----
-		write_params(3'd3, 8'h14, 8'h30, 8'h00, 0, 0, 0, 0, 3);   // 14:30, still 24h
-		write_params(3'd0, 8'h00, 0, 0, 0, 0, 0, 0, 1);          // clear bit 1: 12-hour
-		read_params(3'd0);
+		write_params(C_TIME, 8'h14, 8'h30, 8'h00, 0, 0, 0, 0, 3);   // 14:30, 24h
+		read_params(C_TIME);
+		check("14:30 reads as 14h with the PM bit", b0 === 8'h54 && b1 === 8'h30);
+		write_params(C_STAT1, 8'h00, 0, 0, 0, 0, 0, 0, 1);          // 12-hour
+		read_params(C_STAT1);
 		check("status 1 follows the hour-mode write", b0[1] === 1'b0);
 
-		read_params(3'd3);
+		read_params(C_TIME);
 		check("12-hour mode reports 02h with PM", b0 === 8'h42 && b1 === 8'h30);
-		write_params(3'd3, 8'h42, 8'h30, 8'h00, 0, 0, 0, 0, 3);   // 02h PM
-		write_params(3'd0, 8'h02, 0, 0, 0, 0, 0, 0, 1);           // back to 24-hour
-		read_params(3'd3);
-		check("02h PM writes back as 14h in 24-hour mode", b0 === 8'h14 && b1 === 8'h30);
+		write_params(C_TIME, 8'h42, 8'h30, 8'h00, 0, 0, 0, 0, 3);   // 02h PM
+		write_params(C_STAT1, 8'h02, 0, 0, 0, 0, 0, 0, 1);           // back to 24-hour
+		read_params(C_TIME);
+		check("02h PM writes back as 14h with PM", b0 === 8'h54 && b1 === 8'h30);
 
-		// ---- 5. a read snapshots the date ----
-		write_params(3'd3, 8'h00, 8'h00, 8'h00, 0, 0, 0, 0, 3);
-		cmd_start(3'd2, 1'b1);
+		// 8 PM was the BCD corner: 20h <-> 08h PM
+		write_params(C_TIME, 8'h20, 8'h30, 8'h00, 0, 0, 0, 0, 3);
+		read_params(C_TIME);
+		check("20:30 reads as 20h with the PM bit", b0 === 8'h60 && b1 === 8'h30);
+		write_params(C_STAT1, 8'h00, 0, 0, 0, 0, 0, 0, 1);
+		read_params(C_TIME);
+		check("12-hour mode reports 08h with PM", b0 === 8'h48 && b1 === 8'h30);
+		write_params(C_TIME, 8'h48, 8'h30, 8'h00, 0, 0, 0, 0, 3);
+		write_params(C_STAT1, 8'h02, 0, 0, 0, 0, 0, 0, 1);
+		read_params(C_TIME);
+		check("08h PM writes back as 20h with PM", b0 === 8'h60 && b1 === 8'h30);
+
+		// 9 PM too
+		write_params(C_TIME, 8'h21, 8'h05, 8'h00, 0, 0, 0, 0, 3);
+		write_params(C_STAT1, 8'h00, 0, 0, 0, 0, 0, 0, 1);
+		read_params(C_TIME);
+		check("12-hour mode reports 09h with PM", b0 === 8'h49 && b1 === 8'h05);
+		write_params(C_TIME, 8'h49, 8'h05, 8'h00, 0, 0, 0, 0, 3);
+		write_params(C_STAT1, 8'h02, 0, 0, 0, 0, 0, 0, 1);
+		read_params(C_TIME);
+		check("09h PM writes back as 21h with PM", b0 === 8'h61 && b1 === 8'h05);
+
+		// ---- 5. alarm 1 follows status 2 bit 2 ----
+		write_params(C_ALM2, 8'h12, 8'h10, 8'h20, 0, 0, 0, 0, 3);
+		read_params(C_ALM2);
+		check("alarm 2 writes and reads three bytes",
+		      b0 === 8'h12 && b1 === 8'h10 && b2 === 8'h20);
+
+		write_params(C_ALM1, 8'hA5, 0, 0, 0, 0, 0, 0, 1);
+		read_raw(8'h96);
+		check("command 1 reads one shared byte while status 2 bit 2 is clear",
+		      b0 === 8'hA5);
+
+		write_params(C_STAT2, 8'h04, 0, 0, 0, 0, 0, 0, 1);
+		read_raw(8'hC6);
+		check("status 2 reads back through 0xC6", b0 === 8'h04);
+		write_params(C_ALM1, 8'h01, 8'h22, 8'h59, 0, 0, 0, 0, 3);
+		read_raw(8'h96);
+		check("command 1 reads alarm 1's three bytes when status 2 bit 2 is set",
+		      b0 === 8'h01 && b1 === 8'h22 && b2 === 8'h59);
+
+		write_params(C_STAT2, 8'h00, 0, 0, 0, 0, 0, 0, 1);
+		write_params(C_ALM1, 8'h5A, 0, 0, 0, 0, 0, 0, 1);
+		read_raw(8'h96);
+		check("the shared byte is the alarm 1 minute register", b0 === 8'h5A);
+
+		// ---- 6. a read snapshots the date ----
+		write_params(C_TIME, 8'h00, 8'h00, 8'h00, 0, 0, 0, 0, 3);
+		cmd_start(C_DATE, 1'b1);
 		rx_byte(b0);   // year
 		rx_byte(b1);   // month
 		rx_byte(b2);   // day
@@ -253,24 +367,34 @@ module tb_rtc;
 		check("a read keeps the snapshot across a rollover",
 		      b5 === 8'h00 && b6 === 8'h00);
 
-		// ---- 6. the host calendar ----
+		// ---- 7. the host calendar ----
 		// {weekday, year, month, day, hour, minute, second}, the layout the
 		// HPS sends in: 2024-02-29 23:58:07, a Thursday. One pulse is all it
 		// gets — the counters run from there, which is the whole contract.
 		rtc_host = {8'h04, 8'h24, 8'h02, 8'h29, 8'h23, 8'h58, 8'h07};
 		@(posedge clk); #1; rtc_load = 1;
 		@(posedge clk); #1; rtc_load = 0;
-		read_params(3'd2);
+		read_params(C_DATE);
 		check("the host calendar loads whole",
 		      b0 === 8'h24 && b1 === 8'h02 && b2 === 8'h29 && b3 === 3'd4 &&
-		      b4 === 8'h23 && b5 === 8'h58 && b6 === 8'h07);
+		      b4 === 8'h63 && b5 === 8'h58 && b6 === 8'h07);
 
 		tick(113);   // 23:58:07 -> midnight
-		read_params(3'd2);
+		read_params(C_DATE);
 		check("the loaded leap day rolls into March",
 		      b0 === 8'h24 && b1 === 8'h03 && b2 === 8'h01 && b3 === 3'd5);
 		check("and the loaded time is counted up to midnight",
 		      b4 === 8'h00 && b5 === 8'h00 && b6 === 8'h00);
+
+		// the same host hour in 12-hour mode: 23:00 -> 11h PM
+		write_params(C_STAT1, 8'h00, 0, 0, 0, 0, 0, 0, 1);
+		rtc_host = {8'h05, 8'h24, 8'h03, 8'h01, 8'h23, 8'h00, 8'h00};
+		@(posedge clk); #1; rtc_load = 1;
+		@(posedge clk); #1; rtc_load = 0;
+		read_params(C_DATE);
+		check("the host 23:00 loads as 11h PM in 12-hour mode",
+		      b4 === 8'h51 && b5 === 8'h00 && b6 === 8'h00);
+		write_params(C_STAT1, 8'h02, 0, 0, 0, 0, 0, 0, 1);
 
 		check("nothing drives /INT", irq === 1'b0);
 
