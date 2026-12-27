@@ -8208,7 +8208,7 @@ and D on). The rows `nds-save-s4` and `nds-save-s2` are in `fits.csv`.
 
 | fit | LABs | ALMs | regs | `emu` setup | TNS | hold | worst hold | `pll_hdmi` | rbf |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| both bank writes captured | 4,126 | 38,430 | 36,117 | -5.185 | -39,285.714 | +0.244 | +0.183 | +0.171 | 4,086,560 |
+| both bank writes captured, save families | 4,126 | 38,430 | 36,117 | -5.185 | -39,285.714 | +0.244 | +0.183 | +0.171 | 4,086,560 |
 | nds-save-s2 | 4,112 | 38,390 | 36,088 | -5.298 | -36,846.917 | +0.249 | +0.249 | +0.311 | 4,090,008 |
 
 Seed 4 uses 4,126 of 4,191 LABs (65 free), 38,430 ALMs, 36,117
@@ -8251,3 +8251,63 @@ drops 72; the ALM counts move by -1,759 and -1,773.
 The label `both bank writes captured` moves from the TSC2046 fix seed 4
 row to the save families seed 4 row. The TSC2046 fix row is `both bank
 writes captured, tsc`.
+
+### OSD save-type mapping (2026-12-26)
+
+The save-type mapping tree (fingerprint `93c8bed0e803`) adds
+`rtl/cart/save_type_map.sv` and wires the OSD row's option index into the
+internal chip code. Until now the 12-entry menu order was read as the
+internal code order, so most choices seeded the wrong part. Both save
+benches now drive the real OSD option indices, and `tb_save_probe` sweeps
+all 12 options through the mapping, chip and probe.
+
+Both fits ran from fresh scratch copies `nds-map-s4` and `nds-map-s2`
+(SEED 4 and SEED 2, TDS off, effort 8.0, `ALL` processors, retiming, P
+and D on). The rows `nds-map-s4` and `nds-map-s2` are in `fits.csv`.
+
+| fit | LABs | ALMs | regs | `emu` setup | TNS | hold | worst hold | `pll_hdmi` | rbf |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| both bank writes captured | 4,183 | 39,908 | 37,100 | -5.359 | -31,891.937 | +0.253 | +0.253 | +0.202 | 4,105,804 |
+| nds-map-s2 | 4,187 | 39,982 | 37,173 | -5.602 | -34,210.071 | +0.244 | +0.244 | +0.128 | 4,126,040 |
+
+Seed 4 uses 4,183 of 4,191 LABs (8 free), 39,908 ALMs, 37,100
+registers and a 4,105,804-byte rbf, in 1:02:44. Seed 2 uses 4,187 LABs
+(4 free), 39,982 ALMs, 37,173 registers and a 4,126,040-byte rbf, in
+0:55:39. Both keep 377 RAM blocks, 66 DSP blocks and 2,886,436 block
+memory bits.
+
+Setup slack per clock, in ns:
+
+| clock | save-type mapping, seed 4 | save-type mapping, seed 2 |
+|---|---:|---:|
+| `emu` | -5.359 | -5.602 |
+| `pll_hdmi` | +0.202 | +0.128 |
+| `h2f_user0_clk` | +2.980 | +4.078 |
+| `FPGA_CLK1_50` | +6.923 | +5.903 |
+| `FPGA_CLK2_50` | +9.132 | +11.081 |
+| `pll_audio` | +15.099 | +15.079 |
+| `FPGA_CLK3_50` | +18.482 | +18.009 |
+
+Hold slack per clock, in ns:
+
+| clock | save-type mapping, seed 4 | save-type mapping, seed 2 |
+|---|---:|---:|
+| `emu` | +0.253 | +0.244 |
+| `pll_hdmi` | +0.259 | +0.256 |
+| `pll_audio` | +0.263 | +0.260 |
+| `FPGA_CLK1_50` | +0.276 | +0.343 |
+| `FPGA_CLK2_50` | +0.325 | +0.348 |
+| `h2f_user0_clk` | +0.396 | +0.388 |
+| `FPGA_CLK3_50` | +0.469 | +0.513 |
+
+Both seeds close `pll_hdmi`: seed 4 at +0.202 ns and seed 2 at +0.128
+ns. `emu` setup is red at both (-5.359 and -5.602). Hold passes at all
+clocks; the worst hold is +0.253 ns on `emu` at seed 4 and +0.244 ns on
+`emu` at seed 2. Against the save families tree `674d21193271` (4,126
+LABs at seed 4, 4,112 at seed 2), seed 4 grows by 57 LABs and seed 2 by
+75; the ALM counts move by +1,478 and +1,592. The fit is much fuller:
+8 free LABs at seed 4 and 4 at seed 2, against 65 and 79 before.
+
+The label `both bank writes captured` moves from the save families seed
+4 row to the save-type mapping seed 4 row. The save families row is
+`both bank writes captured, save families`.
