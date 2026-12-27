@@ -980,9 +980,11 @@ does:
   chip the slot describes — EEPROM 0.5K (M95040), 8K (M95640), 512K
   (M95512) and 128K, FRAM 8K and 32K (FM25L256), FLASH 256K (M45PE20),
   512K (45PE40V6), 1M (45PE80V6) and 8M (MX25L6445E), plus the NAND
-  record that is not SPI backup memory — and `rtl/cart/save_probe.sv`
-  walks the sequence a real M4 would: the RDSR top nibble picks the 0.5K
-  part, the RDID capacity byte picks the FLASH size, a 16-bit signature
+  record that is not SPI backup memory. These are the OSD row's names:
+  its `EEPROM 512K` is the 512 Kbit M95512 (64 KB), while `EEPROM 128K`
+  is 128 KB. `rtl/cart/save_probe.sv` walks the sequence a real M4 would:
+  the RDSR top nibble picks the 0.5K part, the RDID capacity byte picks the
+  FLASH size, a 16-bit signature
   read-back separates the 24-bit 128K part from the 16-bit EEPROM/FRAM
   families, address mirrors pick 8K from 32K from 64K, and the WIP bit
   tells EEPROM from FRAM. The answer, not the OSD row, is what the menu
@@ -2792,10 +2794,11 @@ vvp /tmp/tb_menu
 
 # 22. save probe — the RDSR/RDID/RD path of GBATEK against the emulated
 #     chip, once per modelled part: the 0.5K EEPROM by its F0h status,
-#     FLASH 256K/512K/1M/8M by the RDID capacity byte, EEPROM 64K/8K and
-#     FRAM 8K/32K by the address mirrors and the WIP bit, the 128K EEPROM
-#     by the 16/24-bit read-back split, a NAND or empty record by open
-#     bus, and all 12 OSD save-type option indices through save_type_map
+#     FLASH 256K/512K/1M/8M by the RDID capacity byte, EEPROM 512K
+#     (64 KB)/8K and FRAM 8K/32K by the address mirrors and the WIP bit,
+#     the 128K EEPROM by the 16/24-bit read-back split, a NAND or empty
+#     record by open bus, and all 12 OSD save-type option indices through
+#     save_type_map
 iverilog -g2012 -o /tmp/tb_probe tb/tb_save_probe.sv \
          rtl/cart/save_spi.sv rtl/cart/save_probe.sv rtl/cart/save_type_map.sv
 vvp /tmp/tb_probe
