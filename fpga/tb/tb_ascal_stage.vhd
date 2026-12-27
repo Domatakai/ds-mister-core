@@ -16,7 +16,8 @@
 -- one *enabled* clock rather than one clock.
 --
 -- Generics select the interpolator (VMODE), a flat polyphase coefficient
--- load (POLY), the output line-buffer depth (OHRES), the framebuffer height
+-- load (POLY), a non-flat horizontal adaptive kernel (ADAPTIVE, needs POLY),
+-- the output line-buffer depth (OHRES), the framebuffer height
 -- (FB_H), the output geometry and trace window, and whether the frame-buffer
 -- stub holds read commands (STALL_EVERY/STALL_LEN). One bench therefore
 -- covers the upscale, the shrink, the 2048-deep line buffers at 1920 and
@@ -52,6 +53,8 @@ entity tb_ascal_stage is
                                          -- 2 sharp bilinear, 3 bicubic,
                                          -- 4 polyphase
         POLY        : boolean := false;  -- load the coefficient RAM
+        ADAPTIVE    : boolean := false;  -- also load a non-flat horizontal
+                                         -- adaptive kernel (needs POLY)
         STALL_EVERY : natural := 0;      -- hold every Nth read this long
         STALL_LEN   : natural := 3;
         OHRES       : natural := 4096;   -- output line-buffer depth
@@ -218,6 +221,10 @@ architecture sim of tb_ascal_stage is
 
 begin
 
+    assert not ADAPTIVE or POLY
+        report "tb_ascal_stage: ADAPTIVE needs POLY"
+        severity failure;
+
     clk <= not clk after CLK_PERIOD / 2;
 
     -- one input pixel every clock, at 1:1 with the output clock
@@ -226,9 +233,12 @@ begin
 
     ----------------------------------------------------------------------------
     -- polyphase coefficients: a flat Q8 kernel, 64 per tap, so the four taps sum
-    -- to 256 and the interpolator reproduces its input. Without a load the RAM
-    -- is all zeros and the polyphase path can only ever output black -- which
-    -- is why this bench drove no coefficients until now.
+    -- to 256 and the interpolator reproduces its input. ADAPTIVE also loads a
+    -- non-flat horizontal adaptive kernel (16, 48, 80, 112, also summing to
+    -- 256), so the luminance select changes the picture and a wrong split is
+    -- visible. Without a load the RAM is all zeros and the polyphase path can
+    -- only ever output black -- which is why this bench drove no coefficients
+    -- until now.
     ----------------------------------------------------------------------------
     poly_load : process
         variable a : unsigned(11 downto 0);
@@ -251,6 +261,18 @@ begin
                     end loop;
                 end loop;
             end loop;
+            if ADAPTIVE then
+                -- horizontal adaptive kernel: 16, 48, 80, 112 (sum 256)
+                for ph in 0 to 255 loop
+                    for tap in 0 to 3 loop
+                        poly_dw <= to_unsigned(16 + tap * 32, 10);
+                        a := to_unsigned(1, 1) & to_unsigned(0, 1) &
+                             to_unsigned(ph, 8) & to_unsigned(tap, 2);
+                        poly_a <= a;
+                        wait for CLK_PERIOD;
+                    end loop;
+                end loop;
+            end if;
             poly_wr <= '0';
         end if;
         wait;
@@ -322,7 +344,7 @@ begin
             BYTESWAP  => true,
             PALETTE   => true,
             PALETTE2  => false,
-            ADAPTIVE  => false,
+            ADAPTIVE  => ADAPTIVE,
             FRAC      => 8,
             OHRES     => OHRES,
             IHRES     => 2048,

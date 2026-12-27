@@ -1159,6 +1159,16 @@ ARCHITECTURE rtl OF ascal IS
 	END FUNCTION;
 
 
+	FUNCTION poly_max2(a,b : unsigned(7 DOWNTO 0)) RETURN unsigned IS
+	BEGIN
+		IF a >= b THEN RETURN a; ELSE RETURN b; END IF;
+	END FUNCTION;
+
+	FUNCTION poly_lum_rg(p : type_pix) RETURN unsigned IS
+	BEGIN
+		RETURN poly_max2(p.r, p.g);
+	END FUNCTION;
+
 	FUNCTION poly_lum(p : type_pix) RETURN unsigned IS
 		VARIABLE v : UNSIGNED(7 DOWNTO 0);
 		VARIABLE r_ge_g, r_ge_b, g_ge_b : boolean;
@@ -2428,6 +2438,7 @@ BEGIN
 	-- Fetch polyphase coefficients
 	PolyFetch:PROCESS (o_clk) IS
 		VARIABLE hfrac3_v, vfrac_v : unsigned(FRAC-1 DOWNTO 0);
+		VARIABLE hb_v : unsigned(7 DOWNTO 0);
 	BEGIN
 		IF rising_edge(o_clk) THEN
 			hfrac3_v:=o_hfrac(3)(11 DOWNTO 12-FRAC);
@@ -2454,7 +2465,12 @@ BEGIN
 				o_poly_lum<=o_v_lum_q;
 				o_a_poly_addr<=o_v_poly_addr;
 			ELSIF o_h_poly_use_adaptive='1' THEN
-				o_poly_lum<=o_h_lum_q;
+				IF o_hfrac(3)(o_hfrac(3)'left)='0' THEN
+					hb_v:=o_hpixq(2)(1).b;
+				ELSE
+					hb_v:=o_hpixq(2)(2).b;
+				END IF;
+				o_poly_lum<=poly_max2(o_h_lum_q,hb_v);
 				o_a_poly_addr<=to_integer(hfrac3_v);
 			END IF;
 
@@ -2727,9 +2743,9 @@ BEGIN
 			-- POLYPHASE -----------------------------------------
 			-- C2
 			IF o_hfrac(2)(o_hfrac(2)'left)='0' THEN
-				o_h_lum_q<=poly_lum(o_hpix2);
+				o_h_lum_q<=poly_lum_rg(o_hpix2);
 			ELSE
-				o_h_lum_q<=poly_lum(o_hpix1);
+				o_h_lum_q<=poly_lum_rg(o_hpix1);
 			END IF;
 
 			-- C3-C8 in PolyFetch

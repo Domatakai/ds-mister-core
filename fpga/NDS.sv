@@ -254,6 +254,7 @@ wire  [12:0] sd_buff_addr;
 wire         sd_buff_wr;
 wire   [0:0] sd_ack;
 wire   [0:0] img_mounted;
+wire         img_readonly;
 wire  [63:0] img_size;
 wire  [31:0] sd_lba [0:0];
 wire   [5:0] sd_blk_cnt [0:0];
@@ -350,6 +351,7 @@ hps_io #(.CONF_STR(CONF_STR), .WIDE(1), .VDNUM(1)) hps_io
 	.sd_buff_din(sd_buff_din),
 	.sd_ack(sd_ack),
 	.img_mounted(img_mounted),
+	.img_readonly(img_readonly),
 	.img_size(img_size),
 
 	// status/info are not used by this core
@@ -1066,6 +1068,7 @@ cart_slot cart_slot (
 	.ioctl_index(ioctl_index),
 	.save_action(save_action_p),
 	.img_mounted(img_mounted[0]),
+	.img_readonly(img_readonly),
 	.img_size(img_size),
 	.sd_ack(sd_ack[0]),
 	.sd_rd(sd_rd[0]),

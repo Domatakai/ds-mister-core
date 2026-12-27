@@ -22,7 +22,8 @@
 // The mounted image and its ready state survive a core reset (Main does not
 // remount it); a reset during a load restarts the copy from sector 0. While
 // a save request is offered, the buffer output is primed on word 0 so the
-// host cannot read a stale first word.
+// host cannot read a stale first word. A read-only mounted image still loads,
+// but it refuses every save request until a writable image is mounted.
 //============================================================================
 module save_file (
 	input             clk,
@@ -37,6 +38,7 @@ module save_file (
 
 	// SD save image (slot 0)
 	input             img_mounted,
+	input             img_readonly,
 	input      [63:0] img_size,
 	input             sd_ack,
 	output reg        sd_rd = 1'b0,
@@ -53,6 +55,7 @@ module save_file (
 	input             load_go,    // one-cycle: load the mounted image
 	output            load_req,   // mounted image has sectors to load
 	output            ready,      // image mounted and load finished
+	output reg        img_ro = 1'b0, // mounted image is read-only
 	output            busy,       // a file job is running
 	output            mem_own,    // engine owns the chip memory now
 
@@ -227,7 +230,7 @@ module save_file (
 					sec          <= 7'd0;
 					waitc        <= 3'd0;
 					jstate       <= J_LSET;
-				end else if (save_go) begin
+				end else if (save_go && !img_ro) begin
 					sec          <= 7'd0;
 					widx         <= 8'd0;
 					rf           <= 2'd0;
@@ -348,6 +351,7 @@ module save_file (
 		// A mount pulse is accepted even while reset is held: Main can
 		// mount the save image before the core leaves reset.
 		if (img_mount_p) begin
+			img_ro   <= img_readonly;
 			img_secs <= mnt_secs;
 			if (mnt_secs == 9'd0) begin
 				img_ready    <= 1'b1;

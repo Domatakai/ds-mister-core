@@ -92,6 +92,7 @@ module cart_slot (
 	// says the active slot has a probed save chip and a loaded image, and
 	// the cart is idle, so the OSD action can save now.
 	input             img_mounted,
+	input             img_readonly,
 	input      [63:0] img_size,
 	input             sd_ack,
 	output            sd_rd,
@@ -209,7 +210,7 @@ wire        need_probe = valid[pslot] && (!det_w[4] || psd_w != seed_w);
 // engine fills a save sector it owns that port; while it touches the
 // memory (load copy or save fill) the chip is held in reset. Probe, erase
 // and a new save action wait until the engine is idle.
-wire sav_busy, sav_mem_own, sav_img_ready, sav_load_req;
+wire sav_busy, sav_mem_own, sav_img_ready, sav_load_req, sav_img_ro;
 wire sav_load_go, sav_save_go;
 wire chip_reset = reset || slot_clear || sav_mem_own;
 
@@ -361,13 +362,14 @@ end
 // active slot, its save image is mounted and loaded, and the cart is idle.
 // The image belongs to the most recent F1 download (wr_slot); the boot menu
 // can boot another slot without Main knowing, so block Save when boot_slot
-// differs or the save would go into the other game's file.
+// differs or the save would go into the other game's file. A read-only
+// image still loads, but Save must stay blocked.
 // The load starts when a mounted image has sectors waiting and the chip,
 // probe and download path are all free.
 wire sav_slot_ok = (boot_slot == wr_slot);
 assign save_ready  = !reset && !slot_clear && det_boot[4] && erase_ok &&
-                     sav_slot_ok && sav_img_ready && !sav_busy && !probing &&
-                     !er_own && !rom_dl && !ioctl_download;
+                     sav_slot_ok && sav_img_ready && !sav_img_ro &&
+                     !sav_busy && !probing && !er_own && !rom_dl && !ioctl_download;
 assign sav_save_go = save_action && save_ready;
 assign sav_load_go = sav_load_req && !sav_busy && !probing && !er_own &&
                      !rom_dl && !ioctl_download;
@@ -394,13 +396,14 @@ save_file u_save_file (
 	.ioctl_download(ioctl_download), .ioctl_addr(ioctl_addr),
 	.ioctl_dout(ioctl_dout), .ioctl_wr(ioctl_wr),
 	.ioctl_file_ext(ioctl_file_ext),
-	.img_mounted(img_mounted), .img_size(img_size), .sd_ack(sd_ack),
+	.img_mounted(img_mounted), .img_readonly(img_readonly),
+	.img_size(img_size), .sd_ack(sd_ack),
 	.sd_rd(sd_rd), .sd_wr(sd_wr), .sd_lba(sd_lba),
 	.sd_blk_cnt(sd_blk_cnt), .sd_buff_addr(sd_buff_addr),
 	.sd_buff_dout(sd_buff_dout), .sd_buff_wr(sd_buff_wr),
 	.sd_buff_din(sd_buff_din),
 	.save_go(sav_save_go), .load_go(sav_load_go),
-	.load_req(sav_load_req), .ready(sav_img_ready),
+	.load_req(sav_load_req), .ready(sav_img_ready), .img_ro(sav_img_ro),
 	.busy(sav_busy), .mem_own(sav_mem_own),
 	.up_en(sav_up_en), .up_addr(sav_up_addr), .up_data(sav_up_data),
 	.ld_we(sav_ld_we), .ld_addr(sav_ld_addr), .ld_byte(sav_ld_byte)

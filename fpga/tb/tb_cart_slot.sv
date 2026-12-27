@@ -32,6 +32,7 @@ reg [15:0] ioctl_index = 1;
 reg [31:0] ioctl_file_ext = 32'hFFFF_FFFF;
 reg save_action = 0;
 reg img_mounted = 0;
+reg img_readonly = 0;
 reg [63:0] img_size = 0;
 reg sd_ack = 0;
 reg [12:0] sd_buff_addr = 0;
@@ -104,7 +105,8 @@ cart_slot dut (
 	.win_valid(win_valid), .win_data(win_data),
 	.erase_save(erase_save), .save_type(save_type),
 	.save_action(save_action),
-	.img_mounted(img_mounted), .img_size(img_size), .sd_ack(sd_ack),
+	.img_mounted(img_mounted), .img_readonly(img_readonly),
+	.img_size(img_size), .sd_ack(sd_ack),
 	.sd_rd(sd_rd), .sd_wr(sd_wr), .sd_lba(sd_lba),
 	.sd_blk_cnt(sd_blk_cnt), .sd_buff_addr(sd_buff_addr),
 	.sd_buff_dout(sd_buff_dout), .sd_buff_wr(sd_buff_wr),
@@ -196,10 +198,12 @@ endtask
 // only handshakes (the data path is checked in tb_save_file).
 task mount_test_image;
 	input [63:0] size;
+	input        ro;
 	begin
 		@(negedge clk);
-		img_size    = size;
-		img_mounted = 1'b1;
+		img_size     = size;
+		img_readonly = ro;
+		img_mounted  = 1'b1;
 		@(negedge clk);
 		img_mounted = 1'b0;
 		@(negedge clk);
@@ -482,7 +486,7 @@ initial begin
 	dut.u_chip.mem[16'h0102] = 8'hC3;
 	dut.u_chip.mem[16'h0103] = 8'hD4;
 	check("SAVE: no image -> save_ready low", save_ready === 1'b0);
-	mount_test_image(64'd0);       // blank save: ready at once, no load
+	mount_test_image(64'd0, 1'b0); // blank save: ready at once, no load
 	repeat (5) @(posedge clk);
 	check("SAVE: blank image -> save_ready high", save_ready === 1'b1);
 	// a core reset clears the probe verdicts, not the mounted image:
@@ -494,6 +498,25 @@ initial begin
 	wait_det(2'd0, 3'd3);
 	repeat (4) @(posedge clk);
 	check("SAVE: save_ready returns after a core reset", save_ready === 1'b1);
+	// a read-only image loads, but Save must stay blocked, also across reset
+	mount_test_image(64'd0, 1'b1);
+	repeat (5) @(posedge clk);
+	check("SAVE: read-only image blocks save_ready", save_ready === 1'b0);
+	@(negedge clk); save_action = 1'b1;
+	@(negedge clk); save_action = 1'b0;
+	repeat (4) @(posedge clk);
+	check("SAVE: read-only image ignores the OSD action",
+	      dut.sav_busy === 1'b0 && dut.sav_mem_own === 1'b0);
+	reset = 1'b1;
+	repeat (4) @(posedge clk);
+	reset = 1'b0;
+	repeat (4) @(posedge clk);
+	wait_det(2'd0, 3'd3);
+	repeat (4) @(posedge clk);
+	check("SAVE: read-only guard survives a core reset", save_ready === 1'b0);
+	mount_test_image(64'd0, 1'b0);
+	repeat (5) @(posedge clk);
+	check("SAVE: writable remount allows Save again", save_ready === 1'b1);
 	@(negedge clk); save_action = 1'b1;
 	@(negedge clk); save_action = 1'b0;
 	#1;
@@ -534,7 +557,7 @@ initial begin
 
 	// --- a mounted image loads on its own; the copy owns the memory
 	saw_mem_own = 1'b0;
-	mount_test_image(64'd512);
+	mount_test_image(64'd512, 1'b0);
 	begin : wait_load
 		integer k;
 		k = 0;

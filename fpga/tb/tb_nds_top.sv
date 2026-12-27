@@ -220,6 +220,7 @@ initial begin
 	force dut.ioctl_index = 16'd0;
 	force dut.ioctl_file_ext = 32'd0;
 	force dut.img_mounted = 1'd0;
+	force dut.img_readonly = 1'b0;
 	force dut.img_size = 64'd0;
 	force dut.sd_ack = 1'd0;
 	force dut.sd_buff_dout = 16'd0;

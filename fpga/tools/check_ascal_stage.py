@@ -81,10 +81,16 @@ than one, so "one enabled clock" is measured across a stall the stage sits
 through, not only across a single clock it skips. Two lengths in one run
 keep the guard from being tuned to a number.
 
+`--adaptive-lum` runs only the horizontal adaptive polyphase luminance check:
+with `ADAPTIVE => true` and a non-flat adaptive horizontal coefficient kernel,
+the tree's split-max logic must give the same trace as a reference copy with
+the old full-max luminance. A control with the pixel select swapped must give
+a different trace.
+
 Usage:  python tools/check_ascal_stage.py [--keep] [--ghdl PATH]
         [--modes plain|gapped] [--video nearest,bilinear] [--control]
         [--geometry up|down|wide1920|wide2048[,..]] [--full-frame]
-        [--stall] [--gap-len N[,M]]
+        [--stall] [--gap-len N[,M]] [--adaptive-lum]
 
 A single mux is the quick check: `--modes plain --video nearest` is 31 s.
 Shortening the trace saves almost nothing, because analyse and elaborate --
@@ -257,6 +263,24 @@ CONTROL = [("p_hs<=o_hsv(11);", "p_hs<=o_hsv(10);")]
 CONTROL_BORDER = [("o_pevh<=to_std_logic(o_hcpt>=o_hmin AND o_hcpt<=o_hmax);",
                    "o_pevh<=to_std_logic(o_hcpt>=o_hmin AND o_hcpt<o_hmax);")]
 
+# The old horizontal adaptive luminance used the full max(R,G,B) at C2. The
+# split keeps max(R,G) there and finishes with B in PolyFetch one clock later.
+OLD_LUM = [
+    ("o_h_lum_q<=poly_lum_rg(o_hpix2);",
+     "o_h_lum_q<=poly_lum(o_hpix2);"),
+    ("o_h_lum_q<=poly_lum_rg(o_hpix1);",
+     "o_h_lum_q<=poly_lum(o_hpix1);"),
+    ("o_poly_lum<=poly_max2(o_h_lum_q,hb_v);",
+     "o_poly_lum<=o_h_lum_q;"),
+]
+
+# Swap the two selected pixels' blue values: the split has to fail this.
+CONTROL_LUM = [
+    ("hb_v:=o_hpixq(2)(1).b;", "hb_v:=__SWAP_B;"),
+    ("hb_v:=o_hpixq(2)(2).b;", "hb_v:=o_hpixq(2)(1).b;"),
+    ("hb_v:=__SWAP_B;", "hb_v:=o_hpixq(2)(2).b;"),
+]
+
 
 def build(work, name, hunks=None, mutate=None):
     """Lay out one variant and return its ascal source path."""
@@ -421,6 +445,75 @@ def check(head, stage, expect, gapped, video="nearest"):
     return []
 
 
+def same_trace(reference, split, expect, label):
+    """The split trace must be identical to the old luminance trace."""
+    if len(reference) != expect:
+        return ["%s: reference traced %d ticks, the window is %d"
+                % (label, len(reference), expect)]
+    if len(split) != expect:
+        return ["%s: split traced %d ticks, the window is %d"
+                % (label, len(split), expect)]
+    payload = set(tuple(r) for r in reference)
+    if len(payload) < 50:
+        return ["%s: outputs barely move (%d distinct samples)"
+                % (label, len(payload))]
+    if not any(r[0] == "1" for r in reference):
+        return ["%s: o_de never asserts" % label]
+    if len(set(r[5] + r[6] + r[7] for r in reference)) < 20:
+        return ["%s: rgb is a constant" % label]
+    bad = 0
+    first = None
+    for i in range(expect):
+        if split[i] != reference[i]:
+            bad += 1
+            if first is None:
+                first = (i, reference[i], split[i])
+    if bad:
+        detail = ""
+        if first:
+            detail = ("\n  first at tick %d: old=%s split=%s"
+                      % (first[0], " ".join(first[1]), " ".join(first[2])))
+        return ["%s: %d of %d ticks differ from the old luminance trace"
+                % (label, bad, expect) + detail]
+    return []
+
+
+def adaptive_lum(work, ghdl):
+    """Check the split horizontal adaptive luminance against the old logic."""
+    problems = []
+    gens = {"POLY": "true", "ADAPTIVE": "true",
+            "TRACE_START": 14000, "TRACE_LEN": 2500}
+    old_src = build(work, "lum_old", mutate=OLD_LUM)
+    split_src = build(work, "lum_split")
+    control_src = build(work, "lum_control", mutate=CONTROL_LUM)
+    reference, _ = run(ghdl, work, "lum_old", old_src, False,
+                       vmode=4, gens=gens)
+    split, _ = run(ghdl, work, "lum_split", split_src, False,
+                   vmode=4, gens=gens)
+    control, _ = run(ghdl, work, "lum_control", control_src, False,
+                     vmode=4, gens=gens)
+    label = "poly adaptive luminance"
+    fails = same_trace(reference, split, 2500, label)
+    if fails:
+        problems.extend(fails)
+        say("FAIL %s" % label)
+    else:
+        say("ok   %s: old full-max logic matches "
+            "(%d ticks, %d distinct samples)"
+            % (label, len(split),
+               len(set(tuple(r) for r in split))))
+    diff = sum(1 for a, b in zip(reference, control) if a != b)
+    diff += abs(len(reference) - len(control))
+    if diff == 0:
+        problems.append("%s: swapped pixel select control was not rejected"
+                        % label)
+        say("FAIL control (adaptive luminance pixel select swapped)")
+    else:
+        say("ok   control (adaptive luminance pixel select swapped): "
+            "rejected (%d ticks differ)" % diff)
+    return problems
+
+
 def check_width(rows, width, label):
     """The wide trace must contain an exact-width active line.
 
@@ -509,6 +602,19 @@ def main():
     say("ghdl: %s" % ghdl)
     say("work: %s" % work)
     problems = []
+    if "--adaptive-lum" in sys.argv:
+        try:
+            problems = adaptive_lum(work, ghdl)
+        finally:
+            if not keep:
+                shutil.rmtree(work, ignore_errors=True)
+        if problems:
+            say("\ncheck_ascal_stage: FAIL")
+            for p in problems:
+                say("  " + p)
+            return 1
+        say("\ncheck_ascal_stage: PASS")
+        return 0
     try:
         hunks = stage_hunks()
         head_src = build(work, "head")

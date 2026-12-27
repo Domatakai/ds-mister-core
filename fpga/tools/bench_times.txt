@@ -76,9 +76,11 @@
    13.0  2026-12-06  vvp /tmp/tb_spu
     0.7  2026-12-06  vvp /tmp/tb_flash
     0.4  2026-12-06  vvp /tmp/tb_savefile
+   14.2  2026-12-27  vvp /tmp/tb_hps_io_sd
   140.2  2026-12-06  python tools/check_ascal_stage.py --modes plain --video nearest,bilinear,sharp,bicubic
    72.4  2026-12-06  python tools/check_ascal_stage.py --modes gapped --control
    57.1  2026-12-06  python tools/check_ascal_stage.py --modes plain --video poly --full-frame --stall
+   79.8  2026-12-27  python tools/check_ascal_stage.py --adaptive-lum
    54.5  2026-12-06  python tools/check_ascal_stage.py --modes plain --geometry down --full-frame --stall
   121.7  2026-12-06  python tools/check_ascal_stage.py --modes gapped --gap-len 2,3 --video nearest
   340.0  2026-12-25  python tools/check_ascal_stage.py --modes plain,gapped --geometry wide1920,wide2048 --stall

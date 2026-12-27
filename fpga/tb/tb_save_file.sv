@@ -15,6 +15,8 @@
 //   reset   the mounted image stays ready across a core reset, and a reset
 //           during a load restarts it from sector 0
 //   prime   word 0 is on sd_buff_din while sd_wr is high, before sd_ack
+//   readonly a read-only image still loads, but save_go is refused, and
+//           the flag survives reset until a writable remount
 //
 //   iverilog -g2012 -o /tmp/tb_savefile tb/tb_save_file.sv \
 //            rtl/cart/save_file.sv rtl/cart/save_spi.sv
@@ -37,6 +39,7 @@ reg         ioctl_wr = 0;
 reg  [31:0] ioctl_file_ext = 32'hFFFF_FFFF;
 
 reg         img_mounted = 0;
+reg         img_readonly = 0;
 reg  [63:0] img_size = 64'd0;
 reg         sd_ack = 0;
 reg  [12:0] sd_buff_addr = 0;
@@ -49,7 +52,7 @@ wire [15:0] sd_buff_din;
 
 reg         save_go = 0;
 reg         load_go = 0;
-wire        load_req, ready, busy, mem_own;
+wire        load_req, ready, busy, mem_own, img_ro;
 wire        ld_we;
 wire [15:0] ld_addr;
 wire  [7:0] ld_byte;
@@ -80,13 +83,15 @@ save_file u_file (
 	.ioctl_download(ioctl_download), .ioctl_addr(ioctl_addr),
 	.ioctl_dout(ioctl_dout), .ioctl_wr(ioctl_wr),
 	.ioctl_file_ext(ioctl_file_ext),
-	.img_mounted(img_mounted), .img_size(img_size), .sd_ack(sd_ack),
+	.img_mounted(img_mounted), .img_readonly(img_readonly),
+	.img_size(img_size), .sd_ack(sd_ack),
 	.sd_rd(sd_rd), .sd_wr(sd_wr), .sd_lba(sd_lba),
 	.sd_blk_cnt(sd_blk_cnt), .sd_buff_addr(sd_buff_addr),
 	.sd_buff_dout(sd_buff_dout), .sd_buff_wr(sd_buff_wr),
 	.sd_buff_din(sd_buff_din),
 	.save_go(save_go), .load_go(load_go),
-	.load_req(load_req), .ready(ready), .busy(busy), .mem_own(mem_own),
+	.load_req(load_req), .ready(ready), .img_ro(img_ro),
+	.busy(busy), .mem_own(mem_own),
 	.up_en(up_en), .up_addr(up_addr), .up_data(up_data),
 	.ld_we(ld_we), .ld_addr(ld_addr), .ld_byte(ld_byte)
 );
@@ -210,10 +215,12 @@ endfunction
 //------------------------------------------------------------------
 task mount_image;
 	input [63:0] size;
+	input        ro;
 	begin
 		@(negedge clk);
-		img_size    = size;
-		img_mounted = 1'b1;
+		img_size     = size;
+		img_readonly = ro;
+		img_mounted  = 1'b1;
 		@(negedge clk);
 		img_mounted = 1'b0;
 		@(negedge clk);
@@ -389,7 +396,7 @@ initial begin
 
 	// ---------------------------------------------------------- image load
 	// 600-byte save: sectors 0 and 1, the tail of sector 1 is FFh
-	mount_image(64'd600);
+	mount_image(64'd600, 1'b0);
 	@(negedge clk);
 	check("MOUNT: sectors to load raise load_req", load_req === 1'b1);
 	check("MOUNT: ready stays low until the load ends", ready === 1'b0);
@@ -442,7 +449,7 @@ initial begin
 	      sd_wr === 1'b0 && sd_rd === 1'b0);
 
 	// ---------------------------------------------------------- reset mid-load
-	mount_image(64'd600);
+	mount_image(64'd600, 1'b0);
 	@(negedge clk);
 	check("RESET: new mount asks for a load",
 	      load_req === 1'b1 && ready === 1'b0);
@@ -468,10 +475,43 @@ initial begin
 	      b0 === img_byte(0) && b3 === img_byte(599));
 
 	// ---------------------------------------------------------- blank image
-	mount_image(64'd0);
+	mount_image(64'd0, 1'b0);
 	repeat (4) @(negedge clk);
 	check("MOUNT: a blank save (size 0) is ready at once",
 	      ready === 1'b1 && load_req === 1'b0 && busy === 1'b0);
+
+	// ---------------------------------------------------------- read-only image
+	// A read-only mount still loads into the chip, but every save request is
+	// refused and the flag survives reset until a writable image is mounted.
+	mount_image(64'd600, 1'b1);
+	@(negedge clk);
+	check("RO: mount latches read-only and asks to load",
+	      img_ro === 1'b1 && ready === 1'b0 && load_req === 1'b1);
+	pulse_load_go;
+	#1;
+	host_load_sector(32'd0);
+	host_load_sector(32'd1);
+	wait_ready;
+	repeat (4) @(negedge clk);
+	rd1(16'd0, b0);
+	rd1(16'd599, b3);
+	check("RO: read-only image still loads into the chip",
+	      img_ro === 1'b1 && b0 === img_byte(0) && b3 === img_byte(599));
+	pulse_save_go;
+	@(negedge clk);
+	repeat (4) @(negedge clk);
+	check("RO: loaded read-only image refuses Save",
+	      busy === 1'b0 && sd_wr === 1'b0 && mem_own === 1'b0);
+	@(negedge clk); reset = 1'b1;
+	repeat (3) @(negedge clk);
+	reset = 1'b0;
+	repeat (4) @(negedge clk);
+	check("RO: read-only flag and ready survive reset",
+	      img_ro === 1'b1 && ready === 1'b1);
+	mount_image(64'd0, 1'b0);
+	repeat (4) @(negedge clk);
+	check("RO: writable remount clears the flag",
+	      img_ro === 1'b0 && ready === 1'b1);
 
 	if (errors == 0) $display("TB SAVE FILE PASS");
 	else             $display("TB SAVE FILE FAIL (%0d errors)", errors);

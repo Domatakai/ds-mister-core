@@ -1014,10 +1014,16 @@ does:
   the engine is idle. The mounted image and its ready state survive a core
   reset; a reset during a load restarts the copy from sector 0. **Save
   save data** is blocked while the boot menu is on a slot other than the
-  most recent F1 load, so a save cannot go into another game's file. The
-  chip backs only the first 64 KB of a part larger than that (EEPROM 128K
-  and the FLASH sizes), so a longer image loads its first 64 KB and the
-  rest is dropped.
+  most recent F1 load, so a save cannot go into another game's file. A
+  read-only mounted image still loads into the chip, but **Save save data**
+  is blocked until a writable image is mounted. `tb_hps_io_sd` drives the
+  real `cart_slot`, `save_file` and `save_spi` through a model of the
+  `hps_io` SD mailbox at the minimum legal block timing (3-clock 0x17 data
+  words and 2-clock 0x18 reads), checks every loaded sector byte, and
+  routes the read-only mount through `cart_slot` to its blocked Save
+  action. The chip backs only the first 64 KB of a part larger than that
+  (EEPROM 128K and the FLASH sizes), so a longer image loads its first
+  64 KB and the rest is dropped.
 - **The erase row uses the chip's real command path.** It takes the chip
   over briefly while the probe is idle: FLASH gets WREN then chip erase
   (60h) and waits for WIP; EEPROM and FRAM have no erase command, so WREN
@@ -1223,8 +1229,11 @@ fpga/
                           on its own crystal reference       [SIM-VERIFIED]
   tb/tb_cart_slot.sv      DDR3 download + capacity + four game slots,
                           save-type OSD index mapping, SD save-image
-                          load/save arbiter
+                          load/save arbiter, read-only Save guard
                                                           [SIM-VERIFIED]
+  tb/tb_hps_io_sd.sv      hps_io SD mailbox timing through cart_slot:
+                          3-clock 0x17 load, 2-clock 0x18 save, read-only
+                          path and guard                    [SIM-VERIFIED]
   tb/tb_boot_menu.sv      menu layout, bar, boot pulse, passthrough
                                                           [SIM-VERIFIED]
   tb/tb_replay_status.sv  the status strip's five states, digits, bar edges
@@ -2888,13 +2897,27 @@ vvp /tmp/tb_flash
 #      ready at once, Save save data writes all 128 sectors and every
 #      word matches, word 0 is on the buffer before sd_ack, the mounted
 #      image stays ready across a core reset, a reset during a load
-#      restarts it from sector 0, a .sav download fills the chip and
-#      another extension touches nothing, and a .sav longer than 64 KB
-#      is dropped rather than folded back
+#      restarts it from sector 0, a read-only image still loads but
+#      refuses Save and keeps that flag across reset, a .sav download
+#      fills the chip and another extension touches nothing, and a .sav
+#      longer than 64 KB is dropped rather than folded back
 iverilog -g2012 -o /tmp/tb_savefile tb/tb_save_file.sv \
          rtl/cart/save_file.sv rtl/cart/save_spi.sv
 vvp /tmp/tb_savefile
 # TB SAVE FILE PASS
+
+# 26d. hps_io SD save-image timing — Main's 0x16/0x17/0x18/0x1c/0x1d
+#      mailbox sequence through real cart_slot, save_file and save_spi:
+#      3-clock 0x17 data words (the b_wr write pipeline) and 2-clock 0x18
+#      read strobes (the registered sd_buff_din read), every loaded byte,
+#      all 128 save sectors, and a 0x1c read-only mount that still loads
+#      through cart_slot but keeps save_ready low and ignores Save
+iverilog -g2012 -o /tmp/tb_hps_io_sd tb/tb_hps_io_sd.sv \
+         rtl/cart/cart_slot.sv rtl/cart/save_file.sv \
+         rtl/cart/save_spi.sv rtl/cart/save_probe.sv \
+         rtl/cart/save_type_map.sv
+vvp /tmp/tb_hps_io_sd
+# TB HPS IO SD PASS
 
 # 27. whole-top elaboration lint (Verilator 5+) against the REAL
 #     framework in sys/ — core + framework, warning classes disabled
@@ -2937,6 +2960,12 @@ python tools/check_ascal_stage.py --modes gapped --control
 #     both and the stage still has to be exactly one enabled clock behind
 python tools/check_ascal_stage.py --modes plain --video poly \
            --full-frame --stall
+
+# 24b. horizontal adaptive polyphase luminance (GHDL) — with ADAPTIVE=>true
+#      and a non-flat adaptive horizontal kernel, the tree's split max must
+#      match the old full-max luminance trace exactly, and a control with
+#      the pixel select swapped must be rejected
+python tools/check_ascal_stage.py --adaptive-lum
 
 # 25. the same, shrinking: a 96x48 frame into an 80x40 window, where o_vdown
 #     forces the nearest mux and the copy has to reduce instead of extend
@@ -3059,7 +3088,7 @@ the check is
 
     stage[i+1] == head[i]      all 2000 traced ticks, all eight fields
 
-`run_benches.py` takes it as six steps, and this is also how to run it by
+`run_benches.py` takes it as seven steps, and this is also how to run it by
 hand:
 
     python tools/check_ascal_stage.py --modes plain \
@@ -3067,6 +3096,7 @@ hand:
     python tools/check_ascal_stage.py --modes gapped --control
     python tools/check_ascal_stage.py --modes plain --video poly \
            --full-frame --stall
+    python tools/check_ascal_stage.py --adaptive-lum
     python tools/check_ascal_stage.py --modes plain --geometry down \
            --full-frame --stall
     python tools/check_ascal_stage.py --modes gapped --gap-len 2,3 \
@@ -3121,6 +3151,12 @@ the copy boundary is inside the window) and refuses a frame-buffer command in
 ascal's back-pressure untested. The tool fails a stalled run when no command
 was actually refused, so "stalled" is a checked fact and not a flag that did
 nothing.
+
+The adaptive luminance step enables `ADAPTIVE => true` and loads a non-flat
+horizontal kernel (16, 48, 80 and 112 per tap, also summing to 256) beside
+the flat base kernel. It compares the tree's split maximum with a reference
+copy that uses the old full maximum over 2,500 ticks, and requires a control
+with the pixel select swapped to differ.
 
 Getting that right took two corrections, both worth keeping in the record.
 The first stall model held every Nth read from a register, one clock late:

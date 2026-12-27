@@ -8388,7 +8388,7 @@ and D on). The rows `nds-fix-s4` and `nds-fix-s2` are in `fits.csv`.
 
 | fit | LABs | ALMs | regs | `emu` setup | TNS | hold | worst hold | `pll_hdmi` | rbf |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| both bank writes captured | 4,161 | 38,975 | 37,103 | -5.010 | -35,807.583 | +0.251 | +0.239 | +0.232 | 4,108,824 |
+| both bank writes captured, write-back fix | 4,161 | 38,975 | 37,103 | -5.010 | -35,807.583 | +0.251 | +0.239 | +0.232 | 4,108,824 |
 | nds-fix-s2 | 4,138 | 38,928 | 37,076 | -5.094 | -33,682.628 | +0.240 | +0.209 | +0.455 | 4,105,876 |
 
 Seed 4 uses 4,161 of 4,191 LABs (30 free), 38,975 ALMs, 37,103
@@ -8429,5 +8429,133 @@ clocks; the worst hold is +0.239 ns on `FPGA_CLK2_50` at seed 4 and
 ALMs; seed 2 drops 24 LABs and 274 ALMs.
 
 The label `both bank writes captured` moves from the SD save-image
-seed 4 row to this write-back fix seed 4 row. The SD save-image row is
-`both bank writes captured, SD save image`.
+seed 4 row to the write-back fix seed 4 row. The SD save-image row is
+`both bank writes captured, SD save image`; the write-back row keeps the
+write-back fix label below when the read-only guard takes the label.
+
+### Read-only save guard and hps_io timing bench (2026-12-27)
+
+The read-only guard tree (fingerprint `d8aa4442ae73`) latches
+`img_readonly` with the mount pulse in `save_file`, so a read-only mounted
+image still loads into the chip but refuses `save_go`; `cart_slot` also
+blocks `save_ready` while the flag is set. The flag survives a core reset
+and clears on a writable remount. A new bench, `tb_hps_io_sd`, copies the
+`hps_io` SD mailbox decode and its 3-cycle `b_wr` write pipeline, the
+registered `sd_buff_din` read, and `sys_top`'s GPIO synchronizer and
+acknowledge handshake to exercise the 0x17 load and 0x18 save paths with
+the real `save_file` and `save_spi`.
+
+Both fits ran from fresh scratch copies `nds-ro-s4` and `nds-ro-s2`
+(SEED 4 and SEED 2, TDS off, effort 8.0, `ALL` processors, retiming, P
+and D on). The rows `nds-ro-s4` and `nds-ro-s2` are in `fits.csv`.
+
+| fit | LABs | ALMs | regs | `emu` setup | TNS | hold | worst hold | `pll_hdmi` | rbf |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| both bank writes captured, read-only guard | 4,139 | 39,019 | 37,277 | -5.109 | -34,593.620 | +0.252 | +0.160 | -0.165 | 4,134,220 |
+| nds-ro-s2 | 4,135 | 39,068 | 37,240 | -5.323 | -32,370.615 | +0.250 | +0.250 | +0.081 | 4,091,968 |
+
+Seed 4 uses 4,139 of 4,191 LABs (52 free), 39,019 ALMs, 37,277
+registers and a 4,134,220-byte rbf, in 1:14:26. Seed 2 uses 4,135 LABs
+(56 free), 39,068 ALMs, 37,240 registers and a 4,091,968-byte rbf, in
+1:14:28. Both keep 378 RAM blocks, 66 DSP blocks and 2,890,532 block
+memory bits.
+
+Setup slack per clock, in ns:
+
+| clock | read-only guard, seed 4 | read-only guard, seed 2 |
+|---|---:|---:|
+| `emu` | -5.109 | -5.323 |
+| `pll_hdmi` | -0.165 | +0.081 |
+| `h2f_user0_clk` | +2.483 | +3.613 |
+| `FPGA_CLK1_50` | +7.758 | +7.579 |
+| `FPGA_CLK2_50` | +9.505 | +11.647 |
+| `pll_audio` | +13.932 | +14.466 |
+| `FPGA_CLK3_50` | +18.815 | +18.458 |
+
+Hold slack per clock, in ns:
+
+| clock | read-only guard, seed 4 | read-only guard, seed 2 |
+|---|---:|---:|
+| `emu` | +0.252 | +0.250 |
+| `pll_hdmi` | +0.160 | +0.256 |
+| `pll_audio` | +0.271 | +0.266 |
+| `FPGA_CLK1_50` | +0.279 | +0.304 |
+| `FPGA_CLK2_50` | +0.276 | +0.356 |
+| `h2f_user0_clk` | +0.415 | +0.409 |
+| `FPGA_CLK3_50` | +0.490 | +0.499 |
+
+Seed 4 leaves `pll_hdmi` red at -0.165 ns; seed 2 closes it at +0.081
+ns, so the seed confirmation is red and the gate records the standing
+exception. `emu` setup is red at both (-5.109 and -5.323). Hold passes at
+all clocks; the worst hold is +0.160 ns on `pll_hdmi` at seed 4 and
++0.250 ns on `emu` at seed 2. Against the write-back fix tree
+`34158831125e` (4,161 LABs at seed 4, 4,138 at seed 2), seed 4 drops 22
+LABs and adds 44 ALMs; seed 2 drops 3 LABs and adds 140 ALMs. The label
+`both bank writes captured` moves from the write-back fix row to this
+read-only guard seed 4 row; it moves again to the split-luminance row
+below, and this row is `both bank writes captured, read-only guard`.
+
+### Split horizontal luminance (2026-12-27)
+
+The split-luminance tree (fingerprint `ecf9029839e8`) keeps the read-only
+save guard and changes how `ascal` computes the horizontal polyphase
+luminance with `ADAPTIVE => true`. `o_h_lum_q` now stores `max(r,g)` of
+the selected pixel at C2; `PolyFetch` finishes
+`max(o_h_lum_q, selected_b_from_o_hpixq(2))` into the existing
+`o_poly_lum`, and the select uses `o_hfrac(3)(left)` at the next stage.
+The change adds no flops. A first attempt retimed `o_hpix_sel` through a
+24-bit register; it added about 46 LABs and failed both seeds, so it was
+reverted and removed from the ledger.
+
+Both fits ran from fresh scratch copies `nds-lum-s4` and `nds-lum2-s2`
+(SEED 4 and SEED 2, TDS off, effort 8.0, `ALL` processors, retiming, P
+and D on). The rows `nds-lum-s4` and `nds-lum2-s2` are in `fits.csv`.
+
+| fit | LABs | ALMs | regs | `emu` setup | TNS | hold | worst hold | `pll_hdmi` | rbf |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| both bank writes captured | 4,191 | 40,350 | 37,675 | -5.271 | -35,270.626 | +0.247 | +0.247 | +0.171 | 4,082,684 |
+| nds-lum-s2 | 4,191 | 40,425 | 37,735 | -4.954 | -33,828.799 | +0.247 | +0.247 | +0.365 | 4,194,344 |
+
+Seed 4 uses 4,191 of 4,191 LABs (0 free), 40,350 ALMs, 37,675
+registers and a 4,082,684-byte rbf, in 1:09:40. Seed 2 uses 4,191 LABs
+(0 free), 40,425 ALMs, 37,735 registers and a 4,194,344-byte rbf, in
+1:16:29. Both keep 378 RAM blocks, 66 DSP blocks and 2,890,532 block
+memory bits.
+
+Setup slack per clock, in ns:
+
+| clock | split luminance, seed 4 | split luminance, seed 2 |
+|---|---:|---:|
+| `emu` | -5.271 | -4.954 |
+| `pll_hdmi` | +0.171 | +0.365 |
+| `h2f_user0_clk` | +3.271 | +3.094 |
+| `FPGA_CLK1_50` | +6.184 | +6.425 |
+| `FPGA_CLK2_50` | +10.128 | +8.810 |
+| `pll_audio` | +14.427 | +14.471 |
+| `FPGA_CLK3_50` | +17.616 | +16.305 |
+
+Hold slack per clock, in ns:
+
+| clock | split luminance, seed 4 | split luminance, seed 2 |
+|---|---:|---:|
+| `emu` | +0.247 | +0.247 |
+| `pll_hdmi` | +0.257 | +0.249 |
+| `pll_audio` | +0.277 | +0.255 |
+| `FPGA_CLK1_50` | +0.307 | +0.334 |
+| `FPGA_CLK2_50` | +0.352 | +0.398 |
+| `h2f_user0_clk` | +0.417 | +0.379 |
+| `FPGA_CLK3_50` | +0.609 | +0.534 |
+
+Both seeds close `pll_hdmi`: seed 4 at +0.171 ns and seed 2 at +0.365
+ns, so the seed confirmation is green. `emu` setup is red at both
+(-5.271 and -4.954). Hold passes at all clocks; the worst hold is
++0.247 ns on `emu` at both seeds. Against the read-only guard tree
+`d8aa4442ae73` (4,139 LABs at seed 4, 4,135 at seed 2), both seeds fill
+the device at 4,191 LABs: seed 4 grows by 52 LABs and seed 2 by 56,
+and the ALM counts move by +1,331 and +1,357. The worst `pll_hdmi` path
+at seed 4 runs from a shift-taps `ram_block5a0` block to
+`osd:hdmi_osd|osd_en[1]`, with 0 failing endpoints in 100 paths; seed
+2 runs from `osd:hdmi_osd|osd_de[2]` to `osd:hdmi_osd|osd_mux`, also 0
+failing endpoints in 100 paths. The label `both bank writes captured`
+moves from the read-only guard seed 4 row to this split-luminance seed
+4 row.
