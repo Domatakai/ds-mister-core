@@ -990,6 +990,8 @@ does:
   `F512`, `F1M`, `F8M`, `FR8K`, `FRAM`, `NAND` (blank for none).
   The row still *seeds* the cart: it says which game is being loaded, so
   the probe has a part to interrogate, and it edits the active slot's game.
+  `rtl/cart/save_type_map.sv` translates the row's option index into the
+  internal part code, so each choice seeds the part that its label names.
   Two consequences are drawn rather than hidden: `AUTO` (no part) shows
   nothing, and a `NAND` record shows nothing either, because NAND cartridges
   answer the SPI backup commands with open bus (FFh) — the column reports
@@ -1014,8 +1016,9 @@ does:
   plus WR (02h) of `FFh` writes the capacity, page by page with WIP waits
   for EEPROM and one streaming transaction for FRAM. The 0.5K EEPROM uses
   its 8+1-bit commands (02h low half, 0Ah high half) and the 128K EEPROM
-  its 24-bit address. `tb_cart_slot` checks the FLASH window erase, the
-  EEPROM 0.5K/8K/128K windows and the FRAM 8K/32K streams.
+  its 24-bit address. `tb_cart_slot` drives OSD option indices through
+  `save_type_map` and checks the FLASH window erase, the EEPROM
+  0.5K/8K/128K windows and the FRAM 8K/32K streams.
 - **A download fills the lowest empty slot**, or overwrites in rotation
   once all four are full, and the new game boots straight away as before.
 - **The slot list survives a core reset** (it is in the cart, not in the
@@ -1210,7 +1213,8 @@ fpga/
                           count per enable (both CPU's sets), the prescaler
                           divides those, and the RTC's second divider stays
                           on its own crystal reference       [SIM-VERIFIED]
-  tb/tb_cart_slot.sv      DDR3 download + capacity + four game slots
+  tb/tb_cart_slot.sv      DDR3 download + capacity + four game slots,
+                          save-type OSD index mapping
                                                           [SIM-VERIFIED]
   tb/tb_boot_menu.sv      menu layout, bar, boot pulse, passthrough
                                                           [SIM-VERIFIED]
@@ -2549,7 +2553,7 @@ vvp /tmp/tb_ddrb
 #     Clear game slots
 iverilog -g2012 -o /tmp/tb_cart tb/tb_cart_slot.sv \
          rtl/cart/cart_slot.sv rtl/cart/save_spi.sv rtl/cart/save_probe.sv \
-         rtl/cart/save_file.sv
+         rtl/cart/save_file.sv rtl/cart/save_type_map.sv
 vvp /tmp/tb_cart
 # tb_cart_slot: PASS
 
@@ -2790,10 +2794,10 @@ vvp /tmp/tb_menu
 #     chip, once per modelled part: the 0.5K EEPROM by its F0h status,
 #     FLASH 256K/512K/1M/8M by the RDID capacity byte, EEPROM 64K/8K and
 #     FRAM 8K/32K by the address mirrors and the WIP bit, the 128K EEPROM
-#     by the 16/24-bit read-back split, and a NAND or empty record by open
-#     bus
+#     by the 16/24-bit read-back split, a NAND or empty record by open
+#     bus, and all 12 OSD save-type option indices through save_type_map
 iverilog -g2012 -o /tmp/tb_probe tb/tb_save_probe.sv \
-         rtl/cart/save_spi.sv rtl/cart/save_probe.sv
+         rtl/cart/save_spi.sv rtl/cart/save_probe.sv rtl/cart/save_type_map.sv
 vvp /tmp/tb_probe
 # TB SAVE PROBE PASS
 
@@ -3307,7 +3311,7 @@ this core added:
 | **Screens** | screen layout **Vertical / Horizontal / Top only / Bottom only** (the DS's own arrangement is the default), rotation 0-270, swap screens, aspect, **Backlight Dim / Low / Medium / High / Brightest** (the panel gain the DS's backlight steps map to), scanlines, refresh rate Native 59.82 / 59.95 / 60.00, video output HDMI 256x384 / CRT 240p side by side / CRT 240p single / CRT 31 kHz, video filter Off / Soft / Smooth / Sharp, **LCD colour** Original / DS LCD / Vivid / Warm / Cool / Grayscale |
 | **Sound** | master volume, **Sound output Stereo / Mono / Headphones** (the DS Settings wording), SPU sync, I²S latency 1 / 2 / 4 frames, audio filter Off / Warm / Bright / Bass, stereo width Off / Soft / Strong |
 | **Touch & Pad** | stylus cursor Off / D-pad / Left stick / Pointer (USB or Bluetooth mouse, trackpad, pen tablet), **Touchpad stylus Off / Absolute** (a DualShock 4 or DualSense touchpad, or any light gun, in MiSTer's Light Gun mode), stylus tap L2 / R2 / L3 / R3, **Lid close Ignore / L2+R2 / L3+R3**, **Microphone Off / Button / Host device** (Host device samples the board ADC at 48 kHz; the mic has to be wired to the ADC pins), rumble pak, **motion pak Off / On** (slot-2 Motion Pack on the sticks), face + shoulder swaps, pad profile |
-| **Firmware** | **ARM7 BIOS HLE / bios7.bin**, **ARM9 BIOS HLE / bios9.bin**, **Firmware HLE / firmware.bin** (the image comes from F5; status bit `[90]` stays reserved), **Language English / Japanese / French / German / Italian / Spanish**, **Auto-start Manual / Auto**, **RTC source Internal / Host**, region, **Load ARM7 BIOS** (F3), **Load ARM9 BIOS** (F4) and **Load firmware** (F5) file loaders |
+| **Firmware** | **ARM7 BIOS HLE / bios7.bin**, **ARM9 BIOS HLE / bios9.bin**, **Firmware HLE / firmware.bin** (the row is shown, but status bit `[90]` is ignored; the image comes from F5), **Language English / Japanese / French / German / Italian / Spanish**, **Auto-start Manual / Auto**, **RTC source Internal / Host**, region, **Load ARM7 BIOS** (F3), **Load ARM9 BIOS** (F4) and **Load firmware** (F5) file loaders |
 | **System** | core speed 100 / 150 / 200 / Max %, CPU overclock Normal / ARM7 ×2 / ARM7 ×4, **auto overclock On / Off** (per game — see below), frameskip, auto frameskip, rewind buffer, **input replay Off / Record / Play**. A `Diagnostics` header row follows with FPS, frame graph, bus LEDs, log level and **Disable all cheats** |
 | **MIDI** | MT-32-pi link, MIDI volume 0–100% for the return path, internal demo stream, Pi LCD on screen, LCD size 1x / 2x, corner Top left / Top right / Bottom left / Bottom right, synth MT-32 / SoundFont, SoundFont bank 0-7 |
 

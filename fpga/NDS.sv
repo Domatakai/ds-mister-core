@@ -12,7 +12,10 @@
 //   [127]   soft reset (T[127])
 //   [126]   erase save data (T[126], action)
 //   [125]   disable all cheats (T[125], action)
-//   [4:2]   save type        (Auto/EEPROM512K/EEPROM8K/FLASH512K/FLASH1M/FRAM/NAND)
+//   [103:100] save type      (Auto/EEPROM 0.5K/EEPROM 8K/EEPROM 512K/
+//                            EEPROM 128K/FLASH 256K/FLASH 512K/FLASH 1M/
+//                            FLASH 8M/FRAM 8K/FRAM 32K/NAND; option index
+//                            mapped to internal part code in save_type_map)
 //   [7:5]   screen layout    (Vertical/Horizontal/Top only/Bottom only)
 //   [9:8]   rotation         (0/90/180/270)
 //   [12:10] aspect ratio     (Original/Full/ARC1/ARC2)
@@ -78,7 +81,8 @@
 //   [87:85] language         (English/Japanese/French/German/Italian/
 //                            Spanish: the language the synthesised firmware
 //                            user settings report — rtl/bus/spi.sv)
-//   [90]    firmware         (HLE / firmware.bin. Reserved)
+//   [90]    firmware         (HLE / firmware.bin row; bit is ignored, the
+//                            image comes from F5)
 //   [91]    RTC source       (Internal / Host)
 //   [92]    touchpad stylus  (Off / Absolute: MiSTer's Light Gun mode sends
 //                            the touchpad's position on joystick_l_analog_0,
@@ -364,9 +368,11 @@ hps_io #(.CONF_STR(CONF_STR), .WIDE(1), .VDNUM(1)) hps_io
 wire        reset_core    = RESET | status[0] | buttons[1];
 wire        soft_reset    = status[127];
 wire        erase_save    = status[126];
-wire  [3:0] save_type     = status[103:100]; // Auto, EEPROM 0.5K/8K/512K/128K,
-                                              // FLASH 256K/512K/1M/8M, FRAM 8K/32K,
-                                              // NAND (codes 0..11, see save_spi)
+wire  [3:0] save_osd      = status[103:100]; // OSD option index: Auto,
+                                              // EEPROM 0.5K/8K/512K/128K,
+                                              // FLASH 256K/512K/1M/8M,
+                                              // FRAM 8K/32K, NAND
+wire  [3:0] save_type;                        // internal chip code (save_spi)
 wire [1:0]  ram_exp       = status[89:88]; // Slot-2 RAM expansion: Off,8,16,
                                           // 32 MB at 0x09000000 when on
 wire  [2:0] scr_layout    = status[7:5];
@@ -387,7 +393,7 @@ wire        bios9_real    = status[29];   // ARM9 BIOS
 wire        auto_start    = status[30];   // the DS's own Auto-start row
 wire  [2:0] lang_sel      = status[87:85];
 wire  [1:0] lid_sel       = status[84:83];
-wire        fw_dump       = status[90];   // firmware.bin, reserved
+wire        fw_dump       = status[90];   // HLE/firmware.bin row, ignored
 wire        rtc_src_host  = status[91];   // OSD "RTC source": 1 = Host
 wire  [1:0] region        = status[32:31];
 wire  [1:0] stylus_mode   = status[34:33];
@@ -422,6 +428,12 @@ wire        midi_synth    = status[76];    // 0 = MT-32, 1 = SoundFont
 wire  [2:0] sf_bank       = status[79:77]; // soundfont index for the Pi
 wire        mt32_lcd_2x   = status[80];    // draw the panel at double size
 wire  [1:0] mt32_lcd_pos  = status[82:81]; // which corner it sits in
+
+// The OSD row's option index maps to the internal save-chip code here.
+save_type_map u_save_type_map (
+	.osd(save_osd),
+	.kind(save_type)
+);
 
 // Real-BIOS boot needs both OSD rows and both images complete; a missing
 // piece keeps the HLE cart-header boot.

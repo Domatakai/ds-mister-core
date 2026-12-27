@@ -81,8 +81,9 @@ module cart_slot (
 	output     [15:0] slot_save_det, // save type the probe found, 4 bits each
 
 	// save control (M4 implements the sd_* sector path). save_type is the
-	// OSD row: it records into the active slot, and the slot's own record is
-	// what the core will use once the save path exists.
+	// internal part code from the OSD row's mapped option: it records into
+	// the active slot, and the slot's own record is what the core will use
+	// once the save path exists.
 	input             erase_save,
 	input       [3:0] save_type,
 
@@ -131,7 +132,7 @@ reg  [7:0]  caps [0:3];         // 4 slots x header byte 0x14 (capacity)
 // boot jumps there instead of running a BIOS, so the CPU needs no image.
 reg  [31:0] entry9 [0:3];
 reg  [31:0] entry7 [0:3];
-reg  [15:0] saves = 16'd0;      // 4 slots x 4 bits (0..11 = OSD save type)
+reg  [15:0] saves = 16'd0;      // 4 slots x 4 bits (internal save code)
 
 assign slot_valid = valid;
 assign load_slot  = wr_slot;

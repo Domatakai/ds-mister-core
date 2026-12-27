@@ -46,7 +46,9 @@ wire win_valid;
 wire [15:0] win_data;
 
 reg erase_save = 0;
-reg [3:0] save_type = 0;
+reg [3:0] save_osd = 0;
+wire [3:0] save_type;
+save_type_map u_save_type_map (.osd(save_osd), .kind(save_type));
 wire save_req, save_wr;
 wire [24:0] save_addr;
 wire [15:0] save_din;
@@ -381,7 +383,7 @@ initial begin
 	check("clear forgets every slot", slot_valid === 4'd0);
 	check("next load goes to slot 0", load_slot === 2'd0);
 
-	save_type = 3'd3;               // FLASH 512K for the game being loaded
+	save_osd = 4'd6;                // OSD 6 = FLASH 512K for the game loaded
 	set_title("FIRST GAME  ");
 	set_code("AMCE");
 	seen_wr = 0;
@@ -412,7 +414,7 @@ initial begin
 	check("erase row clears the FLASH window to FF",
 	      dut.u_chip.mem[0] === 8'hFF && dut.u_chip.mem[1234] === 8'hFF &&
 	      dut.u_chip.mem[32767] === 8'hFF && dut.u_chip.mem[65535] === 8'hFF);
-	save_type = 3'd2;               // EEPROM 8K
+	save_osd = 4'd2;                // OSD 2 = EEPROM 8K
 	wait_det(2'd0, 3'd2);
 	dut.u_chip.mem[8191] = 8'hAA;
 	dut.u_chip.mem[8192] = 8'h55;
@@ -421,7 +423,7 @@ initial begin
 	repeat (170000) @(posedge clk);
 	check("erase row stops at the 8 KB EEPROM end",
 	      dut.u_chip.mem[8191] === 8'hFF && dut.u_chip.mem[8192] === 8'h55);
-	save_type = 3'd5;               // FRAM: one streaming FFh write
+	save_osd = 4'd10;               // OSD 10 = FRAM 32K: streaming erase
 	wait_det(2'd0, 3'd5);
 	dut.u_chip.mem[0]     = 8'h11;
 	dut.u_chip.mem[32767] = 8'h22;
@@ -432,7 +434,7 @@ initial begin
 	check("erase row streams the 32 KB FRAM to FF",
 	      dut.u_chip.mem[0] === 8'hFF && dut.u_chip.mem[32767] === 8'hFF &&
 	      dut.u_chip.mem[32768] === 8'h66);
-	save_type = 3'd3;               // back to FLASH 512K for the next loads
+	save_osd = 4'd6;                // OSD 6 = FLASH 512K for the next loads
 	wait_det(2'd0, 3'd3);
 
 	set_title("SECOND GAME ");
@@ -453,7 +455,7 @@ initial begin
 
 	// the OSD row describes the game in the active slot, so it edits that
 	// record alone: slot 0 changes, slot 1 keeps what it was given
-	save_type = 3'd5;               // FRAM
+	save_osd = 4'd10;               // OSD 10 = FRAM 32K
 	repeat (4) @(posedge clk);
 	check("the OSD row edits the active slot", slot_save[3:0] === 4'd5);
 	wait_det(2'd0, 3'd5);
@@ -475,7 +477,7 @@ initial begin
 
 	// the OSD save-type row edits the game that is running, so slot 1
 	// changes and slot 0 keeps what it was given
-	save_type = 3'd6;
+	save_osd = 4'd11;               // OSD 11 = NAND
 	repeat (4) @(posedge clk);
 	check("editing the save type follows the active slot",
 	      slot_save[7:4] === 4'd6);
@@ -514,7 +516,7 @@ initial begin
 	// with all four slots full the next download overwrites one, so the type
 	// detected for that slot described the game that just left: it must be
 	// dropped and measured again, not carried over to the new one
-	save_type = 3'd4;               // FLASH 1M
+	save_osd = 4'd7;                // OSD 7 = FLASH 1M
 	set_title("FOURTH GAME ");
 	set_code("AZWE");
 	load_rom(8'd10);
@@ -531,7 +533,7 @@ initial begin
 
 	// a clear that lands while a probe is running must not leave the probe
 	// mid-transaction: the next game still gets classified
-	save_type = 3'd5;               // FRAM
+	save_osd = 4'd10;               // OSD 10 = FRAM 32K
 	set_title("SIXTH GAME  ");
 	set_code("ARDE");
 	load_rom(8'd10);
@@ -542,7 +544,7 @@ initial begin
 	repeat (4) @(posedge clk);
 	set_title("SEVENTH GAM");
 	set_code("ASXE");
-	save_type = 3'd5;
+	save_osd = 4'd10;
 	load_rom(8'd10);
 	wait_det(2'd0, 3'd5);
 	check("a probe abandoned by clear does not block the next one",
@@ -565,7 +567,7 @@ initial begin
 	slot_clear = 0;
 	repeat (4) @(posedge clk);
 
-	save_type = 4'd7;               // EEPROM 0.5K (8+1-bit address)
+	save_osd = 4'd1;                // OSD 1 = EEPROM 0.5K (8+1-bit)
 	set_title("HALFK GAME  ");
 	set_code("AKIE");
 	load_rom(8'd8);
@@ -588,7 +590,7 @@ initial begin
 	repeat (3) @(negedge clk);
 	slot_clear = 0;
 	repeat (4) @(posedge clk);
-	save_type = 4'd8;               // EEPROM 128K (24-bit address)
+	save_osd = 4'd4;                // OSD 4 = EEPROM 128K (24-bit)
 	set_title("BIGGAME     ");
 	set_code("AOLE");
 	load_rom(8'd8);
@@ -607,7 +609,7 @@ initial begin
 	repeat (3) @(negedge clk);
 	slot_clear = 0;
 	repeat (4) @(posedge clk);
-	save_type = 4'd9;               // FRAM 8K
+	save_osd = 4'd9;                // OSD 9 = FRAM 8K
 	set_title("FRAM8 GAME  ");
 	set_code("AFCJ");
 	load_rom(8'd8);
@@ -627,7 +629,7 @@ initial begin
 	repeat (3) @(negedge clk);
 	slot_clear = 0;
 	repeat (4) @(posedge clk);
-	save_type = 4'd10;              // FLASH 256K
+	save_osd = 4'd5;                // OSD 5 = FLASH 256K
 	set_title("FLASH256    ");
 	set_code("ABYE");
 	load_rom(8'd8);
@@ -645,7 +647,7 @@ initial begin
 	repeat (3) @(negedge clk);
 	slot_clear = 0;
 	repeat (4) @(posedge clk);
-	save_type = 4'd11;              // FLASH 8M
+	save_osd = 4'd8;                // OSD 8 = FLASH 8M
 	set_title("FLASH8M     ");
 	set_code("AVAV");
 	load_rom(8'd8);

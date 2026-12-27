@@ -11,9 +11,10 @@
 // reports the file's own extension in ioctl_file_ext, so ".sav" is what this
 // module looks for.
 //
-// The chip only backs the first 64 KB of a FLASH part (see save_spi), so a
-// longer .sav loads its first 64 KB and the rest is dropped, which is the
-// same documented truncation the chip itself applies.
+// The chip only backs the first 64 KB of a part larger than that (EEPROM
+// 128K and the FLASH sizes; see save_spi), so a longer .sav loads its first
+// 64 KB and the rest is dropped, which is the same documented truncation
+// the chip itself applies.
 //
 // Writing the save back out is not implemented. It needs a second read port
 // on the chip's memory, and that port costs more than the device has left:

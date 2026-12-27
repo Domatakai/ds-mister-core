@@ -10,7 +10,8 @@ Phases 1-5 are in the RTL: the BIOS ROM block, the F3 / F4 loaders, the
 per-CPU bus decode, the reset-vector start and the HLE bypass, the 256 KB
 firmware flash image in spare DDR3 and its SPI read path (F5), and the
 OSD rows. Status bits `[28]` (ARM7 BIOS) and `[29]` (ARM9 BIOS) are
-wired; `[90]` stays reserved. Real-BIOS boot is not yet validated on
+wired; the `[90]` Firmware row is shown but its bit is ignored, because
+the image loads through F5. Real-BIOS boot is not yet validated on
 hardware, so HLE boot stays the default while either BIOS image is
 absent. In simulation `tb_bios_boot` checks the top-level reset vectors
 and the HLE bypass, `tb_spi` checks the firmware storage against a DDR3
@@ -33,7 +34,7 @@ ALMs, 36,088 registers, 4,090,008 bytes, `emu` setup -5.298 ns,
   and `P5F5,BIN,Load firmware;` are the F3 / F4 / F5 loaders; the menu
   version is `v,2`. The two BIOS *Firmware* rows (`[28]` ARM7, `[29]`
   ARM9) must both select the `.bin` options and both images must complete
-  for `bios_boot`; `[90]` is reserved.
+  for `bios_boot`; `[90]` is ignored (the image loads through F5).
 - `main_bus.sv` decodes BIOS per CPU: ARM7 at `0x00000000..0x00003FFF`,
   ARM9 at `0xFFFF0000..0xFFFF3FFF`. The other CPU's window reads 0, writes
   are ignored, and an absent image keeps the NOP fill for HLE boot. ARM9
@@ -175,7 +176,7 @@ ALMs, 36,088 registers, 4,090,008 bytes, `emu` setup -5.298 ns,
 ## Phase 5 — integration and acceptance
 
 - Status bits `[28]` (ARM7 BIOS) and `[29]` (ARM9 BIOS) are wired and
-  select the real images; `[90]` stays reserved, because the firmware
+  select the real images; `[90]` is ignored, because the firmware
   image is the F5 load and needs no row bit. `CONF_STR` wording, the OSD
   Lab tree, the README status list, OSD table and bring-up checklist, and
   the evidence line for the "HLE BIOS and user-supplied BIOS boot" row in

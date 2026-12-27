@@ -131,7 +131,7 @@ export const PARITY: ParityGroup[] = [
       {
         name: "Save types — EEPROM, FLASH, FRAM, NAND",
         status: "In progress",
-        evidence: "tb_save_probe classifies EEPROM, FLASH and FRAM; NAND answers open bus and reports no chip (not modelled), so the OSD row seeds it; tb_flash_save covers the 64 KB window; the erase row uses the chip's SPI commands (FLASH WREN + chip erase, EEPROM page WR FFh with WIP waits, FRAM one streaming WR FFh; tb_cart_slot checks 64 KB FLASH, EEPROM 8 KB boundary and 32 KB FRAM); .sav write-back and FLASH above the 64 KB window are M4",
+        evidence: "tb_save_probe classifies EEPROM 0.5K/8K/512K/128K, FLASH 256K/512K/1M/8M and FRAM 8K/32K, and maps every OSD save-type option index through save_type_map; NAND answers open bus and reports no chip (not modelled), so the OSD row seeds it; tb_flash_save covers the 64 KB window; the erase row uses the chip's SPI commands (FLASH WREN + chip erase, EEPROM page WR FFh with WIP waits, FRAM one streaming WR FFh; tb_cart_slot checks the 64 KB FLASH/EEPROM 128K windows, EEPROM 0.5K/8K boundaries and FRAM 8K/32K streams); .sav write-back and FLASH above the 64 KB window are M4",
         milestone: "M4",
       },
       {
@@ -142,7 +142,7 @@ export const PARITY: ParityGroup[] = [
       {
         name: "HLE BIOS and user-supplied BIOS boot",
         status: "In progress",
-        evidence: "swi_hle.sv is nine calls (11h/14h only; 12h/15h ReadByCallback fall through); F3/F4 load 16 KB BIOS images into rtl/bus/bios_rom.sv and boot from the reset vectors with HLE bypassed; F5 loads the 256 KB firmware read-only into DDR3; status bits [28]/[29] are wired (bit [90] reserved) and hardware validation is still out",
+        evidence: "swi_hle.sv is nine calls (11h/14h only; 12h/15h ReadByCallback fall through); F3/F4 load 16 KB BIOS images into rtl/bus/bios_rom.sv and boot from the reset vectors with HLE bypassed; F5 loads the 256 KB firmware read-only into DDR3; status bits [28]/[29] are wired (bit [90] is ignored; the image loads through F5) and hardware validation is still out",
         milestone: "M1",
       },
       {

@@ -39,7 +39,7 @@ module save_probe (
 	input             resp,
 
 	// result
-	output reg [3:0]  det_type,   // OSD save-type code: 0 = nothing detected
+	output reg [3:0]  det_type,   // internal save code: 0 = nothing detected
 	output reg        valid,      // a probe has completed since reset
 	output reg        done,       // one-cycle pulse when it does
 	output reg [7:0]  seen_status,

@@ -13,7 +13,8 @@
 // `cs_n` low stretch; each byte is offered with `slot` and answered two
 // cycles later with `resp`, which is the stall a real chip answers with.
 //
-// Modelled parts (the OSD save-type row picks which one the cart contains):
+// Modelled parts, by internal code (the OSD save-type row picks which one
+// the cart contains, through save_type_map):
 //   1 EEPROM 512K  ST M95512      64 KB, 16-bit address, 128-byte pages
 //   2 EEPROM 8K    ST M95640       8 KB, 16-bit address,  32-byte pages
 //   3 FLASH 512K   ST 45PE40V6   512 KB, 24-bit address, 256-byte pages
@@ -54,7 +55,7 @@ module save_spi (
 	input             clk,
 	input             reset,
 
-	input      [3:0]  cfg,      // OSD save type: which part the cart holds
+	input      [3:0]  cfg,      // internal save code: which part is fitted
 	input             cs_n,     // chip select, low for a whole transaction
 	input      [7:0]  din,      // MOSI byte for this slot
 	input             slot,     // one-cycle: shift a byte through the chip

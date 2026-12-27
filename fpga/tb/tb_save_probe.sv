@@ -11,10 +11,11 @@
 // and that a blank 24-bit FLASH reads FFh.
 //
 // Part 2 runs the probe against each modelled part and checks the type it
-// reports: the OSD codes (1 EEPROM 512K, 2 EEPROM 8K, 3 FLASH 512K,
+// reports: the internal codes (1 EEPROM 512K, 2 EEPROM 8K, 3 FLASH 512K,
 // 4 FLASH 1M, 5 FRAM 32K, 7 EEPROM 0.5K, 8 EEPROM 128K, 9 FRAM 8K,
 // 10 FLASH 256K, 11 FLASH 8M), and 0 for a cart with no chip (Auto) or a
-// NAND type, which is not SPI backup memory at all.
+// NAND type, which is not SPI backup memory at all. A final sweep drives
+// all 12 OSD option indices through save_type_map into the chip and probe.
 //============================================================================
 `timescale 1ns / 1ps
 
@@ -25,6 +26,11 @@ always #10 clk = ~clk;
 
 reg         reset = 1;
 reg  [3:0]  cfg = 4'd0;
+reg  [3:0]  osd = 4'd0;
+reg         use_map = 1'b0;
+wire [3:0]  osd_cfg;
+wire [3:0]  cfg_sel = use_map ? osd_cfg : cfg;
+save_type_map u_save_type_map (.osd(osd), .kind(osd_cfg));
 reg         start = 0;
 
 wire        p_cs_n, p_slot;
@@ -50,7 +56,7 @@ wire [31:0] seen_id;
 wire [2:0]  seen_cap;
 
 save_spi u_chip (
-	.clk(clk), .reset(reset), .cfg(cfg),
+	.clk(clk), .reset(reset), .cfg(cfg_sel),
 	.cs_n(cs_n), .din(din), .slot(slot),
 	.dout(dout), .resp(resp),
 	.status_o(chip_status), .present(present),
@@ -460,6 +466,37 @@ initial begin
 	check("probe: NAND is not SPI backup memory -> none",
 	      pok === 1'b1 && ptype === 4'd0);
 	check("probe: NAND reports no chip present", present === 1'b0);
+
+	// Every OSD row option, through save_type_map into the chip and probe.
+	// The expected internal codes are written out from the OSD labels, so a
+	// swapped menu order cannot pass by agreeing with the RTL's own table.
+	use_map = 1'b1;
+	osd = 4'd0;  probe_cfg(osd_cfg);
+	check("OSD 0 Auto -> none", pok === 1'b1 && ptype === 4'd0);
+	osd = 4'd1;  probe_cfg(osd_cfg);
+	check("OSD 1 EEPROM 0.5K -> 7", pok === 1'b1 && ptype === 4'd7);
+	osd = 4'd2;  probe_cfg(osd_cfg);
+	check("OSD 2 EEPROM 8K -> 2", pok === 1'b1 && ptype === 4'd2);
+	osd = 4'd3;  probe_cfg(osd_cfg);
+	check("OSD 3 EEPROM 512K -> 1", pok === 1'b1 && ptype === 4'd1);
+	osd = 4'd4;  probe_cfg(osd_cfg);
+	check("OSD 4 EEPROM 128K -> 8", pok === 1'b1 && ptype === 4'd8);
+	osd = 4'd5;  probe_cfg(osd_cfg);
+	check("OSD 5 FLASH 256K -> 10", pok === 1'b1 && ptype === 4'd10);
+	osd = 4'd6;  probe_cfg(osd_cfg);
+	check("OSD 6 FLASH 512K -> 3", pok === 1'b1 && ptype === 4'd3);
+	osd = 4'd7;  probe_cfg(osd_cfg);
+	check("OSD 7 FLASH 1M -> 4", pok === 1'b1 && ptype === 4'd4);
+	osd = 4'd8;  probe_cfg(osd_cfg);
+	check("OSD 8 FLASH 8M -> 11", pok === 1'b1 && ptype === 4'd11);
+	osd = 4'd9;  probe_cfg(osd_cfg);
+	check("OSD 9 FRAM 8K -> 9", pok === 1'b1 && ptype === 4'd9);
+	osd = 4'd10; probe_cfg(osd_cfg);
+	check("OSD 10 FRAM 32K -> 5", pok === 1'b1 && ptype === 4'd5);
+	osd = 4'd11; probe_cfg(osd_cfg);
+	check("OSD 11 NAND -> none", pok === 1'b1 && ptype === 4'd0);
+	osd = 4'd15; probe_cfg(osd_cfg);
+	check("OSD 15 unknown -> none", pok === 1'b1 && ptype === 4'd0);
 
 	if (errors == 0) $display("TB SAVE PROBE PASS");
 	else             $display("TB SAVE PROBE FAIL (%0d errors)", errors);
