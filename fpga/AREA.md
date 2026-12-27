@@ -8329,7 +8329,7 @@ and D on). The rows `nds-sd-s4` and `nds-sd-s2` are in `fits.csv`.
 
 | fit | LABs | ALMs | regs | `emu` setup | TNS | hold | worst hold | `pll_hdmi` | rbf |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| both bank writes captured | 4,162 | 39,152 | 36,975 | -5.357 | -41,249.714 | +0.249 | +0.246 | +0.197 | 4,130,400 |
+| both bank writes captured, SD save image | 4,162 | 39,152 | 36,975 | -5.357 | -41,249.714 | +0.249 | +0.246 | +0.197 | 4,130,400 |
 | nds-sd-s2 | 4,162 | 39,202 | 37,211 | -5.382 | -38,693.152 | +0.250 | +0.250 | +0.424 | 4,104,208 |
 
 Seed 4 uses 4,162 of 4,191 LABs (29 free), 39,152 ALMs, 36,975
@@ -8369,3 +8369,65 @@ ns on `emu` at seed 2. Against the save-type mapping tree `93c8bed0e803`
 (4,183 LABs at seed 4, 4,187 at seed 2), seed 4 drops 21 LABs and seed 2
 drops 25; the ALM counts move by -756 and -780. The sector buffer adds
 one RAM block and 4,096 block memory bits at both seeds.
+
+### Save write-back reset, slot guard and word prime (2026-12-27)
+
+The write-back fix tree (fingerprint `34158831125e`) keeps the SD
+save-image path and fixes three issues found in review. `save_file` keeps
+the mounted image and its ready state across a core reset, because Main
+does not remount it, and a reset during a load restarts the copy from
+sector 0. `cart_slot` blocks **Save save data** while `boot_slot` differs
+from `wr_slot`, the slot of the most recent F1 load, so a boot-menu slot
+switch cannot write into another game's `.sav`. `save_file` holds the
+sector buffer read on word 0 while a save request is offered, so word 0
+is on `sd_buff_din` before the host answers with `sd_ack`.
+
+Both fits ran from fresh scratch copies `nds-fix-s4` and `nds-fix-s2`
+(SEED 4 and SEED 2, TDS off, effort 8.0, `ALL` processors, retiming, P
+and D on). The rows `nds-fix-s4` and `nds-fix-s2` are in `fits.csv`.
+
+| fit | LABs | ALMs | regs | `emu` setup | TNS | hold | worst hold | `pll_hdmi` | rbf |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| both bank writes captured | 4,161 | 38,975 | 37,103 | -5.010 | -35,807.583 | +0.251 | +0.239 | +0.232 | 4,108,824 |
+| nds-fix-s2 | 4,138 | 38,928 | 37,076 | -5.094 | -33,682.628 | +0.240 | +0.209 | +0.455 | 4,105,876 |
+
+Seed 4 uses 4,161 of 4,191 LABs (30 free), 38,975 ALMs, 37,103
+registers and a 4,108,824-byte rbf, in 1:07:05. Seed 2 uses 4,138 LABs
+(53 free), 38,928 ALMs, 37,076 registers and a 4,105,876-byte rbf, in
+1:05:14. Both keep 378 RAM blocks, 66 DSP blocks and 2,890,532 block
+memory bits.
+
+Setup slack per clock, in ns:
+
+| clock | write-back fix, seed 4 | write-back fix, seed 2 |
+|---|---:|---:|
+| `emu` | -5.010 | -5.094 |
+| `pll_hdmi` | +0.232 | +0.455 |
+| `h2f_user0_clk` | +3.501 | +4.059 |
+| `FPGA_CLK1_50` | +6.128 | +4.688 |
+| `FPGA_CLK2_50` | +11.302 | +12.182 |
+| `pll_audio` | +14.378 | +13.780 |
+| `FPGA_CLK3_50` | +17.818 | +15.542 |
+
+Hold slack per clock, in ns:
+
+| clock | write-back fix, seed 4 | write-back fix, seed 2 |
+|---|---:|---:|
+| `emu` | +0.251 | +0.240 |
+| `pll_hdmi` | +0.253 | +0.209 |
+| `pll_audio` | +0.277 | +0.259 |
+| `FPGA_CLK1_50` | +0.361 | +0.280 |
+| `FPGA_CLK2_50` | +0.239 | +0.363 |
+| `h2f_user0_clk` | +0.410 | +0.382 |
+| `FPGA_CLK3_50` | +0.523 | +0.466 |
+
+Both seeds close `pll_hdmi`: seed 4 at +0.232 ns and seed 2 at +0.455
+ns. `emu` setup is red at both (-5.010 and -5.094). Hold passes at all
+clocks; the worst hold is +0.239 ns on `FPGA_CLK2_50` at seed 4 and
++0.209 ns on `pll_hdmi` at seed 2. Against the SD save-image tree
+`45aa07392c6d` (4,162 LABs at both seeds), seed 4 drops 1 LAB and 177
+ALMs; seed 2 drops 24 LABs and 274 ALMs.
+
+The label `both bank writes captured` moves from the SD save-image
+seed 4 row to this write-back fix seed 4 row. The SD save-image row is
+`both bank writes captured, SD save image`.

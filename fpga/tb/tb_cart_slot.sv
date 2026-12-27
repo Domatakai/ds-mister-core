@@ -485,6 +485,15 @@ initial begin
 	mount_test_image(64'd0);       // blank save: ready at once, no load
 	repeat (5) @(posedge clk);
 	check("SAVE: blank image -> save_ready high", save_ready === 1'b1);
+	// a core reset clears the probe verdicts, not the mounted image:
+	// after the probe runs again, the save action is available once more
+	reset = 1'b1;
+	repeat (4) @(posedge clk);
+	reset = 1'b0;
+	repeat (4) @(posedge clk);
+	wait_det(2'd0, 3'd3);
+	repeat (4) @(posedge clk);
+	check("SAVE: save_ready returns after a core reset", save_ready === 1'b1);
 	@(negedge clk); save_action = 1'b1;
 	@(negedge clk); save_action = 1'b0;
 	#1;
@@ -595,6 +604,11 @@ initial begin
 	wait_det(2'd1, 3'd3);
 	check("the probe classifies slot 1's chip too", slot_save_det[7:4] === 4'd3);
 	check("slot 0 save type is untouched by slot 1", slot_save[3:0] === 4'd3);
+	// the mounted image belongs to the most recent F1 load (slot 1), while
+	// the boot slot is still 0: Save must stay blocked until the boot slot
+	// matches, or it would write slot 0's data into slot 1's file
+	check("SAVE: guard blocks save on a different boot slot",
+	      save_ready === 1'b0);
 
 	// the OSD row describes the game in the active slot, so it edits that
 	// record alone: slot 0 changes, slot 1 keeps what it was given
@@ -613,6 +627,8 @@ initial begin
 	// the cart window follows the chosen slot
 	boot_slot = 2'd1;
 	repeat (4) @(posedge clk);
+	check("SAVE: guard allows save on the last-loaded slot",
+	      save_ready === 1'b1);
 	win_read(26'd0);
 	check("window reads slot 1's region", rd_addr_seen === 29'd8388608);
 	set_title("SECOND GAME ");
@@ -628,6 +644,8 @@ initial begin
 
 	boot_slot = 2'd0;
 	repeat (4) @(posedge clk);
+	check("SAVE: guard blocks save after returning to an older slot",
+	      save_ready === 1'b0);
 	win_read(26'd0);
 	check("window reads slot 0 again", rd_addr_seen === 29'd0);
 

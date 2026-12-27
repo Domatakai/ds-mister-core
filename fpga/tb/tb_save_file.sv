@@ -12,6 +12,9 @@
 //   save    save_go fills the sector buffer from the chip and writes all
 //           128 sectors over sd_wr/sd_ack/sd_buff_*; every word matches
 //   blank   img_size=0 is ready at once and asks for no load
+//   reset   the mounted image stays ready across a core reset, and a reset
+//           during a load restarts it from sector 0
+//   prime   word 0 is on sd_buff_din while sd_wr is high, before sd_ack
 //
 //   iverilog -g2012 -o /tmp/tb_savefile tb/tb_save_file.sv \
 //            rtl/cart/save_file.sv rtl/cart/save_spi.sv
@@ -286,6 +289,8 @@ task host_save_sector;
 		end
 		check("SAVE: core offers the sector", sd_wr === 1'b1);
 		check("SAVE: lba names the sector", sd_lba === lba);
+		check("SAVE: word 0 is primed before sd_ack",
+		      sd_buff_din === {chip_byte(lba * 512 + 1), chip_byte(lba * 512)});
 		@(negedge clk);
 		sd_ack = 1'b1;
 		guard = 0;
@@ -411,6 +416,16 @@ initial begin
 	check("LOAD: tail past the file size stays FFh",
 	      b0 === 8'hFF && b1 === 8'hFF);
 
+	// ---------------------------------------------------------- reset
+	// Main does not remount the save image on a core reset: the mounted
+	// image must stay ready, and the save action must still work.
+	@(negedge clk); reset = 1'b1;
+	repeat (3) @(negedge clk);
+	reset = 1'b0;
+	repeat (4) @(negedge clk);
+	check("RESET: mounted image stays ready",
+	      ready === 1'b1 && load_req === 1'b0 && busy === 1'b0);
+
 	// ---------------------------------------------------------- image save
 	for (k = 0; k < 65536; k = k + 1)
 		u_chip.mem[k] = chip_byte(k);
@@ -425,6 +440,32 @@ initial begin
 	      busy === 1'b0 && mem_own === 1'b0 && ready === 1'b1);
 	check("SAVE: sd_wr and sd_rd are low at idle",
 	      sd_wr === 1'b0 && sd_rd === 1'b0);
+
+	// ---------------------------------------------------------- reset mid-load
+	mount_image(64'd600);
+	@(negedge clk);
+	check("RESET: new mount asks for a load",
+	      load_req === 1'b1 && ready === 1'b0);
+	pulse_load_go;
+	#1;
+	host_load_sector(32'd0);
+	repeat (4) @(negedge clk);
+	reset = 1'b1;
+	repeat (3) @(negedge clk);
+	reset = 1'b0;
+	repeat (4) @(negedge clk);
+	check("RESET: interrupted load asks to restart",
+	      load_req === 1'b1 && ready === 1'b0);
+	pulse_load_go;
+	#1;
+	host_load_sector(32'd0);
+	host_load_sector(32'd1);
+	wait_ready;
+	repeat (4) @(negedge clk);
+	rd1(16'd0, b0);
+	rd1(16'd599, b3);
+	check("RESET: reload after reset restores both sectors",
+	      b0 === img_byte(0) && b3 === img_byte(599));
 
 	// ---------------------------------------------------------- blank image
 	mount_image(64'd0);

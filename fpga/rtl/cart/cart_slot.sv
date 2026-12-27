@@ -359,11 +359,15 @@ end
 
 // The OSD save action starts a job only when a probed save chip is in the
 // active slot, its save image is mounted and loaded, and the cart is idle.
+// The image belongs to the most recent F1 download (wr_slot); the boot menu
+// can boot another slot without Main knowing, so block Save when boot_slot
+// differs or the save would go into the other game's file.
 // The load starts when a mounted image has sectors waiting and the chip,
 // probe and download path are all free.
+wire sav_slot_ok = (boot_slot == wr_slot);
 assign save_ready  = !reset && !slot_clear && det_boot[4] && erase_ok &&
-                     sav_img_ready && !sav_busy && !probing && !er_own &&
-                     !rom_dl && !ioctl_download;
+                     sav_slot_ok && sav_img_ready && !sav_busy && !probing &&
+                     !er_own && !rom_dl && !ioctl_download;
 assign sav_save_go = save_action && save_ready;
 assign sav_load_go = sav_load_req && !sav_busy && !probing && !er_own &&
                      !rom_dl && !ioctl_download;

@@ -18,6 +18,11 @@
 // it while filling a save sector. cart_slot holds the chip in reset while
 // the engine touches its memory, and blocks probe, erase and a new save
 // action while the engine is busy.
+//
+// The mounted image and its ready state survive a core reset (Main does not
+// remount it); a reset during a load restarts the copy from sector 0. While
+// a save request is offered, the buffer output is primed on word 0 so the
+// host cannot read a stale first word.
 //============================================================================
 module save_file (
 	input             clk,
@@ -125,10 +130,7 @@ module save_file (
 	// creates it (Main's save image grows on sector 0).
 	//------------------------------------------------------------------
 	reg  img_mounted_d = 1'b0;
-	always @(posedge clk) begin
-		if (reset) img_mounted_d <= 1'b0;
-		else       img_mounted_d <= img_mounted;
-	end
+	always @(posedge clk) img_mounted_d <= img_mounted;
 	wire img_mount_p = img_mounted && !img_mounted_d;
 
 	wire [8:0] mnt_secs = (img_size[63:16] != 48'd0) ? 9'd128 :
@@ -181,7 +183,11 @@ module save_file (
 	wire        buf_we    = sf_wr | sd_buff_wr;
 	wire  [7:0] buf_waddr = sf_wr ? widx : sd_buff_addr[7:0];
 	wire [15:0] buf_wdata = sf_wr ? {up_data, lo_byte} : sd_buff_dout;
-	wire  [7:0] buf_raddr = (jstate == J_LCOPY) ? widx : sd_buff_addr[7:0];
+	// Hold the buffer read on word 0 while a save request is offered so
+	// word 0 is on sd_buff_din before the host can answer with sd_ack.
+	wire        save_prime = (jstate == J_SREQ) || (jstate == J_SWAITH);
+	wire  [7:0] buf_raddr = (jstate == J_LCOPY) ? widx :
+	                        save_prime ? 8'd0 : sd_buff_addr[7:0];
 
 	always @(posedge clk) begin
 		if (buf_we) sec_buf[buf_waddr] <= buf_wdata;
@@ -199,9 +205,9 @@ module save_file (
 			rf           <= 2'd0;
 			waitc        <= 3'd0;
 			lo_byte      <= 8'hFF;
-			img_secs     <= 9'd0;
-			load_pending <= 1'b0;
-			img_ready    <= 1'b0;
+			// Main does not remount the save image on a core reset, so
+			// keep img_secs and img_ready; restart an interrupted load.
+			load_pending <= (img_secs != 9'd0) && !img_ready;
 			sd_rd        <= 1'b0;
 			sd_wr        <= 1'b0;
 			sd_lba       <= 32'd0;
@@ -210,17 +216,6 @@ module save_file (
 			f_byte       <= 8'hFF;
 		end else begin
 			f_we <= 1'b0;
-
-			if (img_mount_p) begin
-				img_secs <= mnt_secs;
-				if (mnt_secs == 9'd0) begin
-					img_ready    <= 1'b1;
-					load_pending <= 1'b0;
-				end else begin
-					img_ready    <= 1'b0;
-					load_pending <= 1'b1;
-				end
-			end
 
 			case (jstate)
 			J_IDLE: begin
@@ -348,6 +343,19 @@ module save_file (
 
 			default: jstate <= J_IDLE;
 			endcase
+		end
+
+		// A mount pulse is accepted even while reset is held: Main can
+		// mount the save image before the core leaves reset.
+		if (img_mount_p) begin
+			img_secs <= mnt_secs;
+			if (mnt_secs == 9'd0) begin
+				img_ready    <= 1'b1;
+				load_pending <= 1'b0;
+			end else begin
+				img_ready    <= 1'b0;
+				load_pending <= 1'b1;
+			end
 		end
 	end
 

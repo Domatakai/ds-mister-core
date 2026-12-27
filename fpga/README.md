@@ -1011,9 +1011,13 @@ does:
   512-byte sector at a time. The chip has one read port, so the engine
   borrows it while filling a sector; the chip is held in reset while the
   engine touches its memory, and probe, erase and a new save wait until
-  the engine is idle. The chip backs only the first 64 KB of a part larger
-  than that (EEPROM 128K and the FLASH sizes), so a longer image loads its
-  first 64 KB and the rest is dropped.
+  the engine is idle. The mounted image and its ready state survive a core
+  reset; a reset during a load restarts the copy from sector 0. **Save
+  save data** is blocked while the boot menu is on a slot other than the
+  most recent F1 load, so a save cannot go into another game's file. The
+  chip backs only the first 64 KB of a part larger than that (EEPROM 128K
+  and the FLASH sizes), so a longer image loads its first 64 KB and the
+  rest is dropped.
 - **The erase row uses the chip's real command path.** It takes the chip
   over briefly while the probe is idle: FLASH gets WREN then chip erase
   (60h) and waits for WIP; EEPROM and FRAM have no erase command, so WREN
@@ -2555,8 +2559,10 @@ vvp /tmp/tb_ddrb
 #     and clamped to 512 MB, window following boot_slot, slot list and
 #     sizes surviving a core reset, and the AUXSPI probe classifying each
 #     slot's parsed chip (including a NAND record, which has no SPI part),
-#     plus a slot overwritten by a fifth game and a probe abandoned by
-#     Clear game slots
+#     plus a slot overwritten by a fifth game, a probe abandoned by
+#     Clear game slots, a mounted save image surviving a core reset, and
+#     Save save data blocked while the boot slot differs from the
+#     last-loaded slot
 iverilog -g2012 -o /tmp/tb_cart tb/tb_cart_slot.sv \
          rtl/cart/cart_slot.sv rtl/cart/save_spi.sv rtl/cart/save_probe.sv \
          rtl/cart/save_file.sv rtl/cart/save_type_map.sv
@@ -2880,9 +2886,11 @@ vvp /tmp/tb_flash
 # 26c. save file — the SD save image: a 600-byte image mounts and loads
 #      two sectors into the chip, the tail stays FFh, a blank image is
 #      ready at once, Save save data writes all 128 sectors and every
-#      word matches, a .sav download fills the chip and another
-#      extension touches nothing, and a .sav longer than 64 KB is
-#      dropped rather than folded back
+#      word matches, word 0 is on the buffer before sd_ack, the mounted
+#      image stays ready across a core reset, a reset during a load
+#      restarts it from sector 0, a .sav download fills the chip and
+#      another extension touches nothing, and a .sav longer than 64 KB
+#      is dropped rather than folded back
 iverilog -g2012 -o /tmp/tb_savefile tb/tb_save_file.sv \
          rtl/cart/save_file.sv rtl/cart/save_spi.sv
 vvp /tmp/tb_savefile
