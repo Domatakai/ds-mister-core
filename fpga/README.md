@@ -67,10 +67,12 @@ is written down rather than left to be discovered:
   need `SOUNDCNT` bit 15 set. The erase
   row runs the chip's own SPI commands: WREN plus chip erase (60h) for
   FLASH, and WREN plus page WR of `FFh` with WIP waits for EEPROM/FRAM.
+  The save image loads from SD slot 0 (`saves/NDS/<rom>.sav`) on mount
+  and writes back through **Save save data**.
   Missing: the address space above 64 KB on the parts larger than that
   (they carry data below 64 KB — see `tb_flash_save` — and read `FFh`
   above it), NAND saves (the OSD row exists, but the probe finds no chip),
-  `.sav` persistence, and the `0x0555`/`0x0AAA` cart unlock sequence.
+  and the `0x0555`/`0x0AAA` cart unlock sequence.
 - **M5, sensors** — the microphone is Off / R3 button / Host device. Host
   device is the board's LTC2308 converter, one channel at 48 kHz, which is the
   only input path there is: the HPS has no audio capture, so a USB microphone
@@ -746,7 +748,7 @@ of scope while the core targets NDS.
 | ARM9/ARM7, CP15, bus, DMA, timers, IPC, maths, IRQ, HALT | yes |
 | RTC (`4000138h`) | **yes** (no alarm `/INT`) |
 | SPI: firmware, touchscreen, power | **yes** (HLE default, F5 image in DDR3) |
-| AUXSPI cartridge saves | yes (chip, probe, erase row; no `.sav` write-back) |
+| AUXSPI cartridge saves | yes (chip, probe, erase row, `.sav` SD image load/save) |
 | 2D engines A/B, VRAM banking | text BGs and regular OBJ; affine/bitmap, mosaic, blending in M3 |
 | 3D geometry/raster | flat-shaded, untextured, alpha test |
 | SPU channels | **yes** (capture to main RAM) |
@@ -1000,18 +1002,18 @@ does:
   what the bus said. The probe writes a two-byte signature, reads it back
   through the candidate address mirrors to size the part, and restores the
   original bytes, so an existing save image is left as it was found.
-- **A save image loads into the cart's chip.** `rtl/cart/save_file.sv` takes
-  the `.sav` the HPS downloads — recognised by the file's own extension
-  through `ioctl_file_ext`, not by a guessed index — and writes both bytes of
-  every word into the chip's memory. The chip backs only the first 64 KB of
-  a part larger than that (EEPROM 128K and the FLASH sizes), so a longer
-  `.sav` loads its first 64 KB and the rest is dropped, which is the chip's
-  own documented truncation. Writing the save back out is **not**
-  built: it needs a second read port on that memory, which infers a second
-  64 KB array and puts the design 164 combinational nodes past the device's
-  limit (83,984 against 83,820). Sharing the one port instead leaves the
-  array uninferred. `AREA.md` records all four attempts and their numbers; the
-  write direction is the open item, not a working feature.
+- **A save image loads and saves through SD slot 0.** `rtl/cart/save_file.sv`
+  takes the image Main mounts from `saves/NDS/<rom>.sav` (F1's `S` flag)
+  and copies its first 64 KB into the chip when it is mounted. A `.sav`
+  sent over the ioctl download stream also fills the chip, recognised by
+  its extension through `ioctl_file_ext`, not a guessed index. **Save save
+  data** (status 122) copies the chip's 64 KB back to the image one
+  512-byte sector at a time. The chip has one read port, so the engine
+  borrows it while filling a sector; the chip is held in reset while the
+  engine touches its memory, and probe, erase and a new save wait until
+  the engine is idle. The chip backs only the first 64 KB of a part larger
+  than that (EEPROM 128K and the FLASH sizes), so a longer image loads its
+  first 64 KB and the rest is dropped.
 - **The erase row uses the chip's real command path.** It takes the chip
   over briefly while the probe is idle: FLASH gets WREN then chip erase
   (60h) and waits for WIP; EEPROM and FRAM have no erase command, so WREN
@@ -1216,7 +1218,8 @@ fpga/
                           divides those, and the RTC's second divider stays
                           on its own crystal reference       [SIM-VERIFIED]
   tb/tb_cart_slot.sv      DDR3 download + capacity + four game slots,
-                          save-type OSD index mapping
+                          save-type OSD index mapping, SD save-image
+                          load/save arbiter
                                                           [SIM-VERIFIED]
   tb/tb_boot_menu.sv      menu layout, bar, boot pulse, passthrough
                                                           [SIM-VERIFIED]
@@ -2179,6 +2182,7 @@ On first boot you should see:
 | Touchpad stylus | with **Touch & Pad → Touchpad stylus → Absolute** and a finger on a DualShock 4 / DualSense touchpad after switching Light Gun mode on, the pen sits where the finger is on the bottom screen and follows a drag; **Stylus tap** (L2) presses it |
 | RTC source | with **Firmware → RTC source → Host**, a game that shows the date (or the firmware's own clock) matches the MiSTer to the minute, and it keeps counting after the core starts; with **Internal** it comes up on the core's fixed start date |
 | `.nds` load (F1) | a game in `/media/fat/games/NDS` lists whatever the case of its extension; progress bar completes for any ROM size; cart LED activity; no freezes (ioctl_wait backpressure holds under DDR3 contention) |
+| Save save data | with a game loaded and the save type set, choose **Save save data**: Main creates or updates `/media/fat/saves/NDS/<rom>.sav`, and loading the game again restores the save |
 | Boot menu | load two or three games in a row, press Select: each row shows the title, the four-letter game code and the size each ROM header declares, the footer reads `64M SLOT`; `A` reboots into that game; the list is still there after the reboot |
 | `.cht` load (F2) | accepted without wedging; codes parsed (they take effect at M1 bus level — RAM patches are simulated, not yet exercised by a running game) |
 | Input | D-pad/buttons/keys move KEYINPUT (visible via Diagnostics bus LEDs) |
@@ -2873,10 +2877,12 @@ iverilog -g2012 -o /tmp/tb_flash tb/tb_flash_save.sv rtl/cart/save_spi.sv
 vvp /tmp/tb_flash
 # TB FLASH SAVE PASS
 
-# 26c. save file — a .sav download fills the chip's memory byte for byte, a
-#      download with any other extension touches nothing, and a .sav longer
-#      than the chip's 64 KB is dropped rather than folded back onto the
-#      bytes already loaded
+# 26c. save file — the SD save image: a 600-byte image mounts and loads
+#      two sectors into the chip, the tail stays FFh, a blank image is
+#      ready at once, Save save data writes all 128 sectors and every
+#      word matches, a .sav download fills the chip and another
+#      extension touches nothing, and a .sav longer than 64 KB is
+#      dropped rather than folded back
 iverilog -g2012 -o /tmp/tb_savefile tb/tb_save_file.sv \
          rtl/cart/save_file.sv rtl/cart/save_spi.sv
 vvp /tmp/tb_savefile
@@ -3310,7 +3316,7 @@ this core added:
 
 | Group | Rows |
 |---|---|
-| **Slot-1 Card** | load `.nds` into the next free slot (F1), **Slot-2 RAM expansion Off / 8 / 16 / 32 MB** (main-bus RAM at 0x09000000 for the games that ask for the pak: the official pak is 8 MB, the unofficial ones 16 and 32 MB, the last from DDR3), save type, erase, **Boot menu** (also on the pad's Select), **Clear game slots** |
+| **Slot-1 Card** | load `.nds` into the next free slot (F1), **Slot-2 RAM expansion Off / 8 / 16 / 32 MB** (main-bus RAM at 0x09000000 for the games that ask for the pak: the official pak is 8 MB, the unofficial ones 16 and 32 MB, the last from DDR3), save type, **Save save data** (writes the 64 KB save to the SD image), erase, **Boot menu** (also on the pad's Select), **Clear game slots** |
 | **Screens** | screen layout **Vertical / Horizontal / Top only / Bottom only** (the DS's own arrangement is the default), rotation 0-270, swap screens, aspect, **Backlight Dim / Low / Medium / High / Brightest** (the panel gain the DS's backlight steps map to), scanlines, refresh rate Native 59.82 / 59.95 / 60.00, video output HDMI 256x384 / CRT 240p side by side / CRT 240p single / CRT 31 kHz, video filter Off / Soft / Smooth / Sharp, **LCD colour** Original / DS LCD / Vivid / Warm / Cool / Grayscale |
 | **Sound** | master volume, **Sound output Stereo / Mono / Headphones** (the DS Settings wording), SPU sync, I²S latency 1 / 2 / 4 frames, audio filter Off / Warm / Bright / Bass, stereo width Off / Soft / Strong |
 | **Touch & Pad** | stylus cursor Off / D-pad / Left stick / Pointer (USB or Bluetooth mouse, trackpad, pen tablet), **Touchpad stylus Off / Absolute** (a DualShock 4 or DualSense touchpad, or any light gun, in MiSTer's Light Gun mode), stylus tap L2 / R2 / L3 / R3, **Lid close Ignore / L2+R2 / L3+R3**, **Microphone Off / Button / Host device** (Host device samples the board ADC at 48 kHz; the mic has to be wired to the ADC pins), rumble pak, **motion pak Off / On** (slot-2 Motion Pack on the sticks), face + shoulder swaps, pad profile |
@@ -3452,7 +3458,8 @@ did.
 The menu a running cartridge shows is the cartridge's: rows that only mean
 something while a game is up carry an `h0` prefix, so the OSD hides them until
 `status_menumask` bit 0 (a `.nds` has finished downloading) sets — save type,
-erase save data, CPU overclock, auto overclock and *Disable all cheats*.
+save save data, erase save data, CPU overclock, auto overclock and *Disable
+all cheats*.
 **Boot menu** and **Clear game slots** carry `h1` (bit 1 = at least one slot
 holds a game), because they are about staged games rather than the running one.
 Nothing is removed from the menu, only hidden while it cannot apply.
@@ -3499,7 +3506,7 @@ diagnostics overlay only — NTSC-U, NTSC-J and PAL carts all boot.
 | M1 | Skeleton, boot, HLE BIOS, main RAM, input + DDR3 cart paths | **complete** | — |
 | M2 | 2D engines A/B (text BGs and regular OBJ, both engines' fetches in bursts and the OAM scan pipelined so a line fits its period), VRAM banking, DMA | **complete** | — |
 | M3 | GXFIFO → serialised multiplier → triangle setup → flat rasteriser → VRAM write-back → 3D layer composited by engine A; the rest of the 2D renderer (affine BG, bitmap BG modes, affine/bitmap OBJ, mosaic, blending) | **working** | Affine BG, bitmap BG modes, affine/bitmap OBJ, mosaic, blending, fog, edge marking, toon shading, textures, lighting, matrix store/restore, polygon clip, span fill |
-| M4 | Sixteen SPU channels (PCM8/PCM16/ADPCM, loops, pan, master volume, 48 kHz mix) and sound capture to RAM (PCM16/PCM8, mixer or channel source, addition, DAD/LEN/CNT); AUXSPI save probe over an emulated EEPROM/FRAM/FLASH chip with the erase row on the chip's SPI erase/write commands; MT-32-pi MIDI and its return mix; timers, IPC, maths, per-CPU IRQ banks, HALT, RTC and the three-device SPI bus | **working** | `.sav` persistence, NAND saves, cart unlock sequence, FLASH above its 64 KB backed window |
+| M4 | Sixteen SPU channels (PCM8/PCM16/ADPCM, loops, pan, master volume, 48 kHz mix) and sound capture to RAM (PCM16/PCM8, mixer or channel source, addition, DAD/LEN/CNT); AUXSPI save probe over an emulated EEPROM/FRAM/FLASH chip with the erase row on the chip's SPI erase/write commands; MT-32-pi MIDI and its return mix; timers, IPC, maths, per-CPU IRQ banks, HALT, RTC and the three-device SPI bus | **working** | NAND saves, cart unlock sequence, FLASH above its 64 KB backed window |
 | M5 | Microphone Off / R3 button / board ADC (LTC2308 at 48 kHz through the touchscreen's AUX channel) and the SPI touchscreen; slot-2 rumble pak (open-bus pattern, pad motors); the lid chord on `EXTKEYIN` | **working** | DS-to-DS wireless |
 | M6 | Cheat engine (Action Replay, matching entries walked one per clock), the DS-native menu, profiles, the video/audio filter rows, the input replay log and its status strip | **partial** | Save states, rewind |
 

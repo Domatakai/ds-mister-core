@@ -29,6 +29,18 @@ reg [26:0] ioctl_addr = 0;
 reg [15:0] ioctl_dout = 0;
 reg ioctl_wr = 0;
 reg [15:0] ioctl_index = 1;
+reg [31:0] ioctl_file_ext = 32'hFFFF_FFFF;
+reg save_action = 0;
+reg img_mounted = 0;
+reg [63:0] img_size = 0;
+reg sd_ack = 0;
+reg [12:0] sd_buff_addr = 0;
+reg [15:0] sd_buff_dout = 0;
+reg sd_buff_wr = 0;
+wire sd_rd, sd_wr;
+wire [31:0] sd_lba;
+wire [5:0] sd_blk_cnt;
+wire [15:0] sd_buff_din;
 
 wire ioctl_wait;
 wire [7:0] ddr_burstcnt;
@@ -55,6 +67,9 @@ wire [15:0] save_din;
 wire cart_loaded;
 wire [31:0] rom_bytes;
 wire [31:0] slot_code;
+wire save_ready;
+reg saw_mem_own = 0;
+always @(posedge clk) if (dut.sav_mem_own) saw_mem_own <= 1'b1;
 
 // game slots
 reg  [1:0] boot_slot = 2'd0;
@@ -88,6 +103,14 @@ cart_slot dut (
 	.win_req(win_req), .win_addr(win_addr),
 	.win_valid(win_valid), .win_data(win_data),
 	.erase_save(erase_save), .save_type(save_type),
+	.save_action(save_action),
+	.img_mounted(img_mounted), .img_size(img_size), .sd_ack(sd_ack),
+	.sd_rd(sd_rd), .sd_wr(sd_wr), .sd_lba(sd_lba),
+	.sd_blk_cnt(sd_blk_cnt), .sd_buff_addr(sd_buff_addr),
+	.sd_buff_dout(sd_buff_dout), .sd_buff_wr(sd_buff_wr),
+	.sd_buff_din(sd_buff_din),
+	.ioctl_file_ext(ioctl_file_ext),
+	.save_ready(save_ready),
 	.save_req(save_req), .save_wr(save_wr),
 	.save_addr(save_addr), .save_din(save_din), .save_done(1'b0),
 	.cart_loaded(cart_loaded), .rom_bytes(rom_bytes), .slot_code(slot_code),
@@ -165,6 +188,57 @@ task send_word;
 		ioctl_wr   <= 1;
 		@(posedge clk);
 		ioctl_wr   <= 0;
+	end
+endtask
+
+// SD save-image host model: mount, and serve sector requests until the
+// save_file job ends. A load feeds pat+k into the sector buffer; a save
+// only handshakes (the data path is checked in tb_save_file).
+task mount_test_image;
+	input [63:0] size;
+	begin
+		@(negedge clk);
+		img_size    = size;
+		img_mounted = 1'b1;
+		@(negedge clk);
+		img_mounted = 1'b0;
+		@(negedge clk);
+	end
+endtask
+
+task serve_sd_job;
+	input [15:0] pat;
+	integer guard, k;
+	reg [15:0] w;
+	begin
+		guard = 0;
+		while (dut.sav_busy === 1'b1 && guard < 400000) begin
+			if (sd_rd === 1'b1) begin
+				@(negedge clk);
+				sd_ack = 1'b1;
+				for (k = 0; k < 256; k = k + 1) begin
+					w = pat + k[15:0];
+					@(negedge clk);
+					sd_buff_addr = k[7:0];
+					sd_buff_dout = w;
+					sd_buff_wr   = 1'b1;
+					@(negedge clk);
+					sd_buff_wr   = 1'b0;
+				end
+				repeat (2) @(negedge clk);
+				sd_ack = 1'b0;
+				@(negedge clk);
+			end else if (sd_wr === 1'b1) begin
+				@(negedge clk);
+				sd_ack = 1'b1;
+				repeat (4) @(negedge clk);
+				sd_ack = 1'b0;
+				@(negedge clk);
+			end else begin
+				@(negedge clk);
+				guard = guard + 1;
+			end
+		end
 	end
 endtask
 
@@ -399,6 +473,75 @@ initial begin
 	wait_det(2'd0, 3'd3);
 	check("the probe classifies slot 0's chip as FLASH 512K",
 	      slot_save_det[3:0] === 4'd3);
+
+	// --- save image arbiter: the SD save job owns the chip's read port
+	//     and memory while it runs. Probe, erase and a new save action wait,
+	//     and they recover when the job ends.
+	dut.u_chip.mem[16'h0100] = 8'hA1;
+	dut.u_chip.mem[16'h0101] = 8'hB2;
+	dut.u_chip.mem[16'h0102] = 8'hC3;
+	dut.u_chip.mem[16'h0103] = 8'hD4;
+	check("SAVE: no image -> save_ready low", save_ready === 1'b0);
+	mount_test_image(64'd0);       // blank save: ready at once, no load
+	repeat (5) @(posedge clk);
+	check("SAVE: blank image -> save_ready high", save_ready === 1'b1);
+	@(negedge clk); save_action = 1'b1;
+	@(negedge clk); save_action = 1'b0;
+	#1;
+	check("SAVE: OSD action starts the job",
+	      dut.sav_busy === 1'b1 && dut.sav_mem_own === 1'b1);
+	begin : hold_chip
+		integer k;
+		reg cs_ok;
+		cs_ok = 1'b1;
+		for (k = 0; k < 30; k = k + 1) begin
+			@(posedge clk);
+			if (dut.chip_cs !== 1'b1 || dut.u_chip.cs_n !== 1'b1)
+				cs_ok = 1'b0;
+		end
+		check("SAVE: chip select high, chip reset",
+		      cs_ok && dut.chip_reset === 1'b1 && dut.u_chip.ph === 2'd0);
+	end
+	@(negedge clk); erase_save = 1;
+	@(negedge clk); erase_save = 0;
+	repeat (20) @(posedge clk);
+	check("SAVE: erase blocked during the job",
+	      dut.er_own === 1'b0 && dut.er_state === 3'd0 &&
+	      dut.u_chip.mem[16'h0100] === 8'hA1);
+	save_osd = 4'd7;                // FLASH 1M: needs a new probe
+	repeat (100) @(posedge clk);
+	check("SAVE: probe waits during the job",
+	      dut.probing === 1'b0 && slot_save_det[3:0] === 4'd3);
+	serve_sd_job(16'h0000);
+	repeat (8) @(posedge clk);
+	check("SAVE: job ends, chip released",
+	      dut.sav_busy === 1'b0 && dut.chip_reset === 1'b0);
+	wait_det(2'd0, 4'd4);
+	check("SAVE: probe runs after the job", slot_save_det[3:0] === 4'd4);
+	check("SAVE: save_ready high after probe", save_ready === 1'b1);
+	save_osd = 4'd6;                // back to FLASH 512K for the erase tests
+	wait_det(2'd0, 4'd3);
+	check("SAVE: chip classifies again", slot_save_det[3:0] === 4'd3);
+
+	// --- a mounted image loads on its own; the copy owns the memory
+	saw_mem_own = 1'b0;
+	mount_test_image(64'd512);
+	begin : wait_load
+		integer k;
+		k = 0;
+		while (dut.sav_busy !== 1'b1 && k < 1000) begin
+			@(posedge clk);
+			k = k + 1;
+		end
+	end
+	check("LOAD: mount starts the load job", dut.sav_busy === 1'b1);
+	serve_sd_job(16'hBEEF);
+	repeat (8) @(posedge clk);
+	check("LOAD: pattern bytes land in chip",
+	      dut.u_chip.mem[0] === 8'hEF && dut.u_chip.mem[1] === 8'hBE &&
+	      dut.u_chip.mem[510] === 8'hEE && dut.u_chip.mem[511] === 8'hBF);
+	check("LOAD: load job owns memory and ends",
+	      saw_mem_own === 1'b1 && dut.sav_busy === 1'b0);
 
 	// --- erase row: the OSD action runs the chip's real command path.
 	//     Slot 0 is FLASH 512K: WREN then chip erase (60h) clears its 64 KB

@@ -64,15 +64,18 @@ module save_spi (
 	output     [7:0]  status_o, // live status register (diagnostics)
 	output            present,  // a chip is fitted for this type
 
-	// Save-file ports (see save_file): a .sav load writes bytes here. This
-	// stays a write port with the one read port the chip already has: a
-	// second read port infers a second 64 KB RAM and its pass-through logic
-	// puts the design past the device's combinational-node limit (measured:
-	// 83,984 against 83,820), which is why the save direction is not built.
+	// Save-file ports (see save_file): a .sav load or SD image load writes
+	// bytes here through the chip's write port.
 	input             ld_we,
 	input      [15:0] ld_addr,
 	input      [7:0]  ld_byte,
-	output            wrote     // one cycle: the chip programmed a byte
+	output            wrote,    // one cycle: the chip programmed a byte
+
+	// Save-file read port: the file engine owns the chip's one read port
+	// while it fills a save sector. The read address is registered at the RAM.
+	input             up_en,
+	input      [15:0] up_addr,
+	output     [7:0]  up_data
 );
 
 	localparam [3:0] T_EEP64 = 4'd1, T_EEP8 = 4'd2,
@@ -136,6 +139,12 @@ module save_spi (
 	initial $readmemh("rtl/cart/save_blank.hex", mem);
 	reg  [15:0] ridx = 0;
 	reg  [7:0]  mout = 8'hFF;
+	// One registered read port: the address mux feeds a register, and that
+	// register feeds the RAM. Upload owns the address while up_en is high,
+	// the chip owns it otherwise.
+	wire [15:0] read_addr = up_en ? up_addr : ridx;
+	reg  [15:0] raddr = 16'd0;
+	assign up_data = mout;
 
 	reg         wr_en = 0;
 	reg  [15:0] wr_idx = 0;
@@ -155,7 +164,8 @@ module save_spi (
 		else if (wr_en)   mem[wr_idx]       <= wr_byte;
 	end
 
-	always @(posedge clk) mout <= mem[ridx];
+	always @(posedge clk) raddr <= read_addr;
+	always @(posedge clk) mout <= mem[raddr];
 
 	//------------------------------------------------------------------
 	// status register and program timing
@@ -180,7 +190,7 @@ module save_spi (
 	reg  [7:0]  rd_byte = 8'hFF;
 
 	reg         cs_d = 1'b1;
-	reg  [1:0]  pf = 2'd0;      // read prefetch pipeline
+	reg  [2:0]  pf = 3'd0;      // read prefetch pipeline: one stage for raddr
 	reg  [7:0]  ans_p = 8'hFF;
 	reg         stage = 1'b0;
 
@@ -270,7 +280,7 @@ module save_spi (
 			addr   <= 24'd0;
 			idleft <= 2'd0;
 			wrpend <= 1'b0;
-			pf     <= 2'd0;
+			pf     <= 3'd0;
 			ridx   <= 16'd0;
 			erasing <= 1'b0;
 			erase_pend <= 1'b0;
@@ -297,8 +307,8 @@ module save_spi (
 		end
 
 		// read prefetch: ridx/mout run one byte ahead of the data phase
-		if (pf[1]) begin rd_byte <= mout; rd_win <= win_sel; end
-		pf <= {pf[0], 1'b0};
+		if (pf[2]) begin rd_byte <= mout; rd_win <= win_sel; end
+		pf <= {pf[1:0], 1'b0};
 
 		// chip select framing
 		if (cs_d && !cs_n) begin
@@ -309,7 +319,7 @@ module save_spi (
 			addr   <= 24'd0;
 			idleft <= 2'd0;
 			wrpend <= 1'b0;
-			pf     <= 2'd0;
+			pf     <= 3'd0;
 		end
 		if (!cs_d && cs_n) begin
 			// transaction end: a write starts its program time now
@@ -370,7 +380,7 @@ module save_spi (
 				if (aleft == 3'd1) begin
 					ph      <= 2'd2;
 					ridx    <= idx_step;
-					pf      <= 2'd1;
+					pf      <= 3'd1;
 					win_sel <= win_step;
 				end else begin
 					aleft <= aleft - 3'd1;
@@ -382,7 +392,7 @@ module save_spi (
 				8'h0B: begin // RD: answer from rd_byte, walk on (inside window)
 					addr    <= addr_inc;
 					ridx    <= idx_inc;
-					pf      <= 2'd1;
+					pf      <= 3'd1;
 					win_sel <= win_inc;
 				end
 				8'h02,
@@ -445,7 +455,7 @@ module save_spi (
 			wip    <= 1'b0;
 			wcnt   <= 10'd0;
 			cs_d   <= 1'b1;
-			pf     <= 2'd0;
+			pf     <= 3'd0;
 			wr_en  <= 1'b0;
 		end
 	end

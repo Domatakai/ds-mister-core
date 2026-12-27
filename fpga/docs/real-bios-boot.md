@@ -169,7 +169,7 @@ ALMs, 37,173 registers, 4,126,040 bytes, `emu` setup -5.602 ns,
   shadow first, then the firmware image, then `fw_default` when no image is
   loaded.
 - Writes stay volatile: uploading a changed firmware image back to the HPS
-  is not built, like the `.sav` write-back. Document that limit.
+  is not built. Document that limit.
 - Tests: extend `tb_spi` for header bytes, image reads, settings writes and
   fallback. No real firmware image in the repository.
 

@@ -8267,7 +8267,7 @@ and D on). The rows `nds-map-s4` and `nds-map-s2` are in `fits.csv`.
 
 | fit | LABs | ALMs | regs | `emu` setup | TNS | hold | worst hold | `pll_hdmi` | rbf |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| both bank writes captured | 4,183 | 39,908 | 37,100 | -5.359 | -31,891.937 | +0.253 | +0.253 | +0.202 | 4,105,804 |
+| both bank writes captured, save-type mapping | 4,183 | 39,908 | 37,100 | -5.359 | -31,891.937 | +0.253 | +0.253 | +0.202 | 4,105,804 |
 | nds-map-s2 | 4,187 | 39,982 | 37,173 | -5.602 | -34,210.071 | +0.244 | +0.244 | +0.128 | 4,126,040 |
 
 Seed 4 uses 4,183 of 4,191 LABs (8 free), 39,908 ALMs, 37,100
@@ -8308,6 +8308,64 @@ LABs at seed 4, 4,112 at seed 2), seed 4 grows by 57 LABs and seed 2 by
 75; the ALM counts move by +1,478 and +1,592. The fit is much fuller:
 8 free LABs at seed 4 and 4 at seed 2, against 65 and 79 before.
 
-The label `both bank writes captured` moves from the save families seed
-4 row to the save-type mapping seed 4 row. The save families row is
-`both bank writes captured, save families`.
+The label `both bank writes captured` moves from the save-type mapping
+seed 4 row to the SD save-image seed 4 row. The save-type mapping row is
+`both bank writes captured, save-type mapping`.
+
+### SD save-image write-back (2026-12-27)
+
+The SD save-image tree (fingerprint `45aa07392c6d`) replaces the upload
+request experiment with the stock SD save-image path:
+`saves/NDS/<rom>.sav` is mounted on slot 0 (`P1FS1,NDS;`), the first
+64 KB loads into the chip on mount, and **Save save data** (status 122)
+writes all 128 512-byte sectors back through `sd_*`. `save_file` keeps a
+256 x 16 sector buffer that infers as one 4,096-bit block RAM (`sec_buf`),
+and `cart_slot` stops probe, erase and a new save while the file engine
+is busy.
+
+Both fits ran from fresh scratch copies `nds-sd-s4` and `nds-sd-s2`
+(SEED 4 and SEED 2, TDS off, effort 8.0, `ALL` processors, retiming, P
+and D on). The rows `nds-sd-s4` and `nds-sd-s2` are in `fits.csv`.
+
+| fit | LABs | ALMs | regs | `emu` setup | TNS | hold | worst hold | `pll_hdmi` | rbf |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| both bank writes captured | 4,162 | 39,152 | 36,975 | -5.357 | -41,249.714 | +0.249 | +0.246 | +0.197 | 4,130,400 |
+| nds-sd-s2 | 4,162 | 39,202 | 37,211 | -5.382 | -38,693.152 | +0.250 | +0.250 | +0.424 | 4,104,208 |
+
+Seed 4 uses 4,162 of 4,191 LABs (29 free), 39,152 ALMs, 36,975
+registers and a 4,130,400-byte rbf, in 1:05:37. Seed 2 uses 4,162 LABs
+(29 free), 39,202 ALMs, 37,211 registers and a 4,104,208-byte rbf, in
+1:07:13. Both keep 378 RAM blocks, 66 DSP blocks and 2,890,532 block
+memory bits.
+
+Setup slack per clock, in ns:
+
+| clock | SD save image, seed 4 | SD save image, seed 2 |
+|---|---:|---:|
+| `emu` | -5.357 | -5.382 |
+| `pll_hdmi` | +0.197 | +0.424 |
+| `h2f_user0_clk` | +2.916 | +3.784 |
+| `FPGA_CLK1_50` | +6.747 | +5.920 |
+| `FPGA_CLK2_50` | +9.987 | +10.773 |
+| `pll_audio` | +16.020 | +15.346 |
+| `FPGA_CLK3_50` | +18.823 | +18.793 |
+
+Hold slack per clock, in ns:
+
+| clock | SD save image, seed 4 | SD save image, seed 2 |
+|---|---:|---:|
+| `emu` | +0.249 | +0.250 |
+| `pll_hdmi` | +0.246 | +0.257 |
+| `pll_audio` | +0.265 | +0.275 |
+| `FPGA_CLK1_50` | +0.276 | +0.300 |
+| `FPGA_CLK2_50` | +0.313 | +0.321 |
+| `h2f_user0_clk` | +0.362 | +0.418 |
+| `FPGA_CLK3_50` | +0.456 | +0.447 |
+
+Both seeds close `pll_hdmi`: seed 4 at +0.197 ns and seed 2 at +0.424
+ns. `emu` setup is red at both (-5.357 and -5.382). Hold passes at all
+clocks; the worst hold is +0.246 ns on `pll_hdmi` at seed 4 and +0.250
+ns on `emu` at seed 2. Against the save-type mapping tree `93c8bed0e803`
+(4,183 LABs at seed 4, 4,187 at seed 2), seed 4 drops 21 LABs and seed 2
+drops 25; the ALM counts move by -756 and -780. The sector buffer adds
+one RAM block and 4,096 block memory bits at both seeds.

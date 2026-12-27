@@ -21,7 +21,7 @@
     "id": "M4",
     "scope": "Sixteen SPU channels (PCM8/PCM16/ADPCM, loops, pan, master volume, 48 kHz mix) and sound capture to RAM (PCM16/PCM8, mixer or channel source, addition, DAD/LEN/CNT); AUXSPI save probe over an emulated EEPROM/FRAM/FLASH chip with the erase row on the chip's SPI erase/write commands; MT-32-pi MIDI and its return mix; timers, IPC, maths, per-CPU IRQ banks, HALT, RTC and the three-device SPI bus",
     "state": "working",
-    "left": "`.sav` persistence, NAND saves, cart unlock sequence, FLASH above its 64 KB backed window"
+    "left": "NAND saves, cart unlock sequence, FLASH above its 64 KB backed window"
   },
   "M5": {
     "id": "M5",

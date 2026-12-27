@@ -460,6 +460,16 @@ initial begin
 	check("display and DMA IRQ acknowledge drop both lines",
 	      dut.irq9_cpu === 1'b0 && dut.irq7_cpu === 1'b0);
 
+	// --- OSD "Save save data" action -> one-cycle pulse to the cart slot
+	@(negedge clk);
+	check("save action: idle before the action", dut.save_action_p === 1'b0);
+	force dut.status = (128'd1 << 122);
+	#1;
+	check("save action: OSD action pulses", dut.save_action_p === 1'b1);
+	@(posedge clk);
+	#1;
+	check("save action: pulse is one cycle", dut.save_action_p === 1'b0);
+
 	if (errors == 0) $display("tb_nds_top: PASS");
 	else             $display("tb_nds_top: FAIL (%0d errors)", errors);
 	$finish;

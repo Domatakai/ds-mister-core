@@ -69,6 +69,7 @@ export const OSD_ROOT: OsdSubmenu = {
           label: "Slot-2 RAM expansion",
           options: ["Off", "8 MB", "16 MB", "32 MB"],
         },
+        { id: "cart.save", kind: "action", label: "Save save data" },
         { id: "cart.erase", kind: "action", label: "Erase save data" },
         { id: "cart.bootmenu", kind: "action", label: "Boot menu" },
         { id: "cart.clearslots", kind: "action", label: "Clear game slots" },

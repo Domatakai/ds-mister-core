@@ -131,7 +131,7 @@ export const PARITY: ParityGroup[] = [
       {
         name: "Save types — EEPROM, FLASH, FRAM, NAND",
         status: "In progress",
-        evidence: "tb_save_probe classifies EEPROM 0.5K/8K/512K/128K, FLASH 256K/512K/1M/8M and FRAM 8K/32K, and maps every OSD save-type option index through save_type_map; NAND answers open bus and reports no chip (not modelled), so the OSD row seeds it; tb_flash_save covers the 64 KB window; the erase row uses the chip's SPI commands (FLASH WREN + chip erase, EEPROM page WR FFh with WIP waits, FRAM one streaming WR FFh; tb_cart_slot checks the 64 KB FLASH/EEPROM 128K windows, EEPROM 0.5K/8K boundaries and FRAM 8K/32K streams); .sav write-back and FLASH above the 64 KB window are M4",
+        evidence: "tb_save_probe classifies EEPROM 0.5K/8K/512K/128K, FLASH 256K/512K/1M/8M and FRAM 8K/32K, and maps every OSD save-type option index through save_type_map; NAND answers open bus and reports no chip (not modelled), so the OSD row seeds it; tb_flash_save covers the 64 KB window; the erase row uses the chip's SPI commands (FLASH WREN + chip erase, EEPROM page WR FFh with WIP waits, FRAM one streaming WR FFh; tb_cart_slot checks the 64 KB FLASH/EEPROM 128K windows, EEPROM 0.5K/8K boundaries and FRAM 8K/32K streams); the SD save image loads on mount and writes back on the Save save data row (tb_save_file, tb_cart_slot); FLASH above the 64 KB window is an M4 gap",
         milestone: "M4",
       },
       {

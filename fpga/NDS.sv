@@ -91,6 +91,7 @@
 //   [93]    auto overclock   (On/Off. Written On-first (0), so a fresh core
 //                            takes the per-game reference from the loaded
 //                            cart's game code instead of Normal)
+//   [122]   save save data  (action: write the 64 KB save to the SD image)
 //   [123]   clear game slots (action: forget every staged game)
 //   [124]   boot menu        (action: open the in-core game picker)
 //============================================================================
@@ -131,16 +132,17 @@ assign BUTTONS   = 0;
 // menu names games from their own headers. Further extensions would be
 // packed three characters each ("NDSBIN"), with no separator.
 //------------------------------------------------------------------
-localparam [22023:0] CONF_STR = {   // 2753 string bytes, the 6-char `BUILD_DATE
+localparam [22239:0] CONF_STR = {   // 2780 string bytes, the 6-char `BUILD_DATE
                                     // (sys/build_id.tcl: %y%m%d) included
                                     // (tools/confstr_len.py checks the width)
 "NDS MiSTer Test;;",
 "-;",
 "P1,Slot-1 Card;",
-"P1F1,NDS;",
+"P1FS1,NDS;",
 "P1O[89:88],Slot-2 RAM expansion,Off,8 MB,16 MB,32 MB;",
 "P1-;",
 "h0P1O[103:100],Save type,Auto,EEPROM 0.5K,EEPROM 8K,EEPROM 512K,EEPROM 128K,FLASH 256K,FLASH 512K,FLASH 1M,FLASH 8M,FRAM 8K,FRAM 32K,NAND;",
+"h0P1T[122],Save save data;",
 "h0P1T[126],Erase save data;",
 "h1P1T[124],Boot menu;",
 "h1P1T[123],Clear game slots;",
@@ -226,7 +228,7 @@ localparam [22023:0] CONF_STR = {   // 2753 string bytes, the 6-char `BUILD_DATE
 
 //------------------------------------------------------------------
 // HPS I/O — menu, ROM download (F1 .nds), cheat file (F2 .cht),
-// BIOS images (F3 ARM7, F4 ARM9), save file access (sd_*), joysticks, PS/2
+// BIOS images (F3 ARM7, F4 ARM9), save file load / SD save image (sd_*), joysticks, PS/2
 //------------------------------------------------------------------
 wire [127:0] status;
 // OSD row visibility: rows that only mean something while a cartridge is
@@ -241,6 +243,7 @@ wire  [24:0] ps2_mouse;    // hps_io pointing device: stylus "Pointer" mode
 wire  [64:0] rtc_hps;      // the HPS calendar, sent once per core start
 wire  [31:0] joystick_0, joystick_1;
 wire         ioctl_download;
+wire         ioctl_upload;
 wire  [26:0] ioctl_addr;
 wire  [15:0] ioctl_dout;
 wire         ioctl_wr;
@@ -252,14 +255,22 @@ wire         sd_buff_wr;
 wire   [0:0] sd_ack;
 wire   [0:0] img_mounted;
 wire  [63:0] img_size;
+wire  [31:0] sd_lba [0:0];
+wire   [5:0] sd_blk_cnt [0:0];
+wire  [15:0] sd_buff_din [0:0];
+wire  [31:0] sd_lba_w;
+wire   [5:0] sd_blk_cnt_w;
+wire  [15:0] sd_buff_din_w;
 wire         ioctl_wait;   // cart slot or firmware loader backpressure -> HPS
 wire  [31:0] ioctl_file_ext; // extension of the file being downloaded
+wire         save_action_p; // one-cycle OSD "Save save data" pulse
 wire  [15:0] stick0;       // left analog stick (stylus cursor mode)
 wire  [15:0] stick1;       // right analog stick (the motion pak's Z axis)
 
-// no SD block-device saves yet: keep HPS request inputs deasserted
-assign sd_rd = 1'b0;
-assign sd_wr = 1'b0;
+// SD save image on slot 0: /media/fat/saves/NDS/<rom>.sav
+assign sd_lba[0]      = sd_lba_w;
+assign sd_blk_cnt[0]  = sd_blk_cnt_w;
+assign sd_buff_din[0] = sd_buff_din_w;
 
 //------------------------------------------------------------------
 // F2 (.cht) text path: secondary files share the ioctl pipe, keyed by
@@ -322,24 +333,26 @@ hps_io #(.CONF_STR(CONF_STR), .WIDE(1), .VDNUM(1)) hps_io
 	.ioctl_wr(ioctl_wr),
 	.ioctl_index(ioctl_index),
 	.ioctl_wait(ioctl_wait),
-	.ioctl_din(16'd0),            // save write-back not built: see save_file.sv
+	.ioctl_din(16'd0),
+	.ioctl_upload(ioctl_upload),
 	.ioctl_upload_req(1'b0),
 	.ioctl_upload_index(8'd0),
 	.ioctl_file_ext(ioctl_file_ext),
 
+	// SD save image path for NDS (slot 0, saves/NDS/<rom>.sav)
 	.sd_rd(sd_rd),
 	.sd_wr(sd_wr),
-	.sd_lba('{32'd0}),
-	.sd_blk_cnt('{6'd0}),
+	.sd_lba(sd_lba),
+	.sd_blk_cnt(sd_blk_cnt),
 	.sd_buff_dout(sd_buff_dout),
 	.sd_buff_addr(sd_buff_addr),
 	.sd_buff_wr(sd_buff_wr),
-	.sd_buff_din('{16'd0}),
+	.sd_buff_din(sd_buff_din),
 	.sd_ack(sd_ack),
 	.img_mounted(img_mounted),
 	.img_size(img_size),
 
-	// no block-device saves yet: keep the SD request inputs low
+	// status/info are not used by this core
 	.status_in(128'd0),
 	.status_set(1'b0),
 	.info_req(1'b0),
@@ -368,6 +381,7 @@ hps_io #(.CONF_STR(CONF_STR), .WIDE(1), .VDNUM(1)) hps_io
 wire        reset_core    = RESET | status[0] | buttons[1];
 wire        soft_reset    = status[127];
 wire        erase_save    = status[126];
+wire        save_action   = status[122]; // OSD action: write the save to the host
 wire  [3:0] save_osd      = status[103:100]; // OSD option index: Auto,
                                               // EEPROM 0.5K/8K/512K/128K,
                                               // FLASH 256K/512K/1M/8M,
@@ -468,6 +482,7 @@ wire [31:0] slot7_entry;                  // header 0x34 of the boot slot
 reg   [1:0] active_game_slot = 2'd0;      // deliberately not reset
 reg         menu_bit_d  = 1'b0;
 reg         clear_bit_d = 1'b0;
+reg         save_bit_d  = 1'b0;
 reg         j_up_d = 1'b0, j_dn_d = 1'b0, j_a_d = 1'b0, j_sel_d = 1'b0;
 
 wire menu_up  = joystick_0[3]  & ~j_up_d;
@@ -549,8 +564,11 @@ always @(posedge clk_sys) begin
 	j_sel_d     <= joystick_0[10];
 	menu_bit_d  <= menu_action;
 	clear_bit_d <= clear_action;
+	save_bit_d  <= save_action;
 	if (menu_boot) active_game_slot <= menu_boot_sel;
 end
+// one save action per OSD press; cart_slot gates it on chip + image ready
+assign save_action_p = save_action & ~save_bit_d;
 wire reset = reset_hold;
 
 //------------------------------------------------------------------
@@ -1046,6 +1064,18 @@ cart_slot cart_slot (
 	.ioctl_dout(ioctl_dout),
 	.ioctl_wr(ioctl_wr),
 	.ioctl_index(ioctl_index),
+	.save_action(save_action_p),
+	.img_mounted(img_mounted[0]),
+	.img_size(img_size),
+	.sd_ack(sd_ack[0]),
+	.sd_rd(sd_rd[0]),
+	.sd_wr(sd_wr[0]),
+	.sd_lba(sd_lba_w),
+	.sd_blk_cnt(sd_blk_cnt_w),
+	.sd_buff_addr(sd_buff_addr),
+	.sd_buff_dout(sd_buff_dout),
+	.sd_buff_wr(sd_buff_wr),
+	.sd_buff_din(sd_buff_din_w),
 	.ioctl_wait(cart_ioctl_wait),
 	.ddr_burstcnt(),
 	.ddr_addr(cart_ddr_addr),

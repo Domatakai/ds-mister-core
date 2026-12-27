@@ -543,7 +543,7 @@ cp bios7.bin bios9.bin /media/fat/BIOS/   # optional`}
                   Quartus project, the full simulation testbench suite and this
                   site. No ROM images, no BIOS files, no build artifacts.
                   <span className="ml-2 font-mono text-[12px] text-foreground/70">
-                    1,200 KB · sha256 d1fbd8d0…1af676d
+                    1,221 KB · sha256 33f28e88…95d1920
                   </span>
                 </p>
               </div>

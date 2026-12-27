@@ -87,8 +87,24 @@ module cart_slot (
 	input             erase_save,
 	input       [3:0] save_type,
 
-	// Save file (see save_file): a .sav download fills the chip's memory.
+	// SD save image + .sav download (see save_file): the image is
+	// /media/fat/saves/NDS/<rom>.sav on SD slot 0 (F1's S flag). save_ready
+	// says the active slot has a probed save chip and a loaded image, and
+	// the cart is idle, so the OSD action can save now.
+	input             img_mounted,
+	input      [63:0] img_size,
+	input             sd_ack,
+	output            sd_rd,
+	output            sd_wr,
+	output     [31:0] sd_lba,
+	output      [5:0] sd_blk_cnt,
+	input      [12:0] sd_buff_addr,
+	input      [15:0] sd_buff_dout,
+	input             sd_buff_wr,
+	output     [15:0] sd_buff_din,
+	input             save_action, // one-cycle OSD "Save save data" pulse
 	input      [31:0] ioctl_file_ext,
+	output            save_ready,
 
 	// SDRAM master for save data (via mem_arbiter, M4 drives requests)
 	output           save_req,
@@ -189,11 +205,20 @@ wire        need_probe = valid[pslot] && (!det_w[4] || psd_w != seed_w);
 // clearing the slots also abandons a probe in flight: the chip is taken back
 // to its idle state instead of being left mid-transaction, which would block
 // every later probe (the script only starts from its idle state)
-wire chip_reset = reset || slot_clear;
+// Save-file arbiter: the save chip's RAM has one read port. While the file
+// engine fills a save sector it owns that port; while it touches the
+// memory (load copy or save fill) the chip is held in reset. Probe, erase
+// and a new save action wait until the engine is idle.
+wire sav_busy, sav_mem_own, sav_img_ready, sav_load_req;
+wire sav_load_go, sav_save_go;
+wire chip_reset = reset || slot_clear || sav_mem_own;
 
 wire        sav_ld_we, sav_wrote;
 wire [15:0] sav_ld_addr;
 wire  [7:0] sav_ld_byte;
+wire        sav_up_en;
+wire [15:0] sav_up_addr;
+wire  [7:0] sav_up_data;
 
 // Erase row: the OSD "Erase save data" action talks to the chip over its
 // real SPI command set, in its own transactions while the probe is idle.
@@ -239,7 +264,7 @@ wire [23:0] er_base = (er_kind == 4'd1) ? {8'd0, er_pg[8:0], 7'b0} :
                       (er_kind == 4'd7) ? {20'd0, er_pg[3:0], 4'b0} :
                       (er_kind == 4'd8) ? {7'd0, er_pg[7:0], 8'd0} : 24'd0;
 wire        erase_go = erase_save && !erase_d && !er_own && !probing &&
-                       erase_ok;
+                       erase_ok && !sav_busy && !sav_load_go && !sav_save_go;
 wire [7:0]  er_byte = (er_stage == ERP_WREN) ? 8'h06 :
                        er_flash ? 8'h60 :
                        (er_txidx == 16'd0) ?
@@ -332,7 +357,18 @@ always @(posedge clk) begin
 	end
 end
 
-assign chip_cs   = er_own ? er_cs   : probe_cs;
+// The OSD save action starts a job only when a probed save chip is in the
+// active slot, its save image is mounted and loaded, and the cart is idle.
+// The load starts when a mounted image has sectors waiting and the chip,
+// probe and download path are all free.
+assign save_ready  = !reset && !slot_clear && det_boot[4] && erase_ok &&
+                     sav_img_ready && !sav_busy && !probing && !er_own &&
+                     !rom_dl && !ioctl_download;
+assign sav_save_go = save_action && save_ready;
+assign sav_load_go = sav_load_req && !sav_busy && !probing && !er_own &&
+                     !rom_dl && !ioctl_download;
+
+assign chip_cs   = sav_mem_own ? 1'b1 : er_own ? er_cs : probe_cs;
 assign chip_din  = er_own ? er_din  : probe_din;
 assign chip_slot = er_own ? er_slot : probe_slot;
 
@@ -343,16 +379,26 @@ save_spi u_chip (
 	.dout(chip_dout), .resp(chip_resp),
 	.status_o(chip_status), .present(),
 	.ld_we(sav_ld_we), .ld_addr(sav_ld_addr), .ld_byte(sav_ld_byte),
-	.wrote(sav_wrote)
+	.wrote(sav_wrote),
+	.up_en(sav_up_en), .up_addr(sav_up_addr), .up_data(sav_up_data)
 );
 
-// the file side of the save chip: a .sav load writes the memory, and a save
-// reads it back out under the index the HPS gave us at load time
+// the file side of the save chip: the SD save image loads the memory at
+// mount and saves it back on the OSD action; a .sav download also fills it
 save_file u_save_file (
 	.clk(clk), .reset(reset),
 	.ioctl_download(ioctl_download), .ioctl_addr(ioctl_addr),
 	.ioctl_dout(ioctl_dout), .ioctl_wr(ioctl_wr),
 	.ioctl_file_ext(ioctl_file_ext),
+	.img_mounted(img_mounted), .img_size(img_size), .sd_ack(sd_ack),
+	.sd_rd(sd_rd), .sd_wr(sd_wr), .sd_lba(sd_lba),
+	.sd_blk_cnt(sd_blk_cnt), .sd_buff_addr(sd_buff_addr),
+	.sd_buff_dout(sd_buff_dout), .sd_buff_wr(sd_buff_wr),
+	.sd_buff_din(sd_buff_din),
+	.save_go(sav_save_go), .load_go(sav_load_go),
+	.load_req(sav_load_req), .ready(sav_img_ready),
+	.busy(sav_busy), .mem_own(sav_mem_own),
+	.up_en(sav_up_en), .up_addr(sav_up_addr), .up_data(sav_up_data),
 	.ld_we(sav_ld_we), .ld_addr(sav_ld_addr), .ld_byte(sav_ld_byte)
 );
 
@@ -412,7 +458,8 @@ always @(posedge clk) begin
 			end
 			pslot   <= pslot + 2'd1;
 			probing <= 1'b0;
-		end else if (!probing && !rom_dl && need_probe && !er_own) begin
+		end else if (!probing && !rom_dl && need_probe && !er_own &&
+		             !sav_busy && !sav_load_go && !sav_save_go) begin
 			probe_go <= 1'b1;
 			probing  <= 1'b1;
 		end else if (!probing) begin
