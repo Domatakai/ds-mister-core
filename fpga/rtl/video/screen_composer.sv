@@ -31,6 +31,7 @@ module screen_composer (
 	input            de,
 	input      [1:0] vmode,     // 0 HDMI/31 kHz, 1 240p side by side, 2 240p single
 	input      [2:0] layout,
+	input            decim,     // side-by-side decimation active
 	input      [1:0] rotation,
 	input            swap,
 	input      [2:0] brightness,
@@ -67,7 +68,7 @@ wire [7:0] v_off = (vmode == 2'd0) ? 8'd96 : 8'd24;
 wire       win   = (y >= {1'b0, v_off}) && (y < {1'b0, v_off} + 9'd192);
 
 always_comb begin
-	sx = 8'd0;
+	sx = decim ? {1'b0, x[7:1]} : x[7:0];
 	sy = 8'd0;
 	use_top = 1'b1;
 	box_hit = 1'b0;
@@ -77,12 +78,10 @@ always_comb begin
 		// x[7:0] wraps at 256, so it is already the in-screen column for
 		// the right-hand screen as well.
 		use_top = (x < 9'd256) ^ swap;
-		sx = x[7:0];
 		sy = y[7:0] - v_off;
 		box_hit = win;
 	end else if (vmode == 2'd2) begin
 		// CRT 240p, one screen at native size, centred the same way.
-		sx = x[7:0];
 		sy = y[7:0] - v_off;
 		use_top = (layout != 3'd3) ^ swap;   // Bottom only picks engine B
 		box_hit = win;
@@ -90,24 +89,20 @@ always_comb begin
 	case (layout)
 	3'd1: begin // side by side, decimated to 128 wide
 		sy = y[7:0] - v_off;             // centred vertically
-		sx = {1'b0, x[7:1]};              // decimate x
 		use_top = (x < 9'd128) ^ swap;
 		box_hit = win;
 	end
 	3'd2: begin // top only
-		sx = x[7:0];
 		sy = y[7:0] - v_off;
 		use_top = ~swap;
 		box_hit = win;
 	end
 	3'd3: begin // bottom only
-		sx = x[7:0];
 		sy = y[7:0] - v_off;
 		use_top = swap;
 		box_hit = win;
 	end
 	default: begin // stacked
-		sx = x[7:0];
 		// the box (upper/lower half) sets the local y; swap only
 		// chooses which engine fills each box
 		sy = (y < 9'd192) ? y[7:0] : (y[7:0] - 8'd192);

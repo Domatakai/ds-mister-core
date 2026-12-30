@@ -229,10 +229,10 @@ initial begin
 	check("every phase was measured", at[7] > 0 && at[0] >= 0);
 	check("the instruction cache makes the loop cheaper", f_on < f_off);
 	check("the data cache makes the load loop cheaper", l_on < l_off);
-	check_val(f_off, 32'd1299, "fetch loop cycles with the cache off");
-	check_val(f_on,  32'd466,  "fetch loop cycles with the cache on");
-	check_val(l_off, 32'd1164, "load loop cycles with the cache off");
-	check_val(l_on,  32'd786,  "load loop cycles with the cache on");
+	check_val(f_off, 32'd1363, "fetch loop cycles with the cache off");
+	check_val(f_on,  32'd530,  "fetch loop cycles with the cache on");
+	check_val(l_off, 32'd1228, "load loop cycles with the cache off");
+	check_val(l_on,  32'd850,  "load loop cycles with the cache on");
 	$display("  fetch loop: %0d.%02d cycles per iteration, %0d.%02d cached",
 	         f_off / 64, (f_off * 100 / 64) % 100,
 	         f_on / 64, (f_on * 100 / 64) % 100);

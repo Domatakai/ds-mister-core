@@ -391,12 +391,24 @@ wire  [3:0] save_osd      = status[103:100]; // OSD option index: Auto,
 wire  [3:0] save_type;                        // internal chip code (save_spi)
 wire [1:0]  ram_exp       = status[89:88]; // Slot-2 RAM expansion: Off,8,16,
                                           // 32 MB at 0x09000000 when on
-wire  [2:0] scr_layout    = status[7:5];
+// Register the two video layout controls that feed the composer. They change
+// only from the OSD menu, and the extra clock keeps the far-away status flops
+// out of the composer's path into the filter line buffer.
+reg   [2:0] scr_layout_q  = 3'd0;
+reg   [1:0] vmode_q       = 2'd0;
+reg         scr_decim_q   = 1'b0;
+always @(posedge clk_sys) begin
+	scr_layout_q <= status[7:5];
+	vmode_q      <= status[95:94];
+	scr_decim_q  <= ((status[95:94] == 2'd0) ||
+	                 (status[95:94] == 2'd3)) && (status[7:5] == 3'd1);
+end
+wire  [2:0] scr_layout    = scr_layout_q;
 wire  [1:0] rotation      = status[9:8];
 wire  [2:0] aspect        = status[12:10];
 wire  [1:0] scanlines     = status[14:13];
 wire        swap_screens  = status[15];
-wire  [1:0] vmode         = status[95:94]; // 0 HDMI 256x384, 1 CRT 240p side by side,
+wire  [1:0] vmode         = vmode_q; // 0 HDMI 256x384, 1 CRT 240p side by side,
                                               // 2 CRT 240p single, 3 CRT 31 kHz
 wire  [2:0] brightness    = status[18:16];
 wire  [1:0] refresh       = status[53:52];
@@ -701,6 +713,7 @@ screen_composer screen_composer (
 	.de(pix_de),
 	.vmode(vmode),
 	.layout(scr_layout),
+	.decim(scr_decim_q),
 	.rotation(rotation),
 	.swap(swap_screens),
 	.brightness(brightness),
@@ -1888,7 +1901,6 @@ assign hle9_b_wr    = 1'b0;
 assign hle9_b_be    = 4'd0;
 assign hle9_b_addr  = 32'd0;
 assign hle9_b_wlane = 32'd0;
-assign hle9_b_rdata = 32'd0;
 assign hle7_done_sw    = 1'b0;
 assign hle7_handled_sw = 1'b0;
 assign hle7_res0    = 32'd0;
@@ -1899,7 +1911,6 @@ assign hle7_b_wr    = 1'b0;
 assign hle7_b_be    = 4'd0;
 assign hle7_b_addr  = 32'd0;
 assign hle7_b_wlane = 32'd0;
-assign hle7_b_rdata = 32'd0;
 `endif
 
 // With a real BIOS loaded the HLE bank stays out of the way. The core is
@@ -1914,8 +1925,21 @@ assign hle7_handled = bios_boot ? 1'b0 : hle7_handled_sw;
 wire cart_present = slot_valid[active_game_slot];
 // Real-BIOS mode boots both CPUs even with no cartridge; the HLE path still
 // waits for the active slot.
-wire arm7_reset   = reset | bios_boot_chg | (~bios_boot & ~cart_present);
-wire arm9_reset   = reset | bios_boot_chg | (~bios_boot & ~cart_present);
+wire core_reset   = reset | bios_boot_chg | (~bios_boot & ~cart_present);
+wire arm7_reset   = core_reset;
+wire arm9_reset   = core_reset;
+// Isolate the reset fanout from the slot-valid mux. A game load or release
+// starts both cores one clock later. The ARM9 has its own copy so the reset
+// net does not drive both cores from one flop.
+(* dont_merge, maxfan = 512 *)
+reg  core_reset_q = 1'b1;
+(* dont_merge, maxfan = 512 *)
+reg  core_reset9_n = 1'b0;
+always @(posedge clk_sys) begin
+	core_reset_q  <= core_reset;
+	core_reset9_n <= ~core_reset;
+end
+wire core_reset9_q = ~core_reset9_n;
 wire [31:0] arm9_boot_pc = bios_boot ? 32'hFFFF_0000 : slot9_entry;
 wire [31:0] arm7_boot_pc = bios_boot ? 32'h0000_0000 : slot7_entry;
 wire [31:0] arm9_boot_sp = bios_boot ? 32'h0000_0000 : 32'h0300_2F7C;
@@ -1925,7 +1949,7 @@ wire [31:0] a9_c1, a9_c9d, a9_c9i;
 
 arm9_core arm9 (
 	.clk(clk_sys),
-	.reset(arm9_reset),
+	.reset(core_reset9_q),
 	.ce(ce9),                         // 67 MHz side of the DS's 2:1
 	.boot_pc(arm9_boot_pc),           // 0xFFFF0000 real BIOS, else cart entry
 	.boot_sp(arm9_boot_sp),           // 0 real BIOS; GBATEK post-firmware SP
@@ -1983,7 +2007,7 @@ cpu_ce_bridge bus9 (
 
 arm7_core arm7 (
 	.clk(clk_sys),
-	.reset(arm7_reset),
+	.reset(core_reset_q),
 	.ce(ce7),                         // 33.5 MHz side: every second cycle
 	.boot_pc(arm7_boot_pc),           // 0x00000000 real BIOS, else cart entry
 	.boot_sp(arm7_boot_sp),           // 0 real BIOS; GBATEK post-firmware SP

@@ -57,8 +57,10 @@ arm9_cache_tag #(.SETS(32), .SETB(5), .TAGW(22), .DIRTY(1)) dtag (
 	.alloc(enable),
 		.acc(acc), .acc_addr(acc_addr), .acc_wr(acc_wr),
 	.mnt(mnt), .mnt_cmd(mnt_cmd), .mnt_arg(mnt_arg),
+	.sn_mnt(1'b0), .sn_arg(32'd0),
 	.lock_way(lock_way), .lock_en(lock_en),
 	.dirty_any(d_dirty), .hit_now(d_probe_hit), .way_now(d_probe_way),
+	.victim_now(),
 	.last_hit(d_hit), .last_way(d_way),
 	.last_valid(d_valid), .hits(d_hits), .misses(d_misses)
 );
@@ -68,8 +70,10 @@ arm9_cache_tag #(.SETS(64), .SETB(6), .TAGW(21), .DIRTY(0)) itag (
 	.alloc(enable),
 		.acc(acc), .acc_addr(acc_addr), .acc_wr(acc_wr),
 	.mnt(mnt), .mnt_cmd(mnt_cmd), .mnt_arg(mnt_arg),
+	.sn_mnt(1'b0), .sn_arg(32'd0),
 	.lock_way(lock_way), .lock_en(lock_en),
 	.dirty_any(i_dirty), .hit_now(i_probe_hit), .way_now(i_probe_way),
+	.victim_now(),
 	.last_hit(i_hit), .last_way(i_way),
 	.last_valid(i_valid), .hits(i_hits), .misses(i_misses)
 );

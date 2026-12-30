@@ -560,6 +560,8 @@ ARCHITECTURE rtl OF ascal IS
 	SIGNAL o_divrun : std_logic;
 	SIGNAL o_hacpt,o_vacpt : unsigned(11 DOWNTO 0);
 	SIGNAL o_vacptl : unsigned(1 DOWNTO 0);
+	SIGNAL o_vacpt_gt : std_logic :='0';
+	SIGNAL o_vacpt_eq : std_logic :='1';
 	signal o_newres : integer range 0 to 3;
 
 	-----------------------------------------------------------------------------
@@ -1915,6 +1917,8 @@ BEGIN
 		VARIABLE hcarry_v,vcarry_v : boolean;
 		VARIABLE dif_v : natural RANGE 0 TO 8*OHRESH-1;
 		VARIABLE off_v : natural RANGE 0 TO 15;
+		VARIABLE vacpt_v : unsigned(11 DOWNTO 0);
+		VARIABLE ivsize_v : uint12;
 	BEGIN
 		IF o_reset_na='0' THEN
 			o_copy<=sWAIT;
@@ -1933,6 +1937,8 @@ BEGIN
 			o_vtotal_m1<=0;
 
 		ELSIF rising_edge(o_clk) THEN
+			vacpt_v := o_vacpt;
+			ivsize_v := o_ivsize;
 			------------------------------------------------------
 			o_mode   <=mode; -- <ASYNC> ?
 			o_format <="0001" & format; -- <ASYNC> ?
@@ -1995,7 +2001,7 @@ BEGIN
 				o_obuf1<=buf_next(o_obuf1,o_ibuf1,o_freeze);
 				o_bufup1<='0';
 				o_ihsize<=i_hrsize; -- <ASYNC>
-				o_ivsize<=i_vrsize; -- <ASYNC>
+				o_ivsize<=i_vrsize; ivsize_v:=i_vrsize; -- <ASYNC>
 				o_hdown<=i_hdown; -- <ASYNC>
 				o_vdown<=i_vdown; -- <ASYNC>
 
@@ -2037,7 +2043,7 @@ BEGIN
 			-- Framebuffer mode.
 			IF o_fb_ena='1' THEN
 				o_ihsize<=o_fb_hsize;
-				o_ivsize<=o_fb_vsize;
+				o_ivsize<=o_fb_vsize; ivsize_v:=o_fb_vsize;
 				o_format<=o_fb_format;
 				o_hdown<='0';
 				o_vdown<='0';
@@ -2142,13 +2148,13 @@ BEGIN
 					IF o_pre2_vmin='1' THEN
 						o_vacc     <=o_vacc_ini;
 						o_vacc_next<=o_vacc_ini + 2*o_ivsize;
-						o_vacpt <=x"001";
+						o_vacpt <=x"001"; vacpt_v:=x"001";
 						o_vacptl<="01";
 						vcarry_v:=false;
 					END IF;
 
 					IF vcarry_v THEN
-						o_vacpt<=o_vacpt+1;
+						o_vacpt<=o_vacpt+1; vacpt_v:=o_vacpt+1;
 					END IF;
 					IF vcarry_v AND o_prim THEN
 						o_vacptl<=o_vacptl+1;
@@ -2428,9 +2434,11 @@ BEGIN
 				o_state<=sDISP;
 				o_readlev<=0;
 				o_copylev<=0;
-				o_hsp<='0';
+			o_hsp<='0';
 			END IF;
 
+			o_vacpt_gt<=to_std_logic(vacpt_v>to_unsigned(ivsize_v,12));
+			o_vacpt_eq<=to_std_logic(vacpt_v=to_unsigned(ivsize_v,12));
 			------------------------------------------------------
 		END IF;
 	END PROCESS Scalaire;
@@ -2981,13 +2989,13 @@ BEGIN
 				o_vpix_inner(1 TO 5)<=o_vpix_inner(0 TO 4);
 
 				-- CYCLE 8
-				IF to_integer(o_vacpt)>o_ivsize THEN
+				IF o_vacpt_gt='1' THEN
 					IF fracnn_v = '0' THEN
 						o_vpixq_pre<=(o_vpix_outer(0), o_vpix_inner(5), o_vpix_inner(5), o_vpix_inner(5));
 					ELSE
 						o_vpixq_pre<=(o_vpix_outer(0), o_vpix_outer(1), o_vpix_outer(1), o_vpix_outer(1));
 					END IF;
-				ELSIF to_integer(o_vacpt)=o_ivsize THEN
+				ELSIF o_vacpt_eq='1' THEN
 					IF fracnn_v = '0' THEN
 						o_vpixq_pre<=(o_vpix_outer(0), o_vpix_inner(5), o_vpix_outer(1), o_vpix_outer(1));
 					ELSE

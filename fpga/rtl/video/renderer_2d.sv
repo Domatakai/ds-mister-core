@@ -327,7 +327,8 @@ localparam [4:0]
 	S_COL       = 5'd25,  // latch this column's map entry
 	S_PF_WAIT   = 5'd26,  // collect the prefetched tile row
 	S_OAM_SCAN  = 5'd27,  // pipelined OAM walk: one attribute per clock
-	S_HIT_NEXT  = 5'd28;  // advance to the next sprite that hit
+	S_HIT_NEXT  = 5'd28,  // advance to the next sprite that hit
+	S_SPIXW     = 5'd29;  // write one OBJ pixel to the bank, then advance
 	// S_COL_CHK and S_PXC_GO used to sit between a column's pixels: one clock
 	// to check the 4bpp palette bank and one to start the next column's fetch,
 	// both with exactly one job. Both now ride on the cycle that already
@@ -451,6 +452,11 @@ localparam [7:0] D3_CHUNK = 8'd64;               // pixels per burst
 reg [8:0]  d3_issue = 9'd0;    // pixels requested so far (256 = all)
 reg [7:0]  d3_col = 8'd0;      // next column to composite
 reg [15:0] spal_hold = 16'd0;
+reg signed [10:0] spx_xs = 11'sd0;
+reg [1:0]  spx_nk = 2'd0;
+reg [1:0]  spx_np = 2'd0;
+reg [15:0] spx_colr = 16'd0;
+reg        spx_we = 1'b0;
 reg        spal_ready = 1'b0;
 reg [13:0] sp_wh_r = 14'd0;    // latched {w,h}
 
@@ -1166,25 +1172,36 @@ always @(posedge clk) begin
 				end
 			end
 		end else begin
-			if (s_xs_ok && (s_bpp8 ? (s_idx != 8'd0) : (s_idx != 4'd0))) begin
-				write_px(s_xs, KIND_OBJ, s_prio,
-				         s_bpp8 ? spal_hold : pcache[s_idx[3:0]]);
-			end
-			spal_ready <= 1'b0;
-			if (spx == s_pph - 2'd1) begin
-				spx <= 2'd0;
-				if (shw == s_nhw - 6'd1) begin
-					// row done: move on to the next entry that hit
-					fstate <= S_HIT_NEXT;
-				end else begin
-					// next halfword is already in the row buffer
-					shw    <= shw + 6'd1;
-					sdata  <= sbuf_q;
-					fstate <= S_SPIXC;
-				end
+			// capture the pixel; the bank write happens in S_SPIXW
+			spx_xs   <= s_xs;
+			spx_nk   <= KIND_OBJ;
+			spx_np   <= s_prio;
+			spx_colr <= s_bpp8 ? spal_hold : pcache[s_idx[3:0]];
+			spx_we   <= s_xs_ok &&
+			            (s_bpp8 ? (s_idx != 8'd0) : (s_idx != 4'd0));
+			fstate   <= S_SPIXW;
+		end
+	end
+
+	//--------------------------------------------------------
+	// OBJ pixel write: the bank read-modify-write, one cycle after
+	// the address is captured
+	//--------------------------------------------------------
+	S_SPIXW: begin
+		if (spx_we) write_px(spx_xs, spx_nk, spx_np, spx_colr);
+		spal_ready <= 1'b0;
+		if (spx == s_pph - 2'd1) begin
+			spx <= 2'd0;
+			if (shw == s_nhw - 6'd1) begin
+				fstate <= S_HIT_NEXT;
 			end else begin
-				spx <= spx + 2'd1;
+				shw    <= shw + 6'd1;
+				sdata  <= sbuf_q;
+				fstate <= S_SPIXC;
 			end
+		end else begin
+			spx    <= spx + 2'd1;
+			fstate <= S_SPIXC;
 		end
 	end
 

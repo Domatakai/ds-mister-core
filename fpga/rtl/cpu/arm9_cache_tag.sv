@@ -89,6 +89,8 @@ module arm9_cache_tag #(
 	input              mnt,        // one maintenance command
 	input      [3:0]   mnt_cmd,
 	input      [31:0]  mnt_arg,
+	input              sn_mnt,     // this maintenance command is a snoop line
+	input      [31:0]  sn_arg,
 	input      [1:0]   lock_way,   // c9 lockdown: ways up to here stay
 	input              lock_en,
 	output             dirty_any,
@@ -96,6 +98,7 @@ module arm9_cache_tag #(
 	// core needs to decide whether to go to the bus at all
 	output             hit_now,
 	output      [1:0]  way_now,    // the way that hits, else the victim
+	output      [1:0]  victim_now,
 	// whether a line could be taken at all: with every way in the set
 	// locked and none free, a fill must not write into a way that this
 	// module is still calling valid
@@ -127,6 +130,16 @@ module arm9_cache_tag #(
 	reg [SETS-1:0] v0, v1, v2, v3;
 	reg [SETS-1:0] dw0, dw1, dw2, dw3;
 
+	// Allocation is captured in the access cycle and written to the arrays on
+	// the next clock. This keeps the hit compare and the array write enable
+	// out of the same path; the line is installed before any fill word is
+	// written by the core.
+	reg            alloc_q;
+	reg [SETB-1:0] alloc_set_q;
+	reg [TAGW-1:0] alloc_tag_q;
+	reg [1:0]      alloc_way_q;
+	reg            alloc_dirty_q;
+
 	assign dirty_any = DIRTY ? (|dw0 | |dw1 | |dw2 | |dw3) : 1'b0;
 
 	//------------------------------------------------------------------
@@ -150,8 +163,26 @@ module arm9_cache_tag #(
 	// otherwise. That is one SETB-wide mux in front of each array instead of
 	// a second TAGW-wide read of it, which is the ALM the by-address compare
 	// used to cost.
-	wire            mnt_on = mnt && (mnt_cmd != M_NONE);
-	wire [SETB-1:0] rd_set = mnt_on ? m_a_set : set_of;
+	// every source asserts mnt with a non-NONE command; the command still
+	// gates the invalidate terms below
+	wire            mnt_on = mnt;
+	// The snoop line bypasses the c7 argument select: its set goes straight
+	// into the read mux and its tag straight into the maintenance compare.
+	wire [SETB-1:0] sn_set = sn_arg[5 +: SETB];
+	wire [TAGW-1:0] sn_tag = sn_arg[5 + SETB +: TAGW];
+	wire [SETB-1:0] rd_set = sn_mnt ? sn_set :
+	                         (mnt_on ? m_a_set : set_of);
+	wire [TAGW-1:0] m_cmp_tag = sn_mnt ? sn_tag : m_a_tag;
+
+	// A maintenance invalidate on the install cycle wins over the pending
+	// line, so a snoop that lands while the line is being taken cannot be
+	// left valid.
+	wire inv_all  = mnt_on && (mnt_cmd == M_INVALL || mnt_cmd == M_CLEANINV ||
+	                           mnt_cmd == M_TESTINV);
+	wire inv_line = mnt_on && (mnt_cmd == M_INVLINE || mnt_cmd == M_CLEANINV) &&
+	                (rd_set == alloc_set_q) && (m_cmp_tag == alloc_tag_q);
+	wire inv_idx  = mnt_on && (mnt_cmd == M_CLEANINVIDX) &&
+	                (m_set == alloc_set_q) && (m_way == alloc_way_q);
 
 	wire [TAGW-1:0] a0 = t0[rd_set], a1 = t1[rd_set];
 	wire [TAGW-1:0] a2 = t2[rd_set], a3 = t3[rd_set];
@@ -192,15 +223,20 @@ module arm9_cache_tag #(
 	end
 
 	// the line a by-address command acts on
-	wire m0 = vv0 && (b0 == m_a_tag);
-	wire m1 = vv1 && (b1 == m_a_tag);
-	wire m2 = vv2 && (b2 == m_a_tag);
-	wire m3 = vv3 && (b3 == m_a_tag);
+	wire m0 = vv0 && (b0 == m_cmp_tag);
+	wire m1 = vv1 && (b1 == m_cmp_tag);
+	wire m2 = vv2 && (b2 == m_cmp_tag);
+	wire m3 = vv3 && (b3 == m_cmp_tag);
 
 	integer k;
 	always @(posedge clk) begin
 		if (reset) begin
 			rr_way     <= 2'd0;
+			alloc_q       <= 1'b0;
+			alloc_set_q   <= {SETB{1'b0}};
+			alloc_tag_q   <= {TAGW{1'b0}};
+			alloc_way_q   <= 2'd0;
+			alloc_dirty_q <= 1'b0;
 			last_hit   <= 1'b0;
 			last_way   <= 2'd0;
 			last_valid <= 4'd0;
@@ -247,15 +283,15 @@ module arm9_cache_tag #(
 					end
 				end else if (mnt_cmd == M_INVLINE || mnt_cmd == M_CLEAN ||
 				             mnt_cmd == M_CLEANINV) begin
-					if (m0 && mnt_cmd != M_CLEAN) v0[m_a_set] <= 1'b0;
-					if (m1 && mnt_cmd != M_CLEAN) v1[m_a_set] <= 1'b0;
-					if (m2 && mnt_cmd != M_CLEAN) v2[m_a_set] <= 1'b0;
-					if (m3 && mnt_cmd != M_CLEAN) v3[m_a_set] <= 1'b0;
+					if (m0 && mnt_cmd != M_CLEAN) v0[rd_set] <= 1'b0;
+					if (m1 && mnt_cmd != M_CLEAN) v1[rd_set] <= 1'b0;
+					if (m2 && mnt_cmd != M_CLEAN) v2[rd_set] <= 1'b0;
+					if (m3 && mnt_cmd != M_CLEAN) v3[rd_set] <= 1'b0;
 					if (DIRTY && mnt_cmd != M_INVLINE) begin
-						if (m0) dw0[m_a_set] <= 1'b0;
-						if (m1) dw1[m_a_set] <= 1'b0;
-						if (m2) dw2[m_a_set] <= 1'b0;
-						if (m3) dw3[m_a_set] <= 1'b0;
+						if (m0) dw0[rd_set] <= 1'b0;
+						if (m1) dw1[rd_set] <= 1'b0;
+						if (m2) dw2[rd_set] <= 1'b0;
+						if (m3) dw3[rd_set] <= 1'b0;
 					end
 				end else begin
 					// the by-index forms
@@ -299,23 +335,39 @@ module arm9_cache_tag #(
 						if (hit_vec[3]) dw3[set_of] <= 1'b1;
 					end
 				end else if (alloc && enable && (|allow)) begin
-					// take the line: the tag and the valid bit, nothing else
-					case (victim)
-					2'd0: begin t0[set_of] <= tag_of; v0[set_of] <= 1'b1; end
-					2'd1: begin t1[set_of] <= tag_of; v1[set_of] <= 1'b1; end
-					2'd2: begin t2[set_of] <= tag_of; v2[set_of] <= 1'b1; end
-					default: begin t3[set_of] <= tag_of; v3[set_of] <= 1'b1; end
+					// Take the line on the next clock from the captured set, tag
+					// and way, so the compare does not drive the array writes.
+					alloc_q       <= 1'b1;
+					alloc_set_q   <= set_of;
+					alloc_tag_q   <= tag_of;
+					alloc_way_q   <= victim;
+					alloc_dirty_q <= acc_wr && DIRTY;
+				end
+			end
+
+			//------------------------------------------------------
+			// install the line captured on the previous access
+			//------------------------------------------------------
+			if (alloc_q) begin
+				// an invalidate on the same cycle wins over the pending install
+				if (!(inv_all || inv_line || inv_idx)) begin
+					case (alloc_way_q)
+					2'd0: begin t0[alloc_set_q] <= alloc_tag_q; v0[alloc_set_q] <= 1'b1; end
+					2'd1: begin t1[alloc_set_q] <= alloc_tag_q; v1[alloc_set_q] <= 1'b1; end
+					2'd2: begin t2[alloc_set_q] <= alloc_tag_q; v2[alloc_set_q] <= 1'b1; end
+					default: begin t3[alloc_set_q] <= alloc_tag_q; v3[alloc_set_q] <= 1'b1; end
 					endcase
-					if (acc_wr && DIRTY) begin
-						case (victim)
-						2'd0: dw0[set_of] <= 1'b1;
-						2'd1: dw1[set_of] <= 1'b1;
-						2'd2: dw2[set_of] <= 1'b1;
-						default: dw3[set_of] <= 1'b1;
+					if (alloc_dirty_q && DIRTY) begin
+						case (alloc_way_q)
+						2'd0: dw0[alloc_set_q] <= 1'b1;
+						2'd1: dw1[alloc_set_q] <= 1'b1;
+						2'd2: dw2[alloc_set_q] <= 1'b1;
+						default: dw3[alloc_set_q] <= 1'b1;
 						endcase
 					end
-					rr_way <= victim + 2'd1;
+					rr_way <= alloc_way_q + 2'd1;
 				end
+				alloc_q <= 1'b0;
 			end
 
 		end
@@ -328,5 +380,6 @@ module arm9_cache_tag #(
 	                 hit_vec[1] ? 2'd1 :
 	                 hit_vec[2] ? 2'd2 :
 	                 hit_vec[3] ? 2'd3 : victim;
+	assign victim_now = victim;
 
 endmodule

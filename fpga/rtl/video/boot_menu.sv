@@ -61,10 +61,10 @@ module boot_menu (
 	input             hs,
 	input             vs,
 	input      [15:0] rgb_in,
-	output reg [15:0] rgb_o,
-	output reg        de_o,
-	output reg        hs_o,
-	output reg        vs_o
+	output     [15:0] rgb_o,
+	output            de_o,
+	output            hs_o,
+	output            vs_o
 );
 
 	localparam [15:0] WHITE = 16'h7FFF;
@@ -382,36 +382,57 @@ module boot_menu (
 		end
 	endfunction
 
-	wire [5:0] code = a2c(ch);
+	// Character lookup ends at the input-side register; the font and the
+	// output mix follow combinationally, keeping the one-CE latency.
+	reg  [7:0] ch_q = 8'h00;
+	reg        hl_q = 1'b0;
+	reg  [2:0] gx_q = 3'd0, gy_q = 3'd0;
+	reg        active_q = 1'b0;
+	reg [15:0] rgb_in_q = 16'd0;
+	reg        de_q = 1'b0, hs_q = 1'b0, vs_q = 1'b0;
+
+	wire [5:0] code = a2c(ch_q);
 	wire [4:0] ink_row;
 
 	font5x7 font5x7 (
 		.code(code),
-		.row(gy),
+		.row(gy_q),
 		.bits(ink_row)
 	);
 
-	wire ink = (gy != 3'd7) && (gx <= 3'd4) && ink_row[4 - gx];
+	wire ink = (gy_q != 3'd7) && (gx_q <= 3'd4) && ink_row[4 - gx_q];
 
-	wire [15:0] bg  = hl ? WHITE : BLACK;
-	wire [15:0] fg  = hl ? BLACK : WHITE;
+	wire [15:0] bg  = hl_q ? WHITE : BLACK;
+	wire [15:0] fg  = hl_q ? BLACK : WHITE;
 	wire [15:0] pix = ink ? fg : bg;
-	wire [15:0] mix = active ? pix : rgb_in;
+	wire [15:0] mix = active_q ? pix : rgb_in_q;
 
-	//------------------------------------------------------------------
-	// output register: one CE, sync delayed to match
-	//------------------------------------------------------------------
+	assign rgb_o = mix;
+	assign de_o  = de_q;
+	assign hs_o  = hs_q;
+	assign vs_o  = vs_q;
+
 	always @(posedge clk) begin
 		if (reset) begin
-			rgb_o <= 16'd0;
-			de_o  <= 1'b0;
-			hs_o  <= 1'b0;
-			vs_o  <= 1'b0;
+			ch_q     <= 8'h00;
+			hl_q     <= 1'b0;
+			gx_q     <= 3'd0;
+			gy_q     <= 3'd0;
+			active_q <= 1'b0;
+			rgb_in_q <= 16'd0;
+			de_q     <= 1'b0;
+			hs_q     <= 1'b0;
+			vs_q     <= 1'b0;
 		end else if (ce) begin
-			rgb_o <= mix;
-			de_o  <= de;
-			hs_o  <= hs;
-			vs_o  <= vs;
+			ch_q     <= ch;
+			hl_q     <= hl;
+			gx_q     <= gx;
+			gy_q     <= gy;
+			active_q <= active;
+			rgb_in_q <= rgb_in;
+			de_q     <= de;
+			hs_q     <= hs;
+			vs_q     <= vs;
 		end
 	end
 

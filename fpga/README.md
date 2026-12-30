@@ -292,7 +292,7 @@ bridge holds it until the core's next enabled cycle instead.
 What the ratio does *and does not* do is worth stating, because it is
 easy to expect the wrong thing. The ARM7's own cycles become twice as long
 — a two-core bench measures exactly two `clk_sys` cycles per ARM7 cycle,
-and the ARM7 takes 1.12x the ARM9's wall-clock time on the same program
+and the ARM7 takes 1.16x the ARM9's wall-clock time on the same program
 (1.00x with *ARM7 ×2*, with the enable as the only difference). It is not
 2x because GBATEK times the DS's memory in 33.5 MHz bus units, and both
 CPUs pay the same wall-clock time for the same access — a 32-bit
@@ -450,21 +450,23 @@ cycle, so the tag array is indexed by whichever address is live and one
 read serves both. That is what makes it fit: 4,191 of 4,191 LABs with
 `pll_hdmi` +0.038, where a port of its own, and the same logic with a
 second read of the arrays, did not place at any of the seeds tried. The
-snoop rides the cycle the write completed in; a c7 command that holds the
-port in that same cycle pushes it back one through `sn_pend`, and a load
-issued inside that window is a race the hardware does not order either.
+snoop is captured on the write cycle and presented on the next cycle the
+tag port is free; a c7 maintenance command has priority and holds it one
+more cycle in `sn_pend`, and a load issued inside that window is a race
+the hardware does not order either.
 Not behind a cache's enable bit either, because the valid bits outlive
 it: a line dropped while a cache is off must not be there again when it
 is switched on. The BIOS call's own memory writes are this core's, and
 travel the same path, since they do not come the store way. It covers the
-fill window too: a line's valid bit is set when the line is taken, in the
-probe cycle, and the invalidation is not gated on anything else, so a
-write landing while a fill runs clears that bit and the fill finishes
-into a line nothing will read. What was left on the bus side was a burst
-fill, and it was built, measured and fitted twice. The first shape held a
-whole 32-byte line and made a miss one 16-beat burst: **16 arbiter grants
-to 3**, the ARM9's cached program 4,253 -> 1,964 cycles, -0.302 ns on
-`pll_hdmi`. The second holds 16 bytes and bursts 8 beats, two per fill:
+fill window too: a line's valid bit is set on the clock edge after the
+probe cycle, and an invalidation on that install edge cancels the pending
+install, so a write landing while a fill runs leaves no valid line and
+the fill finishes into a line nothing will read. What was left on the bus
+side was a burst fill, and it was built, measured and fitted twice. The
+first shape held a whole 32-byte line and made a miss one 16-beat burst:
+**16 arbiter grants to 3**, the ARM9's cached program 4,253 -> 1,964
+cycles, -0.302 ns on `pll_hdmi`. The second holds 16 bytes and bursts
+8 beats, two per fill:
 **4 grants**, 4,253 -> 3,599 cycles, -0.074 ns. Neither ships. The bench now
 also contends the port with an engine, which is where grants turn into
 time: the fill goes 152 -> 102 clocks (16-byte) or 152 -> 92 (whole line),
@@ -553,9 +555,9 @@ and line it did not need, while a line in another set keeps its own.
 With the port tied off the bench fails four checks and returns the stale
 word, which is the point of writing it.
 `tb_arm9_cycles` is the other half of the argument: against an eight-cycle
-bus, a loop of two fetched instructions costs 20.29 cycles an iteration
-with c1 bit 12 clear and 7.28 with it set, and a loop of three plus a load
-18.18 against 12.28. Against the two-cycle bus the other benches use a
+bus, a loop of two fetched instructions costs 21.29 cycles an iteration
+with c1 bit 12 clear and 8.28 with it set, and a loop of three plus a load
+19.18 against 13.28. Against the two-cycle bus the other benches use a
 hit costs exactly the miss it replaces -- the probe and the registered
 read are two cycles themselves -- so a cache is worth nothing there; what
 it buys is bus slots, and this bench is the one that says so.
@@ -619,12 +621,24 @@ clock, select), and the part is a Seiko S-35180 that takes an LSB-first
 command byte and then shifts its parameters across the same three lines.
 The core decodes all eight commands (status 1/2, date and time, time,
 both alarms, clock adjustment, free register), keeps the counters in BCD
-with month lengths and leap years, accepts the write path so a game's set
-clock round-trips, and latches a snapshot when the command byte completes
-— which is why a seconds rollover in the middle of the seven-byte date
-read cannot tear it. The edge is taken on the write that raises the clock
-and the data line moves on the falling edge, matching the part's timing
-rather than a cycle later.
+with month lengths and leap years (the BCD tens digit is included, so 2030
+is not leap and 2032 is; 2099 rolls over to 2000), accepts the write path so
+a game's set clock round-trips, checks the fixed command nibble 0110 and
+ignores a bad command until chip select drops, reads the port's direction
+and unused latches back as written, and latches a snapshot when the command
+byte completes — which is why a seconds rollover in the middle of the
+seven-byte date read cannot tear it. The edge is taken on the write that
+raises the clock and the data line moves on the falling edge, matching the
+part's timing
+rather than a cycle later. The two alarms compare their day, hour and
+minute fields when bit 7 of each alarm byte is set (a clear field is a
+wildcard); a match at a minute change sets status 1 bit 4 or 5 and pulls
+the shared `/INT` low for the matching minute. INT1's per-minute edge and
+steady 1/2 modes are also modelled at one-second resolution (steady 2 is
+stretched to its first second). Reading status 1 returns and clears the
+auto-cleared flags, and writing its reset bit resets the chip to 2000-01-01
+00:00:00 with the mode and general-purpose bits of that write. The selected
+frequency modes and the 32 kHz output are not modelled.
 
 **The SPI bus** ([`nds_spi`](rtl/bus/spi.sv)) carries the firmware flash,
 the touchscreen controller and the power management device, selected by
@@ -736,17 +750,18 @@ fractional samples, FIFO-full flush, one-shot completion, unit 1 channel
 source, repeat wrapping and the master-enable gate, plus the unused
 addresses.
 
-**Still missing:** wifi, NAND saves, the rest of the 2D renderer (affine BG,
-bitmap BG modes, affine/bitmap OBJ, mosaic, blending), and the 3D
-features (textures, lighting, fog, toon shading, edge marking, polygon
-clip, span fill). DSi-only extras —
+**Still missing:** wifi, NAND saves, cart unlock, FLASH above its 64 KB
+backed window, the rest of the 2D renderer (affine BG, bitmap BG modes,
+affine/bitmap OBJ, mosaic, blending), the 3D features (textures, lighting,
+fog, toon shading, edge marking, polygon clip, span fill), and the RTC's
+selected-frequency and 32 kHz output modes. DSi-only extras —
 the extended RTC command set, DSi-mode SPI, the 4 KB DSi flash — are out
 of scope while the core targets NDS.
 
 | Subsystem | this core |
 |---|---|
 | ARM9/ARM7, CP15, bus, DMA, timers, IPC, maths, IRQ, HALT | yes |
-| RTC (`4000138h`) | **yes** (no alarm `/INT`) |
+| RTC (`4000138h`) | **yes** (alarms 1/2, per-minute INT1 and `/INT`; frequency/32 kHz not modelled) |
 | SPI: firmware, touchscreen, power | **yes** (HLE default, F5 image in DDR3) |
 | AUXSPI cartridge saves | yes (chip, probe, erase row, `.sav` SD image load/save) |
 | 2D engines A/B, VRAM banking | text BGs and regular OBJ; affine/bitmap, mosaic, blending in M3 |
@@ -1378,10 +1393,11 @@ the fit, so the rule is:
   the check; a tree whose second seed is red passes with the exception
   printed, so the state of the release is on every run rather than in memory.
 
-The current tree (`93c8bed0e803`, the OSD save-type mapping change) is
-green at both seeds: seed 4 reads `pll_hdmi` +0.202 and seed 2 +0.128,
-with 8 and 4 free LABs; seed 4 uses 4,183 of 4,191 LABs (AREA.md, *OSD
-save-type mapping*). It
+The current tree (`2f90f73dbecc`, the RTC audit and timing closure) is
+green at both seeds on every clock: seed 4 reads `pll_hdmi` +0.436 and
+`emu` +0.152, seed 2 reads `pll_hdmi` +0.299 and `emu` +0.072, with 44
+and 48 free LABs (4,147 and 4,143 of 4,191; AREA.md, *RTC audit and
+timing closure*). It
 keeps the strict6f change that sets the NDS scaler to `OHRES(2048)`, so
 the output width
 cap is 2048 columns (was 2304); the ascal stage check drives ascal
@@ -1940,11 +1956,11 @@ records, 01:14:57 in the release run through `build.bat`, on 5:39:59
 and 3:52:27 of CPU (`NUM_PARALLEL_PROCESSORS ALL` is set). A
 build with the ten macros above and `PLACEMENT_EFFORT_MULTIPLIER 8.0` at
 seed 4, the seed `NDS.qsf` holds, fits: the last full compile of this
-tree reports **4,183 of 4,191 LABs**, 39,908 ALMs, `emu` setup -5.359,
-hold +0.253 (worst hold +0.253) and a 4,105,804-byte `NDS.rbf`, with no
-fitter or assembler error; `pll_hdmi` closes at +0.202 ns. The seed 2
-confirmation uses 4,187 LABs, 39,982 ALMs and closes `pll_hdmi` at
-+0.128 ns. The
+tree reports **4,147 of 4,191 LABs**, 37,602 ALMs, `emu` setup +0.152,
+hold +0.248 (worst hold +0.248) and a 4,019,448-byte `NDS.rbf`, with no
+fitter or assembler error; `pll_hdmi` closes at +0.436 ns. The seed 2
+confirmation uses 4,143 LABs, 37,651 ALMs, `emu` setup +0.072 and
+closes `pll_hdmi` at +0.299 ns. The
 2026-11-09 release run of the
 same settings recorded 4,138 LABs, a 3,783,032-byte `NDS.rbf`, 18 fitter
 warnings,
@@ -2166,11 +2182,12 @@ the BIOS vectors and bypasses the SWI HLE bank; the 256 KB firmware image
 (F5) lives in spare DDR3 and the SPI flash serves it across
 `00000h..3FFFFh`, with writes remaining volatile. The BIOS ROM block costs
 32 M10K blocks (262,144 block memory bits). With the firmware storage
-block the fit uses 4,183 of 4,191 LABs at seed 4 and 4,187 at seed 2:
-39,908 ALMs, 37,100 registers and a 4,105,804-byte `NDS.rbf` at seed
-4, and 39,982 ALMs, 37,173 registers and 4,126,040 bytes at seed 2.
-Both seeds close `pll_hdmi` (+0.202 ns at seed 4 and +0.128 ns at seed
-2) and `emu` remains red; `AREA.md` records the tree and the margins.
+block the fit uses 4,147 of 4,191 LABs at seed 4 and 4,143 at seed 2:
+37,602 ALMs, 37,058 registers and a 4,019,448-byte `NDS.rbf` at seed
+4, and 37,651 ALMs, 37,070 registers and 4,049,216 bytes at seed 2.
+Both seeds close every clock: `pll_hdmi` +0.436 ns at seed 4 and +0.299
+ns at seed 2, `emu` +0.152 and +0.072; `AREA.md` records the tree and
+the margins.
 Real-BIOS boot is not hardware-validated yet.
 With a USB-Blaster attached, `jtag.cdf` (generated at compile time) can
 push the SOF straight to the board without
@@ -2350,7 +2367,7 @@ vvp /tmp/tb_replay_status
 iverilog -g2012 -o /tmp/tb_arm7 tb/tb_arm7.sv rtl/cpu/arm7_core.sv \
          rtl/cpu/swi_hle.sv rtl/cpu/swi_share.sv
 vvp /tmp/tb_arm7
-# fetch buffer on : 187 bus reads
+# fetch buffer on : 177 bus reads
 # TB ARM7 PASS
 # iverilog -Ptb_arm7.FETCH_BUF=0 ... prints the same program without the
 # buffer: 178 bus reads, 22.69 us against 22.03 us
@@ -2373,7 +2390,7 @@ iverilog -g2012 -I tb -o /tmp/tb_arm9 tb/tb_arm9.sv rtl/cpu/arm9_core.sv \
          rtl/cpu/arm9_cache_tag.sv rtl/cpu/arm9_cache_data.sv \
          rtl/cpu/swi_hle.sv rtl/cpu/swi_share.sv  # cap 360: 151 s
 vvp /tmp/tb_arm9
-# fetch buffer on : 563 bus reads
+# fetch buffer on : 553 bus reads
 # 161 checks, 0 failure(s)
 # TB ARM9 PASS
 # iverilog -Ptb_arm9.FETCH_BUF=0 ... prints the same program without the
@@ -2471,9 +2488,9 @@ vvp /tmp/tb_coh
 # TB ARM9 COHERENCE PASS
 
 # 3c-10. what the caches are worth — the same loops at each cache bit with a
-#        clock counter and eight marker stores: 20.29 cycles an iteration
-#        for two fetched instructions and 7.28 cached, 18.18 for three and a
-#        load against 12.28
+#        clock counter and eight marker stores: 21.29 cycles an iteration
+#        for two fetched instructions and 8.28 cached, 19.18 for three and a
+#        load against 13.28
 iverilog -g2012 -o /tmp/tb_cycles tb/tb_arm9_cycles.sv \
          rtl/cpu/arm9_core.sv rtl/cpu/arm9_cache_tag.sv \
          rtl/cpu/arm9_cache_data.sv rtl/cpu/swi_hle.sv \
@@ -2510,7 +2527,7 @@ vvp /tmp/tb_cache_data
 #     differing. Checks the enable pattern (2:1 / 1:1 / 1:2 over 1024 cycles),
 #     that each core produces the same sums through main RAM on every mode, and
 #     that the ARM7's own cycles are twice as long — then prints what that does
-#     to wall-clock time, which is 1.12x, not 2x (see the CPU section above)
+#     to wall-clock time, which is 1.16x, not 2x (see the CPU section above)
 iverilog -g2012 -I tb -o /tmp/tb_clk tb/tb_cpu_clk.sv \
          rtl/cpu/arm9_core.sv rtl/cpu/arm7_core.sv rtl/cpu/swi_hle.sv \
          rtl/cpu/swi_share.sv rtl/cpu/arm9_cache_tag.sv \
@@ -2522,11 +2539,11 @@ iverilog -g2012 -I tb -o /tmp/tb_clk tb/tb_cpu_clk.sv \
          rtl/bus/spi.sv rtl/bus/fw_default.sv
 vvp /tmp/tb_clk
 # Normal   : ARM9 1024/1024 enabled, ARM7 512/1024 (2.00:1)
-# Normal   : ARM9 alone: 4253 cycles, 4253 enabled (15.93 clk_sys per instruction)
-# Normal   : ARM7 alone: 4780 cycles, 2390 enabled (17.90 clk_sys, 8.95 own cycles per instruction)
-# Normal   : ARM7/ARM9 end to end = 1.12x on this program
-# ARM7 x2  : ARM7 alone: 4253 cycles, 4253 enabled
-# both cores at once: ARM9 6906 cycles, ARM7 6920 cycles
+# Normal   : ARM9 alone: 4448 cycles, 4448 enabled (16.66 clk_sys per instruction)
+# Normal   : ARM7 alone: 5171 cycles, 2585 enabled (19.37 clk_sys, 9.68 own cycles per instruction)
+# Normal   : ARM7/ARM9 end to end = 1.16x on this program
+# ARM7 x4  : ARM9 alone: 5170 cycles, 2585 enabled
+# Normal   : both     : ARM9 6919 cycles (6919 enabled), ARM7 6906 (3453)
 # TB CPUCLK PASS
 
 # 3e. BIOS SWI bank — every call in `swi_hle` against a memory model with the
@@ -2825,8 +2842,11 @@ vvp /tmp/tb_probe
 
 # 23. real-time clock — the S-35180 three-wire port at 4000138h, driven
 #     the way the ARM7 bit-bangs it: reset date, BCD rollover (month ends,
-#     leap February), 12/24-hour readback, write-then-readback, and a read
-#     that keeps its snapshot across a seconds rollover
+#     leap February, 2030 vs 2032 and the 2099 wrap), 12/24-hour readback,
+#     write-then-readback, a read that keeps its snapshot across a seconds
+#     rollover, alarm 1/2 matching with wildcards and `/INT`, per-minute
+#     INT1 edge/steady modes, status-1 flag auto-clear, the command fixed
+#     code, the port latch, and software reset
 iverilog -g2012 -o /tmp/tb_rtc tb/tb_rtc.sv rtl/bus/nds_rtc.sv
 vvp /tmp/tb_rtc
 # TB RTC PASS
@@ -3550,7 +3570,7 @@ diagnostics overlay only — NTSC-U, NTSC-J and PAL carts all boot.
 | M1 | Skeleton, boot, HLE BIOS, main RAM, input + DDR3 cart paths | **complete** | — |
 | M2 | 2D engines A/B (text BGs and regular OBJ, both engines' fetches in bursts and the OAM scan pipelined so a line fits its period), VRAM banking, DMA | **complete** | — |
 | M3 | GXFIFO → serialised multiplier → triangle setup → flat rasteriser → VRAM write-back → 3D layer composited by engine A; the rest of the 2D renderer (affine BG, bitmap BG modes, affine/bitmap OBJ, mosaic, blending) | **working** | Affine BG, bitmap BG modes, affine/bitmap OBJ, mosaic, blending, fog, edge marking, toon shading, textures, lighting, matrix store/restore, polygon clip, span fill |
-| M4 | Sixteen SPU channels (PCM8/PCM16/ADPCM, loops, pan, master volume, 48 kHz mix) and sound capture to RAM (PCM16/PCM8, mixer or channel source, addition, DAD/LEN/CNT); AUXSPI save probe over an emulated EEPROM/FRAM/FLASH chip with the erase row on the chip's SPI erase/write commands; MT-32-pi MIDI and its return mix; timers, IPC, maths, per-CPU IRQ banks, HALT, RTC and the three-device SPI bus | **working** | NAND saves, cart unlock sequence, FLASH above its 64 KB backed window |
+| M4 | Sixteen SPU channels (PCM8/PCM16/ADPCM, loops, pan, master volume, 48 kHz mix) and sound capture to RAM (PCM16/PCM8, mixer or channel source, addition, DAD/LEN/CNT); AUXSPI save probe over an emulated EEPROM/FRAM/FLASH chip with the erase row on the chip's SPI erase/write commands; MT-32-pi MIDI and its return mix; timers, IPC, maths, per-CPU IRQ banks, HALT, RTC (including alarm 1/2 and per-minute INT1 `/INT`) and the three-device SPI bus | **working** | NAND saves, cart unlock sequence, FLASH above its 64 KB backed window, RTC selected-frequency and 32 kHz modes |
 | M5 | Microphone Off / R3 button / board ADC (LTC2308 at 48 kHz through the touchscreen's AUX channel) and the SPI touchscreen; slot-2 rumble pak (open-bus pattern, pad motors); the lid chord on `EXTKEYIN` | **working** | DS-to-DS wireless |
 | M6 | Cheat engine (Action Replay, matching entries walked one per clock), the DS-native menu, profiles, the video/audio filter rows, the input replay log and its status strip | **partial** | Save states, rewind |
 

@@ -44,13 +44,20 @@ module cpu_ce (
 // the same phase, so the ratio holds whichever edge it comes up on.
 reg ph = 1'b0;
 
-always @(posedge clk) ph <= ~ph;
+// Registered outputs: the mode comes from the OSD and the cartridge game code,
+// and its combinational path into every CPU flop was part of the emu setup
+// violations. One cycle of change latency is irrelevant to a clock ratio.
+initial begin
+	ce9 = 1'b1;
+	ce7 = 1'b0;
+end
 
-always @(*) begin
+always @(posedge clk) begin
+	ph <= ~ph;
 	case (mode)
-	2'd1:    begin ce9 = 1'b1; ce7 = 1'b1; end   // ARM7 x2
-	2'd2:    begin ce9 = ph;   ce7 = 1'b1; end   // ARM7 x4
-	default: begin ce9 = 1'b1; ce7 = ph;   end   // Normal: the DS's 2:1
+	2'd1:    begin ce9 <= 1'b1; ce7 <= 1'b1; end   // ARM7 x2
+	2'd2:    begin ce9 <= ~ph;  ce7 <= 1'b1; end   // ARM7 x4
+	default: begin ce9 <= 1'b1; ce7 <= ~ph;  end   // Normal: the DS's 2:1
 	endcase
 end
 

@@ -141,9 +141,19 @@ module arm9_core #(
 //------------------------------------------------------------------
 // Architectural state
 //------------------------------------------------------------------
+// Do not let the Fitter retime these flops across the write mux. Moving
+// them merges the write and read muxes into one path from decode.
+(* altera_attribute =
+   "-name ADV_NETLIST_OPT_ALLOWED \"NEVER ALLOW\"" *)
 reg [31:0] regs [0:15];
 reg [31:0] pc;
-reg        n, z, c, v, q, i, f, t;
+// Keep the zero flag out of physical-synthesis retiming: retiming it back
+// into the operand shifter creates a path from pc to the flag that skips
+// the captured ALU operand stage.
+(* altera_attribute =
+   "-name ADV_NETLIST_OPT_ALLOWED \"NEVER ALLOW\"" *)
+reg        z;
+reg        n, c, v, q, i, f, t;
 reg  [4:0] mode;
 
 // banked r13/r14 (0 usr/sys, 1 fiq, 2 irq, 3 svc, 4 abt, 5 und)
@@ -220,6 +230,11 @@ reg        cp15_wait;
 // c7's two test-and-clean reads are MRCs with a side effect, so they get a
 // strobe of their own: {a read happened, it was the invalidating form}
 reg  [1:0] cp15_tc;
+// c7's maintenance request, predecoded when the MCR writes cp15_c7, so the
+// tag modules take this flop instead of the c7 decode and snoop chain
+reg        d_mnt_q;
+reg  [3:0] d_mnt_cmd_q;
+reg        i_mnt_q;
 // the caches' line state (rl/cpu/arm9_cache_tag.sv): the data cache's dirty
 // bit is what a test-and-clean reports
 wire       d_tag_dirty;
@@ -246,6 +261,7 @@ reg  [2:0]  i_fl;          // which of its other seven words is next
 wire [31:0] i_ar_data;
 wire        i_tag_hit;
 wire [1:0]  i_tag_way;
+wire [1:0]  i_tag_victim;
 wire        i_tag_alloc_ok;
 wire        tag_hit;
 wire [1:0]  tag_way;
@@ -266,6 +282,7 @@ wire [31:0] vbase = cp15_r[1][13] ? 32'hFFFF_0000 : 32'h0000_0000;
 
 reg [31:0] insn;
 reg        insn_thumb;
+reg        insn_thumb_pc;   // copy of insn_thumb for the PC-relative mux only
 
 // memory transaction
 reg [31:0] ea;
@@ -283,10 +300,27 @@ reg [31:0] wb_val;
 // computed it and committed at the next edge, so the register file's
 // write port is driven by flops instead of by the shifter and the
 // operand mux behind it.
-reg        pw_en;
-reg  [4:0] pw_sel;
-reg [31:0] pw_val;
-reg  [2:0] pw_mode;
+(* preserve *) reg        pw_en;
+(* preserve *) reg  [4:0] pw_sel;
+(* preserve *) reg [15:0] pw_we;
+(* preserve *) reg [31:0] pw_val;
+(* preserve *) reg [31:0] pw_val_t;
+(* preserve *) reg        pw_alt;
+(* preserve *) reg  [2:0] pw_mode;
+(* preserve *) reg        pw2_en;
+(* preserve *) reg  [4:0] pw2_sel;
+(* preserve *) reg [15:0] pw2_we;
+(* preserve *) reg [31:0] pw2_val;
+(* preserve *) reg  [2:0] pw2_mode;
+wire [31:0] pw_commit_val = pw_alt ? pw_val_t : pw_val;
+// MSR is finished in S_DP: the Rm value, mask and SPSR bit are flops
+reg        psr_pend = 1'b0;
+reg [31:0] psr_val;
+reg  [3:0] psr_mask;
+reg        psr_spsr;
+reg  [2:0] psr_midx_q = 3'd0;
+reg        psr_sw_q   = 1'b0;
+reg        psr_fiq_q  = 1'b0;
 
 // The long multiply, in three pieces. Read, a 32x32 product and a 64-bit
 // accumulate in one S_EXEC cycle was the domain's worst path: 19.324 ns
@@ -298,8 +332,10 @@ reg  [2:0] pw_mode;
 reg        ml_half;            // 16x16 signed halves (SMLALxy)
 reg        ml_acc;             // add {ml_ah, ml_al}
 reg        ml_flags;           // set N and Z from the 64-bit result
+reg        ml_thumb;           // Thumb MUL: result register is insn[2:0]
 reg [31:0] ml_a, ml_b, ml_al, ml_ah;
 reg [63:0] ml_p;
+reg  [1:0] ml_res;             // 0 long, 1 MUL/MLA, 2 half low, 3 word by half
 
 // swap
 reg        swap_en, swap_phase;
@@ -317,7 +353,7 @@ reg        dw_run, dw_phase, dw_ld;
 reg  [3:0] dw_rd;
 reg [31:0] dw_addr, dw_lo, dw_hi;
 
-localparam S_RST  = 4'd0,
+localparam S_DP   = 4'd0,   // data processing ALU after the shifter
            S_FETCH= 4'd1,
            S_FW   = 4'd2,
            S_EXEC = 4'd3,
@@ -338,8 +374,25 @@ reg [3:0] state;
 // the coherence hook's own pulse: another master's write, or this core's BIOS
 // call writing memory through a path that is not the store path, so the set
 // it lands in goes stale the same way
-wire        sn_wr   = snoop_wr || ((state == S_SWI) && bus_ready && bus_wr);
-wire [31:0] sn_addr = snoop_wr ? snoop_addr : bus_addr;
+// The S_SWI term is registered: bus_ready is the TCM stage's answer, and
+// taking it straight into the snoop put the TCM address compare in front
+// of the tag maintenance port. A BIOS write now presents its snoop the
+// cycle after it completes, with the address it wrote captured here.
+reg         swi_sn;
+reg  [31:0] swi_sn_addr;
+always @(posedge clk) begin
+	if (reset) begin
+		swi_sn      <= 1'b0;
+		swi_sn_addr <= 32'd0;
+	end else begin
+		swi_sn <= (state == S_SWI) && bus_ready && bus_wr;
+		if ((state == S_SWI) && bus_ready && bus_wr)
+			swi_sn_addr <= bus_addr;
+	end
+end
+wire        sn_wr   = snoop_wr || swi_sn;
+wire [31:0] sn_new_line = snoop_wr ? {snoop_addr[31:5], 5'd0}
+                                   : {swi_sn_addr[31:5], 5'd0};
 
 // BIOS SWI hand-off (see swi_hle and swi_share): the core traps the call,
 // mirrors the shared engine's bus requests onto its own master and returns
@@ -448,7 +501,8 @@ function [2:0] bidx (input [4:0] s);
 endfunction
 
 wire [31:0] cpsr_w = {n, z, c, v, q, 19'd0, i, f, t, mode};
-wire  [2:0] cur_m  = midx(mode);
+reg  [2:0] cur_m_q = 3'd0;
+wire [2:0] cur_m  = cur_m_q;
 
 function [31:0] cur_spsr;
 	begin
@@ -498,8 +552,36 @@ endfunction
 	begin \
 		pw_en   <= 1'b1; \
 		pw_sel  <= (sel); \
+		pw_we   <= 16'd1 << (sel); \
 		pw_val  <= (val); \
+		pw_alt  <= 1'b0; \
 		pw_mode <= cur_m; \
+	end
+
+// The Thumb shift/ALU results have the deepest value muxes. They capture
+// into their own register and select at commit, so the write-value mux is
+// split across the deferred-write cycle without changing the write edge.
+`define WREG_PT(sel, val) \
+	begin \
+		pw_en    <= 1'b1; \
+		pw_sel   <= (sel); \
+		pw_we    <= 16'd1 << (sel); \
+		pw_val_t <= (val); \
+		pw_alt   <= 1'b1; \
+		pw_mode  <= cur_m; \
+	end
+
+// The second slot of the deferred write, for the long multiply's two
+// destinations. Captured with the same edge as `WREG_P`, so both registers
+// still land before the next instruction reads them.
+`define WREG_P2(sel, val) \
+	begin \
+		pw2_en   <= 1'b1; \
+		pw2_sel  <= (sel); \
+		pw2_we   <= 16'd1 << (sel); \
+		pw2_val  <= (val); \
+		pw_alt   <= 1'b0; \
+		pw2_mode <= cur_m; \
 	end
 
 // FIQ swaps r8..r12 with the user bank on entry and exit. `nm` is the mode
@@ -512,6 +594,23 @@ endfunction
 			regs[12] <= r8u_rd(3'd4); \
 		end \
 		if (cur_m != 3'd1 && (nm) == 5'h11) begin \
+			r8u_b[0] <= regs[8];  r8u_b[1] <= regs[9];  r8u_b[2] <= regs[10]; \
+			r8u_b[3] <= regs[11]; r8u_b[4] <= regs[12]; \
+			regs[8]  <= r8f_b[0]; regs[9]  <= r8f_b[1]; regs[10] <= r8f_b[2]; \
+			regs[11] <= r8f_b[3]; regs[12] <= r8f_b[4]; \
+		end \
+	end
+
+// The same bank swap, with the FIQ target predecoded into a flop by the
+// instruction's capture cycle.
+`define SWAP8Q \
+	begin \
+		if (cur_m == 3'd1 && !psr_fiq_q) begin \
+			regs[8]  <= r8u_rd(3'd0); regs[9]  <= r8u_rd(3'd1); \
+			regs[10] <= r8u_rd(3'd2); regs[11] <= r8u_rd(3'd3); \
+			regs[12] <= r8u_rd(3'd4); \
+		end \
+		if (cur_m != 3'd1 && psr_fiq_q) begin \
 			r8u_b[0] <= regs[8];  r8u_b[1] <= regs[9];  r8u_b[2] <= regs[10]; \
 			r8u_b[3] <= regs[11]; r8u_b[4] <= regs[12]; \
 			regs[8]  <= r8f_b[0]; regs[9]  <= r8f_b[1]; regs[10] <= r8f_b[2]; \
@@ -551,11 +650,12 @@ task psr_write (input [31:0] val, input [3:0] mask, input spsr_sel);
 				i <= val[7];
 				f <= val[6];
 				t <= val[5];
-				if (cpsr_mode_ok(val[4:0]) && val[4:0] != mode) begin
-					`SWAP8(val[4:0])
+				if (psr_sw_q) begin
+					`SWAP8Q
 					mode     <= val[4:0];
-					regs[13] <= r13_b[midx(val[4:0])];
-					regs[14] <= lr_rd(midx(val[4:0]));
+					cur_m_q  <= psr_midx_q;
+					regs[13] <= r13_b[psr_midx_q];
+					regs[14] <= lr_rd(psr_midx_q);
 				end
 			end
 			if (mask[3]) begin
@@ -577,8 +677,9 @@ endtask
 		spsr_und <= cpsr_w; \
 		r14_b[5] <= pc; \
 		regs[14] <= pc; \
-		mode     <= 5'h1B; \
-		i        <= 1'b1; \
+							mode     <= 5'h1B; \
+					cur_m_q  <= 3'd5; \
+						i        <= 1'b1; \
 		t        <= 1'b0; \
 		pc       <= vbase + 32'h0000_0004; \
 		state    <= S_FETCH; \
@@ -594,6 +695,7 @@ endtask
 		r14_b[4]  <= (lr); \
 		regs[14]  <= (lr); \
 		mode      <= 5'h17; \
+		cur_m_q   <= 3'd4; \
 		i         <= 1'b1; \
 		t         <= 1'b0; \
 		pc        <= vbase + 32'h0000_000C; \
@@ -608,6 +710,7 @@ endtask
 		i <= t32b[7]; f <= t32b[6]; t <= t32b[5]; \
 		`SWAP8(t32b[4:0]) \
 		mode     <= t32b[4:0]; \
+		cur_m_q  <= midx(t32b[4:0]); \
 		regs[13] <= r13_b[midx(t32b[4:0])]; \
 		regs[14] <= lr_rd(midx(t32b[4:0])); \
 		pc       <= (val); \
@@ -619,7 +722,23 @@ endtask
 // exception: its registers are halfword-mapped, so a word read would answer
 // the low half only and lose the neighbouring register. There the access
 // stays on the addressed halfword.
-wire is_io_region = (ea[31:24] == 8'h04);
+// An ARM single data transfer captures its base and offset in S_EXEC and
+// sums them in S_MEM, so the register read and shifter are not in front of
+// the address adder. mem_ea is the address the access uses in S_MEM.
+reg  [31:0] sdt_base, sdt_off;
+reg         sdt_sub, sdt_pre, sdt_pend;
+// Carry-select the upper half so the carry from the low half does not
+// ripple through the whole 32-bit address before the cache probe.
+wire [15:0] sdt_lo_off = sdt_sub ? ~sdt_off[15:0]  :  sdt_off[15:0];
+wire [15:0] sdt_hi_off = sdt_sub ? ~sdt_off[31:16] : sdt_off[31:16];
+wire [16:0] sdt_sum_lo = {1'b0, sdt_base[15:0]} +
+                         {1'b0, sdt_lo_off} + {16'd0, sdt_sub};
+wire [15:0] sdt_sum_h0 = sdt_base[31:16] + sdt_hi_off;
+wire [15:0] sdt_sum_h1 = sdt_base[31:16] + sdt_hi_off + 16'd1;
+wire [31:0] sdt_sum    = {sdt_sum_lo[16] ? sdt_sum_h1 : sdt_sum_h0,
+                          sdt_sum_lo[15:0]};
+wire [31:0] mem_ea  = sdt_pend ? (sdt_pre ? sdt_sum : sdt_base) : ea;
+wire is_io_region = (mem_ea[31:24] == 8'h04);
 
 // temporaries used with blocking assignment inside the machine
 reg [31:0] t32, t32a, t32b, t32c, t32d, t32e, t32f;
@@ -649,11 +768,20 @@ reg  [7:0]  sh_amt;
 // internal reads of `regs` are invisible to `always @(*)` -- which is why the
 // read ports below (search "The register-file read ports") select the array
 // directly instead of going through a function.
-wire [31:0] pc_ahead = pc + (insn_thumb ? 32'd2 : 32'd4);
+wire [31:0] pc_p2    = pc + 32'd2;
+wire [31:0] pc_p4    = pc + 32'd4;
+wire [31:0] pc_ahead = insn_thumb_pc ? pc_p2 : pc_p4;
+
+
 
 // the four shared read ports: index and data, wired up after blk_idx
 reg  [3:0] rp_ia, rp_ib, rp_ic, rp_id;
 reg [31:0] rp_a, rp_b, rp_c, rp_d;
+// Low eight registers, for the Thumb encodings whose fields are three bits.
+// They keep the high entries (and pc_ahead) out of paths that cannot select
+// them: the shared four-bit port mux otherwise carries those entries into
+// the Thumb ALU and flags as structural false paths.
+reg [31:0] rp_a_lo, rp_b_lo;
 
 // operand 2 and the shifter amount are Rm and Rs, which are insn[3:0] and
 // insn[11:8] in every encoding that reads them, so the ports decode them for
@@ -684,16 +812,19 @@ wire dp_rshift = !insn[25] && insn[4] && !mult_group;
 // processing puts on Rm, but its bit 25 means "register offset", not "immediate
 // operand 2", so the shared shifter's immediate side would shift the raw field
 wire [31:0] sdt_sh =
-    (insn[11:7] == 5'd0) ? rm_val :
+    (insn[11:7] == 5'd0) ? ((insn[6:5] == 2'b11) ? {c, rm_val[31:1]} : rm_val) :
     (insn[6:5] == 2'b00) ? (rm_val << insn[11:7]) :
     (insn[6:5] == 2'b01) ? (rm_val >> insn[11:7]) :
     (insn[6:5] == 2'b10) ? ($signed(rm_val) >>> insn[11:7]) :
     ((rm_val >> insn[11:7]) | (rm_val << (6'd32 - {1'b0, insn[11:7]})));
 
+// This shifter serves the register operand only; the immediate operand is
+// rotated by imm32 below and selected at dp_b_c. Keeping insn[25] out of
+// sh_in and sh_amt removes a mux level from the register path and stops the
+// immediate rotate field from being decoded as a shift type.
 always @(*) begin
-	sh_in  = insn[25] ? {24'd0, insn[7:0]} : rm_val;
-	sh_amt = insn[25] ? {insn[11:8], 1'b0}
-	                  : (insn[4] ? rs_amt : {3'd0, insn[11:7]});
+	sh_in  = rm_val;
+	sh_amt = insn[4] ? rs_amt : {3'd0, insn[11:7]};
 	op2    = sh_in;
 	op2_c  = c;
 	case (insn[6:5])
@@ -746,6 +877,8 @@ always @(*) begin
 end
 
 wire [31:0] imm32 = rotr({24'd0, insn[7:0]}, {insn[11:8], 1'b0});
+// Immediate operand carry-out: rotate 0 keeps C, otherwise bit 31 of imm32
+wire        imm_c = (insn[11:8] == 4'd0) ? c : imm32[31];
 
 //------------------------------------------------------------------
 // Condition field
@@ -781,8 +914,14 @@ wire cond_ok = cond_hold(insn[31:28]);
 //------------------------------------------------------------------
 // Data processing ALU
 //------------------------------------------------------------------
-wire [31:0] dp_a = rp_a;
-wire [31:0] dp_b = insn[25] ? imm32 : op2;
+// The shifter and the ALU run in different cycles: S_EXEC captures the two
+// operands and the shifter carry, then S_DP computes the result and flags.
+// The split reuses the multiply operand registers and adds one carry flop.
+wire [31:0] dp_a_c = rp_a;
+wire [31:0] dp_b_c = insn[25] ? imm32 : op2;
+reg         dp_op2c_r;
+wire [31:0] dp_a = ml_a;
+wire [31:0] dp_b = ml_b;
 
 reg  [31:0] dp_out;
 reg         dp_c, dp_v;
@@ -791,7 +930,7 @@ reg  [32:0] wide;
 always @(*) begin
 	wide   = 33'd0;
 	dp_out = 32'd0;
-	dp_c   = op2_c;
+	dp_c   = dp_op2c_r;
 	dp_v   = v;
 	case (insn[24:21])
 	4'h0: dp_out = dp_a & dp_b;                              // AND
@@ -853,19 +992,23 @@ always @(*) begin
 	endcase
 end
 
-// lowest set bit of the block-transfer list
+// Lowest set bit of a block-transfer list. The index is registered with
+// the list so the encoder is not in front of the shared read port; a zero
+// list returns 0, and S_BLK exits on a zero list without using it.
+function [3:0] low_idx16 (input [15:0] v);
+	integer j;
+	reg found;
+	begin
+		found = 1'b0;
+		low_idx16 = 4'd0;
+		for (j = 0; j < 16; j = j + 1)
+			if (!found && v[j]) begin
+				low_idx16 = j[3:0];
+				found = 1'b1;
+			end
+	end
+endfunction
 reg  [3:0] blk_idx;
-reg        blk_found;
-integer    kk;
-always @(*) begin
-	blk_found = 1'b0;
-	blk_idx   = 4'd0;
-	for (kk = 0; kk < 16; kk = kk + 1)
-		if (!blk_found && blk_list[kk]) begin
-			blk_idx   = kk[3:0];
-			blk_found = 1'b1;
-		end
-end
 
 // SP adjustment for Thumb PUSH/POP: four bytes per listed register, and the
 // link bit adds r14 to the count as well
@@ -891,16 +1034,65 @@ end
 // the defaults and only the halfword/doubleword group's Rd+1 is special. Thumb
 // reads three-bit fields, so it does need its table.
 //
-// R15 reads pc+8 (ARM) or pc+4 (Thumb) rather than the array, exactly as the
-// per-site function it replaces did. The index is four bits, which is all a
-// 16-entry array needs. (Quartus 17 prints warning 10027 on the variable index
-// either way -- for a 4-bit index too, and not for a constant one -- so it is
-// not what stops the build; that is the RAM conversion described in NDS.qsf.)
+// The read mux puts pc_ahead in the R15 entry itself, rather than selecting
+// regs[idx] and then overriding it with a second mux. R15 reads pc+8 (ARM) or
+// pc+4 (Thumb) either way. The index is four bits, which is all a 16-entry
+// array needs. (Quartus 17 prints warning 10027 on the variable index either
+// way -- for a 4-bit index too, and not for a constant one -- so it is not
+// what stops the build; that is the RAM conversion described in NDS.qsf.)
 always @(*) begin
-	if (rp_ia == 4'd15) rp_a = pc_ahead; else rp_a = regs[rp_ia];
-	if (rp_ib == 4'd15) rp_b = pc_ahead; else rp_b = regs[rp_ib];
-	if (rp_ic == 4'd15) rp_c = pc_ahead; else rp_c = regs[rp_ic];
-	if (rp_id == 4'd15) rp_d = pc_ahead; else rp_d = regs[rp_id];
+	case (rp_ia[2:0])
+	3'd0: rp_a_lo = regs[0]; 3'd1: rp_a_lo = regs[1];
+	3'd2: rp_a_lo = regs[2]; 3'd3: rp_a_lo = regs[3];
+	3'd4: rp_a_lo = regs[4]; 3'd5: rp_a_lo = regs[5];
+	3'd6: rp_a_lo = regs[6]; default: rp_a_lo = regs[7];
+	endcase
+	case (rp_ib[2:0])
+	3'd0: rp_b_lo = regs[0]; 3'd1: rp_b_lo = regs[1];
+	3'd2: rp_b_lo = regs[2]; 3'd3: rp_b_lo = regs[3];
+	3'd4: rp_b_lo = regs[4]; 3'd5: rp_b_lo = regs[5];
+	3'd6: rp_b_lo = regs[6]; default: rp_b_lo = regs[7];
+	endcase
+	case (rp_ia)
+	4'd0: rp_a = regs[0];   4'd1: rp_a = regs[1];
+	4'd2: rp_a = regs[2];   4'd3: rp_a = regs[3];
+	4'd4: rp_a = regs[4];   4'd5: rp_a = regs[5];
+	4'd6: rp_a = regs[6];   4'd7: rp_a = regs[7];
+	4'd8: rp_a = regs[8];   4'd9: rp_a = regs[9];
+	4'd10: rp_a = regs[10]; 4'd11: rp_a = regs[11];
+	4'd12: rp_a = regs[12]; 4'd13: rp_a = regs[13];
+	4'd14: rp_a = regs[14]; default: rp_a = pc_ahead;
+	endcase
+	case (rp_ib)
+	4'd0: rp_b = regs[0];   4'd1: rp_b = regs[1];
+	4'd2: rp_b = regs[2];   4'd3: rp_b = regs[3];
+	4'd4: rp_b = regs[4];   4'd5: rp_b = regs[5];
+	4'd6: rp_b = regs[6];   4'd7: rp_b = regs[7];
+	4'd8: rp_b = regs[8];   4'd9: rp_b = regs[9];
+	4'd10: rp_b = regs[10]; 4'd11: rp_b = regs[11];
+	4'd12: rp_b = regs[12]; 4'd13: rp_b = regs[13];
+	4'd14: rp_b = regs[14]; default: rp_b = pc_ahead;
+	endcase
+	case (rp_ic)
+	4'd0: rp_c = regs[0];   4'd1: rp_c = regs[1];
+	4'd2: rp_c = regs[2];   4'd3: rp_c = regs[3];
+	4'd4: rp_c = regs[4];   4'd5: rp_c = regs[5];
+	4'd6: rp_c = regs[6];   4'd7: rp_c = regs[7];
+	4'd8: rp_c = regs[8];   4'd9: rp_c = regs[9];
+	4'd10: rp_c = regs[10]; 4'd11: rp_c = regs[11];
+	4'd12: rp_c = regs[12]; 4'd13: rp_c = regs[13];
+	4'd14: rp_c = regs[14]; default: rp_c = pc_ahead;
+	endcase
+	case (rp_id)
+	4'd0: rp_d = regs[0];   4'd1: rp_d = regs[1];
+	4'd2: rp_d = regs[2];   4'd3: rp_d = regs[3];
+	4'd4: rp_d = regs[4];   4'd5: rp_d = regs[5];
+	4'd6: rp_d = regs[6];   4'd7: rp_d = regs[7];
+	4'd8: rp_d = regs[8];   4'd9: rp_d = regs[9];
+	4'd10: rp_d = regs[10]; 4'd11: rp_d = regs[11];
+	4'd12: rp_d = regs[12]; 4'd13: rp_d = regs[13];
+	4'd14: rp_d = regs[14]; default: rp_d = pc_ahead;
+	endcase
 end
 
 always @(*) begin
@@ -952,16 +1144,13 @@ always @(*) begin
 			rp_ib = insn[3:0];
 			rp_ic = insn[11:8];
 			rp_id = insn[15:12];
-			if (insn[27:26] == 2'b00 && !insn[25] && insn[4] &&
-			    (insn[7:5] == 3'b101 || insn[7:5] == 3'b110 ||
-			     insn[7:5] == 3'b111)) begin
-				// halfword / signed / doubleword transfers read the pair Rd,
-				// Rd+1, and Rd+1 is the one index that is not an insn field
-				rp_ic = insn[15:12] + 4'd1;
-			end
 		end
-	end
-	S_BLK: rp_ia = blk_idx;
+		end
+		S_BLK: rp_ia = blk_idx;
+		// S_MEM reads no Rs; use the spare fourth port for the high
+		// register of a doubleword store so the state does not sit
+		// in front of the Rs read mux that feeds the shifter.
+		S_MEM: if (dw_run && !dw_phase) rp_id = dw_rd + 4'd1;
 	default: begin rp_ia = 4'd0; rp_ib = 4'd0; rp_ic = 4'd0; rp_id = 4'd0; end
 	endcase
 end
@@ -1064,7 +1253,7 @@ wire i_cache_on = cp15_r[1][12];   // c1 bit 12: the instruction cache's
 // main RAM with c1 bit 2 set: the DS maps everything else -- VRAM, the IO
 // block, the TCMs -- somewhere a cache must not hold, and without an MPU
 // this is the region that matters.
-wire        d_cached  = d_cache_on && (ea[31:24] == 8'h02) && !is_io_region;
+wire        d_cached  = d_cache_on && (mem_ea[31:24] == 8'h02) && !is_io_region;
 wire        d_probe   = d_cached && mload && !swap_en && !dw_run && !blk_run;
 wire        st_cached = d_cache_on && (bus_addr[31:24] == 8'h02);
 
@@ -1077,68 +1266,84 @@ wire        st_cached = d_cache_on && (bus_addr[31:24] == 8'h02);
 // which is what keeps the window between taking a line and filling it free of
 // anything that could read it.
 wire        i_cached = i_cache_on && (pc[31:24] == 8'h02);
-wire        i_take   = !(fiq && !f) && !(irq && !i) && !(halt || cp15_wait) &&
+// Register the interrupt lines at the core boundary so the IRQ reduction
+// and its route from sys_io stay out of the fetch/read-port cone. The cost
+// is one cycle of interrupt latency, within the core's documented timing.
+reg         irq_s, fiq_s;
+always @(posedge clk) begin
+	if (reset) begin
+		irq_s <= 1'b0;
+		fiq_s <= 1'b0;
+	end else begin
+		irq_s <= irq;
+		fiq_s <= fiq;
+	end
+end
+wire        i_take   = !(fiq_s && !f) && !(irq_s && !i) && !(halt || cp15_wait) &&
                        !(t && f_hit);
 wire        i_probe  = (state == S_FETCH) && i_cached && i_take;
+wire        i_mnt_any = i_mnt_q;
+wire        fetch_go = i_take && !i_mnt_any;
 // The fill walks the words the miss did not bring in. The demanded word is
 // written into the array from the bus read that answered it, so the fill does
 // not read it a second time: eight reads per miss, not nine.
 wire [2:0]  i_fword  = (i_fl >= i_wskip) ? (i_fl + 3'd1) : i_fl;
 wire [2:0]  d_fword  = (d_fl >= d_wskip) ? (d_fl + 3'd1) : d_fl;
 
-// The tags are read from the decode's address in S_MEM, where the hit has to
-// be known before the bus is asked, and from the bus address in S_MW, where
-// an access is being recorded. The two states never overlap, so one address
-// mux serves both.
-wire [31:0] tag_addr  = (state == S_MEM) ? ea : bus_addr;
+// The tags are read from the access address. `ea` keeps the set and tag
+// bits of `bus_addr` for every beat: block and doubleword beats load it in
+// S_MEM/S_BLK, and alignment only clears bits below bit 5.
+wire [31:0] tag_addr  = mem_ea;
 
 // The array's read address is combinational off the decode's address, so it
 // is already the access's own when the array registers the read: the word
 // lands at the end of S_MEM and is waiting in S_MW, which is the cycle a hit
 // needs. Driven from a register set in S_MEM it read the previous access.
-wire [4:0]  ar_rd_set  = ea[9:5];
+wire [4:0]  ar_rd_set  = mem_ea[9:5];
 wire [1:0]  ar_rd_way  = tag_way;
-wire [2:0]  ar_rd_word = ea[4:2];
+wire [2:0]  ar_rd_word = mem_ea[4:2];
 
 wire        d_acc   = (state == S_MW) && bus_ready;
 wire        d_acc_w = bus_wr;                 // the store the bus saw
 
-wire  [7:0] c7v = cp15_c7;
-wire        d_mnt = c7v[7] && (c7v[6:3] == 4'd6 || c7v[6:3] == 4'd10 ||
-                               c7v[6:3] == 4'd14);
-wire        i_mnt = c7v[7] && (c7v[6:3] == 4'd5);
+wire        d_mnt = d_mnt_q || cp15_tc[1];
 
 // the command numbers are the ones rtl/cpu/arm9_cache_tag.sv documents
-wire [3:0] d_mnt_cmd =
-	c7v[6:3] == 4'd6  && c7v[2:0] == 3'd0 ? 4'd1 :   // invalidate all
-	c7v[6:3] == 4'd6  && c7v[2:0] == 3'd1 ? 4'd2 :   // invalidate a line
-	c7v[6:3] == 4'd10 && c7v[2:0] == 3'd1 ? 4'd3 :   // clean a line
-	c7v[6:3] == 4'd10 && c7v[2:0] == 3'd2 ? 4'd5 :   // clean by index
-	c7v[6:3] == 4'd14 && c7v[2:0] == 3'd1 ? 4'd4 :   // clean and invalidate
-	c7v[6:3] == 4'd14 && c7v[2:0] == 3'd2 ? 4'd6 :   // ... by index
-	cp15_tc[1] ? (cp15_tc[0] ? 4'd8 : 4'd7) : 4'd0;  // the two reads
-
-wire [3:0] i_mnt_cmd =
-	c7v[6:3] == 4'd5 && c7v[2:0] == 3'd0 ? 4'd1 : 4'd9;
-wire       i_mnt_any = i_mnt && (i_mnt_cmd != 4'd9);
+wire [3:0]  d_mnt_cmd =
+	cp15_tc[1] ? (cp15_tc[0] ? 4'd8 : 4'd7) : d_mnt_cmd_q;  // the two reads
 
 // The coherence hook's line, presented on the maintenance port rather than
 // through a compare of its own: the by-address invalidate already reads the
-// four ways and matches the tag, and that read is paid for by c7 anyway. It
-// goes out in the cycle the write completed in, so the window between a
-// write and the line going is no wider than it was with the set-granular
-// drop. A c7 command holds the port only if software happened to issue one
-// in that same cycle; the snoop then waits for the next one, and a load
-// issued in between is a race the hardware does not order either.
-wire [31:0] sn_line = {sn_addr[31:5], 5'd0};
-wire        sn_busy = d_mnt || cp15_tc[1] || i_mnt_any;
-reg         sn_pend;                // a snoop a c7 command pushed back
-wire        sn_now  = (sn_wr || sn_pend) && !sn_busy;
+// four ways and matches the tag, and that read is paid for by c7 anyway. The
+// incoming line is captured into a local register first, so the snoop path
+// to the tag arrays no longer runs through the core's address muxes. The
+// fetch buffer still drops on the incoming pulse; the maintenance command is
+// presented on the next free cycle.
+wire        sn_busy = d_mnt || i_mnt_any;
+reg         sn_pend;                // a snoop waiting for the tag port
+reg  [31:0] sn_line_q = 32'd0;
 always @(posedge clk) begin
-	if (reset)       sn_pend <= 1'b0;
-	else if (sn_now) sn_pend <= 1'b0;   // this edge's snoop was presented
-	else if (sn_wr)  sn_pend <= 1'b1;   // a c7 command had the port
+	if (reset) begin
+		sn_pend   <= 1'b0;
+		sn_line_q <= 32'd0;
+	end else begin
+		// A pending snoop is only presented on a ce edge. Capture an incoming
+		// snoop even while ce is low so it is not lost while the core waits.
+		if (ce && sn_pend && !sn_busy) sn_pend <= 1'b0;
+		if (sn_wr) begin
+			sn_pend   <= 1'b1;
+			sn_line_q <= sn_new_line;
+		end
+	end
 end
+
+// Each tag port takes its command and argument straight from the source
+// that owns the cycle.
+wire        sn_go      = sn_pend && !sn_busy;
+wire        d_tag_mnt = d_mnt || sn_go;
+wire        i_tag_mnt = i_mnt_any || sn_go;
+wire [3:0]  d_tag_cmd = d_mnt ? d_mnt_cmd : 4'd2;
+wire [3:0]  i_tag_cmd = i_mnt_any ? 4'd1 : 4'd2;
 
 	arm9_cache_tag #(.SETS(32), .SETB(5), .TAGW(12), .DIRTY(1)) d_cache_tag (
 	.clk(clk),
@@ -1154,14 +1359,17 @@ end
 	.acc(d_acc),
 	.acc_addr(tag_addr),
 	.acc_wr(d_acc_w),
-	.mnt(d_mnt || cp15_tc[1] || sn_now),
-	.mnt_cmd(sn_now ? 4'd2 : d_mnt_cmd),
-	.mnt_arg(sn_now ? sn_line : cp15_c7_arg),
+	.mnt(d_tag_mnt),
+	.mnt_cmd(d_tag_cmd),
+	.mnt_arg(cp15_c7_arg),
+	.sn_mnt(sn_go),
+	.sn_arg(sn_line_q),
 	.lock_way(c9_lock_d[1:0]),
 	.lock_en(c9_lock_d[31]),
 	.dirty_any(d_tag_dirty),
 	.hit_now(tag_hit),
 	.way_now(tag_way),
+	.victim_now(),
 	.last_hit(),
 	.last_way(),
 	.last_valid(),
@@ -1178,19 +1386,22 @@ end
 	// it, and the fill follows from the same decision: i_probe is only
 	// asserted for a fetch the core is going to perform, so an interrupt
 	// taken in that cycle cannot leave a valid line with nothing in it
-	.alloc(i_probe && !i_tag_hit && i_tag_alloc_ok),
+	.alloc(i_probe),
 	.alloc_ok(i_tag_alloc_ok),
 	.acc(i_probe),
 	.acc_addr(pc),
 	.acc_wr(1'b0),
-	.mnt(i_mnt_any || sn_now),
-	.mnt_cmd(sn_now ? 4'd2 : i_mnt_cmd),
-	.mnt_arg(sn_now ? sn_line : cp15_c7_arg),
+	.mnt(i_tag_mnt),
+	.mnt_cmd(i_tag_cmd),
+	.mnt_arg(cp15_c7_arg),
+	.sn_mnt(sn_go),
+	.sn_arg(sn_line_q),
 	.lock_way(c9_lock_i[1:0]),
 	.lock_en(c9_lock_i[31]),
 	.dirty_any(),
 	.hit_now(i_tag_hit),
 	.way_now(i_tag_way),
+	.victim_now(i_tag_victim),
 	.last_hit(),
 	.last_way(),
 	.last_valid(),
@@ -1204,8 +1415,10 @@ end
 // with memory since stores are write-through, and a line fill, which brings
 // eight words in from the bus. The read port is the probe's answer.
 wire        fill_wr   = (state == S_DFW) && bus_ready;
+// The store's probe result is captured with d_serve/d_way in S_MEM, so the
+// write enable and way never run through the tag maintenance (snoop) path.
 wire        keep_wr   = (state == S_MW) && bus_ready && bus_wr &&
-                        st_cached && tag_hit;
+                        st_cached && d_serve;
 // ... and the third user: the word a miss read on the bus is the line's own,
 // so it is written straight into the array from that read. The fill that
 // follows covers the other seven words only.
@@ -1215,7 +1428,7 @@ wire        ar_wr     = fill_wr || keep_wr || miss_wr;
 wire [31:0] ar_wr_addr= fill_wr ? (d_line + {27'd0, d_fword, 2'b00})
                                 : bus_addr;
 wire [4:0]  ar_wr_set = ar_wr_addr[9:5];
-wire [1:0]  ar_wr_way = fill_wr ? d_way : tag_way;
+wire [1:0]  ar_wr_way = d_way;
 wire [2:0]  ar_wr_word= fill_wr ? d_fword : ar_wr_addr[4:2];
 wire [31:0] ar_wr_data= (fill_wr || miss_wr) ? bus_rdata : bus_wdata;
 wire [3:0]  ar_wr_be  = (fill_wr || miss_wr) ? 4'b1111 : bus_be;
@@ -1271,6 +1484,7 @@ always @(posedge clk) begin
 		n <= 1'b0; z <= 1'b0; c <= 1'b0; v <= 1'b0; q <= 1'b0;
 		i <= 1'b1; f <= 1'b1; t <= 1'b0;
 		mode     <= 5'h13;               // SVC
+		cur_m_q  <= 3'd3;
 		regs[13] <= boot_sp;
 		regs[14] <= 32'd0;
 		r13_b[3] <= boot_sp;
@@ -1288,20 +1502,31 @@ always @(posedge clk) begin
 		cp15_wait <= 1'b0;
 		cp15_c7     <= 8'd0;
 		cp15_c7_arg <= 32'd0;
+		d_mnt_q     <= 1'b0;
+		d_mnt_cmd_q <= 4'd0;
+		i_mnt_q     <= 1'b0;
 		cp15_tc     <= 2'd0;
 		state    <= S_FETCH;
 		bus_rd   <= 1'b0;
 		bus_wr   <= 1'b0;
 		blk_run  <= 1'b0;
 		blk_list <= 16'd0;
+		blk_idx  <= 4'd0;
 		blk_usr  <= 1'b0;
 		blk_restore <= 1'b0;
 		swap_en  <= 1'b0;
 		swap_phase <= 1'b0;
 		wb_en    <= 1'b0;
 		pw_en    <= 1'b0;
+		pw_we    <= 16'd0;
+		pw2_en   <= 1'b0;
+		pw2_we   <= 16'd0;
+		pw_alt   <= 1'b0;
+		ml_thumb <= 1'b0;
+		psr_pend <= 1'b0;
 		dw_run   <= 1'b0;
 		dw_phase <= 1'b0;
+		sdt_pend <= 1'b0;
 		f_valid  <= 1'b0;
 		bl_pending <= 1'b0;
 		hle_go   <= 1'b0;
@@ -1321,45 +1546,85 @@ always @(posedge clk) begin
 		// decoded it; a new command below overrides this clear
 		cp15_c7 <= 8'd0;
 		cp15_tc <= 2'd0;
+		d_mnt_q <= 1'b0;
+		d_mnt_cmd_q <= 4'd0;
+		i_mnt_q <= 1'b0;
 		// commit the deferred write: the value this edge, the bank it was
-		// captured in, and the readers that take a pending value
+		// captured in, and the readers that take a pending value. The
+		// one-hot enables come from flops, so no select decode is on the
+		// register-file input path.
+		for (rk = 0; rk < 16; rk = rk + 1)
+			if (pw2_we[rk]) regs[rk] <= pw2_val;
+		for (rk = 0; rk < 16; rk = rk + 1)
+			if (pw_we[rk]) regs[rk] <= pw_commit_val;
+		if (pw2_en) begin
+			if (pw2_sel == 5'd13) r13_b[pw2_mode] <= pw2_val;
+			if (pw2_sel == 5'd14) begin
+				lr_v <= 1'b1; lr_m <= pw2_mode; lr_val <= pw2_val;
+			end
+			if (pw2_sel >= 5'd8 && pw2_sel <= 5'd12) begin
+				if (pw2_mode == 3'd1) r8f_b[bidx(pw2_sel)] <= pw2_val;
+				else begin r8u_v <= 1'b1; r8u_i <= bidx(pw2_sel); r8u_val <= pw2_val; end
+			end
+			pw2_en <= 1'b0;
+		end
 		if (pw_en) begin
-			regs[pw_sel] <= pw_val;
-			if (pw_sel == 5'd13) r13_b[pw_mode] <= pw_val;
+			if (pw_sel == 5'd13) r13_b[pw_mode] <= pw_commit_val;
 			if (pw_sel == 5'd14) begin
-				lr_v <= 1'b1; lr_m <= pw_mode; lr_val <= pw_val;
+				lr_v <= 1'b1; lr_m <= pw_mode; lr_val <= pw_commit_val;
 			end
 			if (pw_sel >= 5'd8 && pw_sel <= 5'd12) begin
-				if (pw_mode == 3'd1) r8f_b[bidx(pw_sel)] <= pw_val;
-				else begin r8u_v <= 1'b1; r8u_i <= bidx(pw_sel); r8u_val <= pw_val; end
+				if (pw_mode == 3'd1) r8f_b[bidx(pw_sel)] <= pw_commit_val;
+				else begin r8u_v <= 1'b1; r8u_i <= bidx(pw_sel); r8u_val <= pw_commit_val; end
 			end
 			pw_en <= 1'b0;
 		end
+		pw_we  <= 16'd0;
+		pw2_we <= 16'd0;
+		pw_alt <= 1'b0;
 		case (state)
 
 		//--------------------------------------------------------
 		// instruction fetch
 		//--------------------------------------------------------
 		S_FETCH: begin
+			// Load the fetch address and byte enables every time this state
+			// runs. They only matter when a miss starts a bus read, but
+			// making the registers independent of the hit decision keeps
+			// the shared tag read off the bus address enable path.
+			bus_addr <= pc;
+			bus_be   <= t ? (pc[1] ? 4'b1100 : 4'b0011) : 4'b1111;
+			// The fill line, word offset and victim way are needed only on a
+			// miss, but loading them every fetch keeps the hit decision out
+			// of their enables. The way comes from the victim select, not
+			// from way_now, so the hit compare is not on its path.
+			i_line   <= {pc[31:5], 5'd0};
+			i_wskip  <= pc[4:2];
+			i_way    <= i_tag_victim;
+			// The fetch strobes are assigned after the state case (see below)
+			// so the tag hit is not behind the state priority chain.
+			bus_wr <= 1'b0;
 			// An interrupt is taken between instructions, so its link value is
 			// the address of the instruction that does not get executed plus
 			// four -- the same number in either state, which is why a handler
 			// returns with SUBS PC,LR,#4.  `pc` has not been advanced for the
 			// instruction that was about to be fetched, so LR = pc + 4.
-			if (fiq && !f) begin
+			if (fiq_s && !f) begin
 				spsr_fiq  <= cpsr_w;
 				r14_b[1]  <= pc + 32'd4;
 				regs[14]  <= pc + 32'd4;
 				`SWAP8(5'h11)
 				mode      <= 5'h11;
+				cur_m_q   <= 3'd1;
 				f <= 1'b1; i <= 1'b1; t <= 1'b0;
 				pc <= vbase + 32'h0000_001C;
-			end else if (irq && !i) begin
+			end else if (irq_s && !i) begin
 				spsr_irq  <= cpsr_w;
 				r14_b[2]  <= pc + 32'd4;
 				regs[14]  <= pc + 32'd4;
 				`SWAP8(5'h12)
 				mode      <= 5'h12;
+				cur_m_q   <= 3'd2;
 				i <= 1'b1; t <= 1'b0;
 				pc <= vbase + 32'h0000_0018;
 			end else if (halt || cp15_wait) begin
@@ -1374,6 +1639,7 @@ always @(posedge clk) begin
 				// the word is already here: take the other halfword without a
 				// bus access (sequential Thumb code is the common case)
 				insn_thumb <= 1'b1;
+				insn_thumb_pc <= 1'b1;
 				insn       <= pc[1] ? f_word[31:16] : f_word[15:0];
 				pc         <= pc + 32'd2;
 				state      <= S_EXEC;
@@ -1382,20 +1648,15 @@ always @(posedge clk) begin
 				// lands at the end of it, and S_IW takes the word. No bus read,
 				// which is the whole point of the fetch path.
 				insn_thumb <= t;
+				insn_thumb_pc <= t;
 				i_fill     <= 1'b0;
 				state      <= S_IW;
 			end else begin
 				insn_thumb <= t;
-				bus_addr   <= pc;
-				bus_be     <= t ? (pc[1] ? 4'b1100 : 4'b0011) : 4'b1111;
-				bus_rd     <= 1'b1;
-				bus_wr     <= 1'b0;
+				insn_thumb_pc <= t;
 				// a miss the cache may fill: the line, the way and the word the
 				// bus read is about to bring in, captured where the decision was
 				i_fill     <= i_probe && i_tag_alloc_ok;
-				i_line     <= {pc[31:5], 5'd0};
-				i_way      <= i_tag_way;
-				i_wskip    <= pc[4:2];
 				state      <= S_FW;
 			end
 		end
@@ -1410,7 +1671,7 @@ always @(posedge clk) begin
 					insn <= pc[1] ? bus_rdata[31:16] : bus_rdata[15:0];
 				else
 					insn <= bus_rdata;
-				pc    <= pc + (insn_thumb ? 32'd2 : 32'd4);
+				pc <= pc_ahead;
 				state <= i_fill ? S_IFILL : S_EXEC;
 				i_fill <= 1'b0;
 				i_fl   <= 3'd0;
@@ -1428,12 +1689,12 @@ always @(posedge clk) begin
 			f_word  <= i_ar_data;
 			f_addr  <= {pc[31:2], 2'b00};
 			f_valid <= 1'b1;
-			pc      <= pc + (insn_thumb ? 32'd2 : 32'd4);
+			pc      <= pc_ahead;
 			state   <= S_EXEC;
 		end
 
 		S_HALT: begin
-			if (irq || fiq) begin
+			if (irq_s || fiq_s) begin
 				cp15_wait <= 1'b0;
 				state <= S_FETCH;
 			end
@@ -1477,6 +1738,7 @@ always @(posedge clk) begin
 			wb_en   <= 1'b0;
 			blk_run <= 1'b0;
 			dw_run  <= 1'b0;
+			sdt_pend <= 1'b0;
 
 			if (insn_thumb) begin
 				//====================================================
@@ -1485,7 +1747,7 @@ always @(posedge clk) begin
 				if (insn[15:13] == 3'b000 && insn[12:11] != 2'b11) begin
 					// ---- 1. LSL/LSR/ASR immediate ----
 					tidx  = {2'd0, insn[2:0]};
-					t32   = rp_a;
+					t32   = rp_a_lo;
 					c_tmp = c;
 					case (insn[12:11])
 					2'b00: begin   // LSL
@@ -1517,14 +1779,14 @@ always @(posedge clk) begin
 					n <= t32b[31];
 					z <= (t32b == 32'd0);
 					c <= c_tmp;
-					`WREG_P(tidx, t32b)
+					`WREG_PT(tidx, t32b)
 					state <= S_FETCH;
 
 				end else if (insn[15:13] == 3'b000) begin
 					// ---- 2. ADD/SUB register or imm3 ----
 					tidx = {2'd0, insn[2:0]};
-					t32  = rp_a;
-					t32b = insn[10] ? {29'd0, insn[8:6]} : rp_b;
+					t32  = rp_a_lo;
+					t32b = insn[10] ? {29'd0, insn[8:6]} : rp_b_lo;
 					if (insn[9]) wide = {1'b0, t32} - {1'b0, t32b};
 					else         wide = {1'b0, t32} + {1'b0, t32b};
 					v_tmp = insn[9] ? ((t32[31] ^ t32b[31]) & (t32[31] ^ wide[31]))
@@ -1539,7 +1801,7 @@ always @(posedge clk) begin
 				end else if (insn[15:13] == 3'b001) begin
 					// ---- 3. MOV/CMP/ADD/SUB imm8 ----
 					tidx = {1'b0, insn[10:8]};
-					t32  = rp_a;
+					t32  = rp_a_lo;
 					t32b = {24'd0, insn[7:0]};
 					case (insn[12:11])
 					2'b00: begin                       // MOV
@@ -1570,8 +1832,8 @@ always @(posedge clk) begin
 				end else if (insn[15:10] == 6'b010000) begin
 					// ---- 4. ALU operations ----
 					tidx  = {2'd0, insn[2:0]};
-					t32   = rp_a;
-					t32b  = rp_b;
+					t32   = rp_a_lo;
+					t32b  = rp_b_lo;
 					c_tmp = c;
 					t32c  = 32'd0;
 					case (insn[9:6])
@@ -1639,7 +1901,7 @@ always @(posedge clk) begin
 					4'hA: begin   // CMP
 						wide = {1'b0, t32} - {1'b0, t32b};
 						t32c = wide[31:0];
-						n <= t32c[31]; z <= (t32c == 0); c <= wide[32];
+						n <= t32c[31]; z <= (t32 == t32b); c <= wide[32];
 						v <= (t32[31] ^ t32b[31]) & (t32[31] ^ t32c[31]);
 					end
 					4'hB: begin   // CMN
@@ -1649,14 +1911,27 @@ always @(posedge clk) begin
 						v <= (t32[31] == t32b[31]) & (t32c[31] != t32[31]);
 					end
 					4'hC: begin t32c = t32 | t32b; n <= t32c[31]; z <= (t32c == 0); end
-					4'hD: begin t32c = t32 * t32b; n <= t32c[31]; z <= (t32c == 0); end
+					4'hD: begin   // MUL: operands captured, product in S_ML1
+						ml_half  <= 1'b0;
+						ml_res   <= 2'd1;
+						ml_acc   <= 1'b0;
+						ml_flags <= 1'b1;
+						ml_thumb <= 1'b1;
+						ml_a     <= t32;
+						ml_b     <= t32b;
+						ml_al    <= 32'd0;
+						ml_ah    <= 32'd0;
+						state    <= S_ML1;
+					end
 					4'hE: begin t32c = t32 & ~t32b; n <= t32c[31]; z <= (t32c == 0); end
 					default: begin t32c = ~t32b; n <= t32c[31]; z <= (t32c == 0); end
 					endcase
-					if (!(insn[9:6] == 4'h8 || insn[9:6] == 4'hA ||
-					      insn[9:6] == 4'hB))
-						`WREG_P(tidx, t32c)
-					state <= S_FETCH;
+					if (insn[9:6] != 4'hD) begin
+						if (!(insn[9:6] == 4'h8 || insn[9:6] == 4'hA ||
+						      insn[9:6] == 4'hB))
+							`WREG_PT(tidx, t32c)
+						state <= S_FETCH;
+					end
 
 				end else if (insn[15:10] == 6'b010001) begin
 					// ---- 5. hi-register ops / BX ----
@@ -1675,7 +1950,7 @@ always @(posedge clk) begin
 					end
 					2'b01: begin   // CMP
 						wide = {1'b0, t32b} - {1'b0, t32};
-						n <= wide[31]; z <= (wide[31:0] == 0); c <= wide[32];
+						n <= wide[31]; z <= (t32b == t32); c <= wide[32];
 						v <= (t32b[31] ^ t32[31]) & (t32b[31] ^ wide[31]);
 						state <= S_FETCH;
 					end
@@ -1775,6 +2050,7 @@ always @(posedge clk) begin
 				end else if (insn[15:12] == 4'b1011 && insn[11:9] == 3'b010) begin
 					// ---- 13a. PUSH ----
 					blk_list <= insn[7:0] | (insn[8] ? 16'h4000 : 16'h0000);
+					blk_idx  <= low_idx16(insn[7:0] | (insn[8] ? 16'h4000 : 16'h0000));
 					blk_addr <= r13_b[cur_m] - thumb_sp_off;
 					blk_ld   <= 1'b0;
 					blk_pc_hit <= 1'b0;
@@ -1789,6 +2065,7 @@ always @(posedge clk) begin
 				end else if (insn[15:12] == 4'b1011 && insn[11:9] == 3'b110) begin
 					// ---- 13b. POP ----
 					blk_list <= insn[7:0] | (insn[8] ? 16'h8000 : 16'h0000);
+					blk_idx  <= low_idx16(insn[7:0] | (insn[8] ? 16'h8000 : 16'h0000));
 					blk_addr <= r13_b[cur_m];
 					blk_ld   <= 1'b1;
 					blk_pc_hit <= 1'b0;
@@ -1809,6 +2086,7 @@ always @(posedge clk) begin
 				end else if (insn[15:12] == 4'b1100 && !insn[11]) begin
 					// ---- 14. STMIA ----
 					blk_list <= insn[7:0];
+					blk_idx  <= low_idx16({8'd0, insn[7:0]});
 					blk_addr <= rp_a;
 					blk_ld   <= 1'b0;
 					blk_pc_hit <= 1'b0;
@@ -1827,16 +2105,18 @@ always @(posedge clk) begin
 					spsr_svc <= cpsr_w;
 					r14_b[3] <= pc;
 					regs[14] <= pc;
-					mode     <= 5'h13;
-					i        <= 1'b1;
-					t        <= 1'b0;
-					hle_num  <= insn[7:0];
+											mode     <= 5'h13;
+						cur_m_q  <= 3'd3;
+						i        <= 1'b1;
+						t        <= 1'b0;
+						hle_num  <= insn[7:0];
 					hle_go   <= 1'b1;
 					state    <= S_SWI;
 
 				end else if (insn[15:12] == 4'b1100 && insn[11]) begin
 					// ---- 15. LDMIA ----
 					blk_list <= insn[7:0];
+					blk_idx  <= low_idx16({8'd0, insn[7:0]});
 					blk_addr <= rp_a;
 					blk_ld   <= 1'b1;
 					blk_pc_hit <= 1'b0;
@@ -1848,14 +2128,6 @@ always @(posedge clk) begin
 					wb_val   <= rp_a +
 					            {24'd0, popcnt16(insn[7:0]), 2'b00};
 					state    <= S_BLK;
-
-				end else if (insn[15:12] == 4'b1101) begin
-					// ---- 16. conditional branch ----
-					// a Thumb branch is relative to the instruction plus four, and
-					// `pc` is already past it by two; its condition is in[11:8]
-					if (cond_hold(insn[11:8]))
-						pc <= pc + 32'd2 + {{23{insn[7]}}, insn[7:0], 1'b0};
-					state <= S_FETCH;
 
 				end else if (insn[15:11] == 5'b11100) begin
 					// ---- 17. unconditional branch ----
@@ -1942,23 +2214,29 @@ always @(posedge clk) begin
 								// SMULL/SMLAL from MUL/MLA, and only these four set
 								// the flags (from the whole 64-bit result)
 								ml_half  <= 1'b0;
+								ml_res   <= 2'd0;
 								ml_acc   <= insn[21];
 								ml_flags <= insn[20];
+								ml_thumb <= 1'b0;
 								ml_a     <= rp_b;          // Rm
 								ml_b     <= rp_c;          // Rs
 								ml_al    <= rp_d;          // RdLo's old value
 								ml_ah    <= rp_a;          // RdHi's old value
 								state    <= S_ML1;
 							end else begin
-								// ---- MUL / MLA ----
-								t64 = rp_b * rp_c;
-								if (insn[21]) t64 = t64 + {32'd0, rp_d};
-								if (insn[20]) begin
-									n <= t64[31];
-									z <= (t64[31:0] == 32'd0);
-								end
-								`WREG_P(insn[19:16], t64[31:0])
-								state <= S_FETCH;
+								// ---- MUL / MLA: the operands are captured here,
+								// the product in S_ML1 and the accumulate and write
+								// in S_ML2, the same two cycles as the long forms
+								ml_half  <= 1'b0;
+								ml_res   <= 2'd1;
+								ml_acc   <= insn[21];
+								ml_flags <= insn[20];
+								ml_thumb <= 1'b0;
+								ml_a     <= rp_b;          // Rm
+								ml_b     <= rp_c;          // Rs
+								ml_al    <= rp_d;          // Rn for MLA
+								ml_ah    <= 32'd0;
+								state    <= S_ML1;
 							end
 						end
 						3'b101, 3'b110, 3'b111: begin
@@ -1991,9 +2269,11 @@ always @(posedge clk) begin
 									dw_rd    <= insn[15:12];
 									dw_addr  <= {t32d[31:2], 2'b00};
 									// a store sends the pair on the two beats, a
-									// load collects them into r15:12 and r15:12+1
+									// load collects them into r15:12 and r15:12+1.
+									// dw_hi (R15:12+1) is read in S_MEM through the
+									// fourth read port so the halfword decode does
+									// not sit on the Rs read mux.
 									dw_lo    <= rp_d;
-									dw_hi    <= rp_c;
 									state    <= S_MEM;
 								end
 							end else begin
@@ -2103,27 +2383,40 @@ always @(posedge clk) begin
 							// media encodings put Rd where a data-processing
 							// instruction puts Rn). No flags, no saturation: the
 							// result just wraps.
-							t64  = $signed(t32[15:0]) * $signed(t32b[15:0]);
-							t32c = t64[31:0] + rp_d;
-							`WREG_P(insn[19:16], t32c)
-							state <= S_FETCH;
+							ml_half  <= 1'b1;
+							ml_res   <= 2'd2;
+							ml_acc   <= 1'b1;
+							ml_flags <= 1'b0;
+							ml_thumb <= 1'b0;
+							ml_a     <= t32;
+							ml_b     <= t32b;
+							ml_al    <= rp_d;
+							ml_ah    <= 32'd0;
+							state    <= S_ML1;
 						end
 						4'h2: begin
 							// SMLAWy (bit 5 clear) and SMULWy (bit 5 set): the full
 							// Rm times Rs's selected half, keeping the top 32 bits.
 							// Rd is bits 19:16 and SMLAWy accumulates from 15:12.
-							t64  = $signed(t32e) * $signed(t32b[15:0]);
-							t32c = t64[47:16];
-							if (insn[5]) `WREG_P(insn[19:16], t32c)
-							else         `WREG_P(insn[19:16], t32c + rp_d)
-							state <= S_FETCH;
+							ml_half  <= 1'b0;
+							ml_res   <= 2'd3;
+							ml_acc   <= !insn[5];
+							ml_flags <= 1'b0;
+							ml_thumb <= 1'b0;
+							ml_a     <= t32e;
+							ml_b     <= t32b;
+							ml_al    <= rp_d;
+							ml_ah    <= 32'd0;
+							state    <= S_ML1;
 						end
 						4'h4: begin
 							// SMLALxy: the 64-bit accumulate. It is the one media
 							// instruction that touches flags (N and Z).
 							ml_half  <= 1'b1;
+							ml_res   <= 2'd0;
 							ml_acc   <= 1'b1;
 							ml_flags <= 1'b1;
+							ml_thumb <= 1'b0;
 							ml_a     <= t32;           // Rm's selected half
 							ml_b     <= t32b;          // Rs's selected half
 							ml_al    <= rp_d;
@@ -2132,9 +2425,16 @@ always @(posedge clk) begin
 						end
 						4'h6: begin
 							// SMULxy: Rd (bits 19:16) = Rm_x * Rs_y
-							t64 = $signed(t32[15:0]) * $signed(t32b[15:0]);
-							`WREG_P(insn[19:16], t64[31:0])
-							state <= S_FETCH;
+							ml_half  <= 1'b1;
+							ml_res   <= 2'd2;
+							ml_acc   <= 1'b0;
+							ml_flags <= 1'b0;
+							ml_thumb <= 1'b0;
+							ml_a     <= t32;
+							ml_b     <= t32b;
+							ml_al    <= 32'd0;
+							ml_ah    <= 32'd0;
+							state    <= S_ML1;
 						end
 						default: `UND
 						endcase
@@ -2144,11 +2444,24 @@ always @(posedge clk) begin
 					              insn[27:23] == 5'b00110) &&
 					             (insn[21:20] == 2'b00 || insn[21:20] == 2'b10)) begin
 						// ---- MRS / MSR (register and immediate) ----
+						// MSR captures its value here and runs psr_write in
+						// S_DP, so the Rm read port no longer feeds the mode
+						// check and bank swap in the same cycle.
 						if (insn[21:20] == 2'b00) begin
 							`WREG_P(insn[15:12], insn[22] ? cur_spsr() : cpsr_w)
-						end else
-							psr_write(rp_b, insn[19:16], insn[22]);
-						state <= S_FETCH;
+							state <= S_FETCH;
+						end else begin
+							psr_val   <= rp_b;
+							psr_mask  <= insn[19:16];
+							psr_spsr  <= insn[22];
+							psr_midx_q <= midx(rp_b[4:0]);
+							psr_sw_q  <= insn[16] && !insn[22] &&
+							            cpsr_mode_ok(rp_b[4:0]) &&
+							            rp_b[4:0] != mode;
+							psr_fiq_q <= (rp_b[4:0] == 5'h11);
+							psr_pend  <= 1'b1;
+							state     <= S_DP;
+						end
 
 					end else if (insn[27:23] == 5'b00110 && insn[25] &&
 					             insn[21] && !insn[20]) begin
@@ -2158,36 +2471,25 @@ always @(posedge clk) begin
 						//      otherwise be executed as a TEQ, so it is recognised
 						//      before that branch. The value is the rotated 8-bit
 						//      immediate.
-						psr_write(imm32, insn[19:16], insn[22]);
-						state <= S_FETCH;
+						psr_val   <= imm32;
+						psr_mask  <= insn[19:16];
+						psr_spsr  <= insn[22];
+						psr_midx_q <= midx(imm32[4:0]);
+						psr_sw_q  <= insn[16] && !insn[22] &&
+						            cpsr_mode_ok(imm32[4:0]) &&
+						            imm32[4:0] != mode;
+						psr_fiq_q <= (imm32[4:0] == 5'h11);
+						psr_pend  <= 1'b1;
+						state     <= S_DP;
 
 					end else begin
 						// ---- data processing ----
-						t32  = dp_out;
-						tidx = insn[15:12];
-						if (insn[24:23] == 2'b10) begin
-							// TST / TEQ / CMP / CMN: flags only, Rd is unused
-							n <= t32[31];
-							z <= (t32 == 32'd0);
-							c <= dp_c;
-							v <= dp_v;
-							state <= S_FETCH;
-						end else if (insn[20]) begin
-							if (tidx == 5'd15)
-								`EXC_RET(t32)   // exception return: CPSR <- SPSR
-							else begin
-								n <= t32[31];
-								z <= (t32 == 32'd0);
-								c <= dp_c;
-								v <= dp_v;
-								`WREG_P(tidx, t32)
-								state <= S_FETCH;
-							end
-						end else begin
-							if (tidx == 5'd15) pc <= t32;
-							else               `WREG_P(tidx, t32)
-							state <= S_FETCH;
-						end
+						// Capture the operands and finish in S_DP, so the
+						// shifter and the ALU adder are in separate cycles.
+						ml_a      <= dp_a_c;
+						ml_b      <= dp_b_c;
+						dp_op2c_r <= insn[25] ? imm_c : op2_c;
+						state     <= S_DP;
 					end
 
 				end else if (insn[27:26] == 2'b01) begin
@@ -2195,27 +2497,25 @@ always @(posedge clk) begin
 					// bit 25 set means a register offset, clear means the 12-bit
 					// immediate (the opposite of data processing)
 					t32  = insn[25] ? sdt_sh : {20'd0, insn[11:0]};
-					t32b = rp_a;
-					t32c = insn[23] ? (t32b + t32) : (t32b - t32);
-					t32d = insn[24] ? t32c : t32b;
-					ea      <= t32d;
+					sdt_base <= rp_a;
+					sdt_off  <= t32;
+					sdt_sub  <= ~insn[23];
+					sdt_pre  <= insn[24];
+					sdt_pend <= 1'b1;
 					wb_en   <= insn[24] ? insn[21] : 1'b1;
 					wb_reg  <= insn[19:16];
-					wb_val  <= t32c;
 					dst     <= insn[15:12];
 					wdata_r <= rp_d;
 					msz     <= insn[22] ? 2'd0 : 2'd2;
 					msigned <= 1'b0;
 					mload   <= insn[20];
-					// an unaligned word load comes back rotated (ARMv5 keeps the
-					// ARMv4 behaviour here; ARMv6 is what changed it)
-					mrot    <= (!insn[22]) && (t32d[1:0] != 2'b00);
 					state   <= S_MEM;
 				end else if (insn[27:26] == 2'b10 && !insn[25]) begin
 					// ---- block transfer ----
 					// bit 25 clear separates LDM/STM (100 P U S W L) from B/BL
 					// (101 L), which share bits 27:26
 					blk_list <= insn[15:0];
+					blk_idx  <= low_idx16(insn[15:0]);
 					t32      = rp_a;
 					t32b     = (insn[15:0] == 16'd0) ? 32'd64
 					                                : {24'd0, popcnt16(insn[15:0]), 2'b00};
@@ -2303,6 +2603,17 @@ always @(posedge clk) begin
 								if (c7_valid(cp15_crm, cp15_op2)) begin
 									cp15_c7     <= {1'b1, cp15_crm, cp15_op2};
 									cp15_c7_arg <= rp_d;
+									d_mnt_q     <= (cp15_crm == 4'd6 || cp15_crm == 4'd10 ||
+									                cp15_crm == 4'd14);
+									i_mnt_q     <= (cp15_crm == 4'd5 && cp15_op2 == 3'd0);
+									d_mnt_cmd_q <=
+										cp15_crm == 4'd6  && cp15_op2 == 3'd0 ? 4'd1 :
+										cp15_crm == 4'd6  && cp15_op2 == 3'd1 ? 4'd2 :
+										cp15_crm == 4'd10 && cp15_op2 == 3'd1 ? 4'd3 :
+										cp15_crm == 4'd10 && cp15_op2 == 3'd2 ? 4'd5 :
+										cp15_crm == 4'd14 && cp15_op2 == 3'd1 ? 4'd4 :
+										cp15_crm == 4'd14 && cp15_op2 == 3'd2 ? 4'd6 :
+										4'd0;
 									// an instruction-side invalidate makes the
 									// fetch buffer's copy untrustworthy
 									if (cp15_crm == 4'd5) f_valid <= 1'b0;
@@ -2343,6 +2654,7 @@ always @(posedge clk) begin
 						r14_b[3] <= pc;
 						regs[14] <= pc;
 						mode     <= 5'h13;
+						cur_m_q  <= 3'd3;
 						i        <= 1'b1;
 						t        <= 1'b0;
 						hle_num  <= insn[23:16];
@@ -2363,17 +2675,25 @@ always @(posedge clk) begin
 		S_MEM: begin
 			if (dw_run) begin
 				// LDRD/STRD: two word beats on consecutive addresses
+				dw_hi     <= rp_d;
 				bus_addr  <= dw_phase ? (dw_addr + 32'd4) : dw_addr;
+				ea        <= dw_phase ? (dw_addr + 32'd4) : dw_addr;
 				bus_be    <= 4'b1111;
 				bus_wdata <= dw_phase ? dw_hi : dw_lo;
 				bus_rd    <= dw_ld;
 				bus_wr    <= ~dw_ld;
 				state     <= S_MW;
 			end else begin
+				if (sdt_pend) begin
+					ea       <= mem_ea;
+					wb_val   <= sdt_sum;
+					mrot     <= (msz == 2'd2) && (mem_ea[1:0] != 2'b00);
+					sdt_pend <= 1'b0;
+				end
 				// A load reads the word-aligned word unless the access is a
 				// byte or halfword on the halfword-mapped I/O block.
 				if (mload && !(is_io_region && msz != 2'd2)) begin
-					bus_addr <= {ea[31:2], 2'b00};
+					bus_addr <= {mem_ea[31:2], 2'b00};
 					bus_be   <= 4'b1111;
 				end else begin
 					// A store force-aligns its address: GBATEK's DS alignment
@@ -2381,29 +2701,33 @@ always @(posedge clk) begin
 					// access goes to the rounded-down address, with no rotation
 					// of the data. A byte keeps the address, because the byte
 					// lanes are selected from it.
-					bus_addr <= (msz == 2'd2) ? {ea[31:2], 2'b00} :
-					            (msz == 2'd1) ? {ea[31:1], 1'b0} : ea;
+					bus_addr <= (msz == 2'd2) ? {mem_ea[31:2], 2'b00} :
+					            (msz == 2'd1) ? {mem_ea[31:1], 1'b0} : mem_ea;
 					case (msz)
-					2'd0:    bus_be <= 4'b0001 << ea[1:0];
-					2'd1:    bus_be <= ea[1] ? 4'b1100 : 4'b0011;
+					2'd0:    bus_be <= 4'b0001 << mem_ea[1:0];
+					2'd1:    bus_be <= mem_ea[1] ? 4'b1100 : 4'b0011;
 					default: bus_be <= 4'b1111;
 					endcase
 				end
 				if (msz == 2'd0)
-					bus_wdata <= wdata_r << (8 * ea[1:0]);
+					bus_wdata <= wdata_r << (8 * mem_ea[1:0]);
 				else if (msz == 2'd1)
-					bus_wdata <= ea[1] ? {wdata_r[15:0], 16'h0000}
-					                   : {16'h0000, wdata_r[15:0]};
+					bus_wdata <= mem_ea[1] ? {wdata_r[15:0], 16'h0000}
+					                       : {16'h0000, wdata_r[15:0]};
 				else
 					bus_wdata <= wdata_r;
 				// The data cache looks before the bus is asked. The probe is
 				// combinational off the address the decode computed, so its
 				// answer is here in this cycle, and the array's registered
 				// read lands in the one that would have been the bus wait.
+				d_way <= tag_way;
 				if (d_probe) begin
 					d_is_cached <= 1'b1;
 					d_serve     <= tag_hit;
-					d_way       <= tag_way;
+				end else if (!mload) begin
+					// store probe: the hit is this store's keep_wr enable
+					d_is_cached <= 1'b0;
+					d_serve     <= tag_hit;
 				end else begin
 					d_is_cached <= 1'b0;
 					d_serve     <= 1'b0;
@@ -2415,7 +2739,7 @@ always @(posedge clk) begin
 		end
 
 		S_MW: begin
-			if (bus_ready || d_serve) begin
+			if (bus_ready || (d_serve && mload)) begin
 				bus_rd <= 1'b0;
 				d_serve <= 1'b0;
 				d_is_cached <= 1'b0;
@@ -2449,6 +2773,7 @@ always @(posedge clk) begin
 						end
 					end
 					blk_list <= blk_list & ~(16'd1 << blk_idx);
+					blk_idx  <= low_idx16(blk_list & ~(16'd1 << blk_idx));
 					blk_addr <= blk_addr + 32'd4;
 					state    <= S_BLK;
 				end else if (swap_en) begin
@@ -2462,7 +2787,7 @@ always @(posedge clk) begin
 					end else begin
 						swap_en    <= 1'b0;
 						swap_phase <= 1'b0;
-						`WREG(insn[15:12], swap_val)
+						`WREG_P(insn[15:12], swap_val)
 						state <= S_FETCH;
 					end
 				end else begin
@@ -2491,7 +2816,7 @@ always @(posedge clk) begin
 							t32 = mrot ? rotr(mem_rdata, {ea[1:0], 3'b000}) : mem_rdata;
 						end
 						if (dst == 5'd15) pc <= t32;
-						else               `WREG(dst, t32)
+						else               `WREG_P(dst, t32)
 					end
 					// A load the cache missed brings its line in behind it,
 					// and the register is written from the bus word above.
@@ -2512,6 +2837,39 @@ always @(posedge clk) begin
 		end
 
 		//--------------------------------------------------------
+		// data processing: result after the captured operands
+		//--------------------------------------------------------
+		S_DP: begin
+			if (psr_pend) begin
+				psr_write(psr_val, psr_mask, psr_spsr);
+				psr_pend <= 1'b0;
+			end else begin
+			t32  = dp_out;
+			tidx = insn[15:12];
+			if (insn[24:23] == 2'b10) begin
+				// TST / TEQ / CMP / CMN: flags only, Rd is unused
+				n <= t32[31];
+				z <= (t32 == 32'd0);
+				c <= dp_c;
+				v <= dp_v;
+			end else if (insn[20]) begin
+				if (tidx == 5'd15)
+					`EXC_RET(t32)   // exception return: CPSR <- SPSR
+				else begin
+					n <= t32[31];
+					z <= (t32 == 32'd0);
+					c <= dp_c;
+					v <= dp_v;
+					`WREG_P(tidx, t32)
+				end
+			end else begin
+				if (tidx == 5'd15) pc <= t32;
+				else               `WREG_P(tidx, t32)
+			end
+			end
+			state <= S_FETCH;
+		end
+		//--------------------------------------------------------
 		// block transfer beats
 		//--------------------------------------------------------
 		//--------------------------------------------------------
@@ -2520,6 +2878,10 @@ always @(posedge clk) begin
 		S_ML1: begin
 			if (ml_half)
 				t64 = $signed(ml_a[15:0]) * $signed(ml_b[15:0]);
+			else if (ml_res == 2'd3)
+				t64 = $signed(ml_a) * $signed(ml_b[15:0]);
+			else if (ml_res == 2'd1)
+				t64 = {32'd0, ml_a} * {32'd0, ml_b};
 			else if (insn[22])
 				t64 = $signed(ml_a) * $signed(ml_b);
 			else
@@ -2532,14 +2894,25 @@ always @(posedge clk) begin
 		// ... and the accumulate and the two writes
 		//--------------------------------------------------------
 		S_ML2: begin
-			t64 = ml_p;
-			if (ml_acc) t64 = t64 + {ml_ah, ml_al};
-			if (ml_flags) begin
-				n <= t64[63];
-				z <= (t64 == 64'd0);
+			if (ml_res == 2'd0) begin
+				t64 = ml_p;
+				if (ml_acc) t64 = t64 + {ml_ah, ml_al};
+				if (ml_flags) begin
+					n <= t64[63];
+					z <= (t64 == 64'd0);
+				end
+				`WREG_P2(insn[15:12], t64[31:0])
+				`WREG_P(insn[19:16], t64[63:32])
+			end else begin
+				if (ml_res == 2'd3) t32c = ml_p[47:16];
+				else                t32c = ml_p[31:0];
+				if (ml_acc) t32c = t32c + ml_al;
+				if (ml_flags) begin
+					n <= t32c[31];
+					z <= (t32c == 32'd0);
+				end
+				`WREG_P(ml_thumb ? {2'd0, insn[2:0]} : insn[19:16], t32c)
 			end
-			`WREG(insn[15:12], t64[31:0])
-			`WREG(insn[19:16], t64[63:32])
 			state <= S_FETCH;
 		end
 
@@ -2556,11 +2929,20 @@ always @(posedge clk) begin
 				state   <= S_FETCH;
 			end else begin
 				bus_addr  <= blk_addr;
-				// STM with R15 in the list stores the address of the
-				// instruction after it, which is what pc_ahead holds
-				bus_wdata <= blk_usr ? rread_user(blk_idx)
-				                     : ((blk_idx == 4'd15) ? pc_ahead
-				                                           : rp_a);
+				ea        <= blk_addr;
+				// STM with S=1 reads the user bank; the plain registers
+				// share rp_a, the block read port, instead of a second
+				// register-file mux. R15 uses pc_ahead for the
+				// non-user case, and regs[15] when S=1.
+				bus_wdata <= (blk_usr && blk_idx == 4'd13) ? r13_b[0] :
+				             (blk_usr && blk_idx == 4'd14)
+				                 ? ((lr_v && lr_m == 3'd0) ? lr_val : r14_b[0]) :
+				             (blk_usr && blk_idx == 4'd15) ? regs[15] :
+				             (blk_usr && blk_idx >= 4'd8)
+				                 ? ((r8u_v && r8u_i == blk_idx[2:0]) ? r8u_val
+				                                                     : r8u_b[blk_idx[2:0]]) :
+				             (!blk_usr && blk_idx == 4'd15) ? pc_ahead :
+				             rp_a;
 				bus_be    <= 4'b1111;
 				bus_rd    <= blk_ld;
 				bus_wr    <= ~blk_ld;
@@ -2629,6 +3011,18 @@ always @(posedge clk) begin
 		// swap above -- that one copies the `regs` shadow in, which never saw
 		// an LDM/STM with S=1 (WUSR writes only the bank).
 		if (r8u_v) r8u_b[r8u_i] <= r8u_val;
+		// The fetch strobes are simple terms off the tag hit, not a
+		// consequence of the state priority chain, so they are assigned last.
+		if (state == S_FETCH)
+			bus_rd <= fetch_go && !(i_probe && i_tag_hit);
+		// Thumb conditional branch, last for the same reason: its condition
+		// decode is kept out of the front of the rest of the pc write chain.
+		if (state == S_EXEC && insn_thumb && insn[15:12] == 4'b1101 &&
+		    insn[11:8] != 4'b1111) begin
+			if (cond_hold(insn[11:8]))
+				pc <= pc + 32'd2 + {{23{insn[7]}}, insn[7:0], 1'b0};
+			state <= S_FETCH;
+		end
 	end
 end
 
@@ -2653,7 +3047,7 @@ wire _unused_spsr = &{1'b0, spsr_abt, spsr_fiq, spsr_irq, spsr_svc, spsr_und};
 always @(*) if (_unused_spsr) begin end
 
 wire _unused_tag = &{1'b0, d_tag_hits, d_tag_misses, i_tag_hits,
-                     i_tag_misses, i_mnt};
+                     i_tag_misses};
 always @(*) if (_unused_tag) begin end
 
 endmodule

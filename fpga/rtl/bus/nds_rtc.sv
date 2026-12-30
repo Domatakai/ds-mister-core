@@ -42,9 +42,14 @@
 // and any date/time the game writes becomes the setting, so the "set the
 // clock" path round-trips exactly.
 //
-// Not modelled: the alarm comparison and the /INT output (nothing this core
-// targets arms the RTC alarm), the auto-clear of the read-only status flags,
-// and the DSi extended register set.
+// Alarm 1 and alarm 2 compare their day, hour and minute bytes as GBATEK
+// describes: each byte's bit 7 enables that field, a disabled field is a
+// wildcard, and a match at a minute change sets the matching flag and pulls
+// /INT low for the minute that matches. Their flags in status register 1 are
+// auto-cleared when that register is read. INT1's per-minute edge and steady
+// modes are modelled at one-second resolution (steady 2 is stretched to its
+// first second); the selected-frequency and 32 kHz modes, clock adjustment's
+// oscillator effect, and the DSi extended register set are not modelled.
 //============================================================================
 module nds_rtc (
 	input             clk,
@@ -72,6 +77,8 @@ module nds_rtc (
 	reg data_dir = 1'b0;      // 0 = read, 1 = write
 	reg sck      = 1'b0;      // bit 1
 	reg cs       = 1'b0;      // bit 2
+	reg [4:0] port_hi = 5'd0; // bits 3..7 as written: unused line, direction
+	                          // bits and the data direction, read back on 4000138h
 
 	//------------------------------------------------------------------
 	// time counters, BCD like the part
@@ -97,16 +104,30 @@ module nds_rtc (
 	reg [7:0] clk_adj = 8'h00;
 	reg [7:0] free_r  = 8'h00;
 
+	// /INT is one shared line, active while either alarm comparison matches.
+	reg       int1_line = 1'b0;
+	reg       int2_line = 1'b0;
+	reg       line_d    = 1'b0;
+	wire      line_now  = int1_line | int2_line;
+
 	//------------------------------------------------------------------
 	// BCD helpers
 	//------------------------------------------------------------------
 	function [7:0] bcd_inc(input [7:0] v);
-		bcd_inc = (v[3:0] == 4'd9) ? {v[7:4] + 4'd1, 4'd0} : (v + 8'd1);
+		begin
+			if (v[3:0] == 4'd9)
+				bcd_inc = {(v[7:4] == 4'd9) ? 4'd0 : (v[7:4] + 4'd1), 4'd0};
+			else
+				bcd_inc = v + 8'd1;
+		end
 	endfunction
 
-	// 2000..2099: the BCD year's low nibble steps in fours, so yr[3:0]%4 detects
-	// the leap years (00, 04, 08 ... 96)
-	wire       leap = (yr[3:0] % 4'd4 == 4'd0);
+	// 2000..2099: a year is leap when its last two BCD digits are divisible
+	// by four. The tens digit contributes 10*t mod 4 = 2*(t mod 2), so the
+	// low two bits of the units digit must equal 00 for an even tens digit or
+	// 10 for an odd one. Checking only the BCD low nibble misses 2012/2032 and
+	// calls 2030 a leap year.
+	wire       leap = (yr[1:0] == {yr[4], 1'b0});
 	wire [7:0] dim  =
 		(mon == 8'h02) ? (leap ? 8'h29 : 8'h28) :
 		(mon == 8'h04 || mon == 8'h06 || mon == 8'h09 || mon == 8'h11) ? 8'h30
@@ -165,6 +186,7 @@ module nds_rtc (
 	reg [2:0]  byte_i  = 3'd0;      // parameter byte being transferred
 	reg [7:0]  sh      = 8'd0;      // shift-in register, first bit lands in bit 0
 	reg        is_read = 1'b0;
+	reg        ignore_xfer = 1'b0;  // bad command: ignore bits until CS low
 	reg [2:0]  cmd     = 3'd0;
 	reg [63:0] snap    = 64'd0;     // parameter snapshot, byte 0 in bits 7:0
 	reg [5:0]  pos     = 6'd0;      // bit within the snapshot
@@ -191,27 +213,29 @@ module nds_rtc (
 			case (c)
 			3'd0: begin                    // status register 1
 				if (i == 3'd0) begin
-					if (d[0]) begin        // bit 0: reset: 24-hour, gp = 0
-						if (!mode24)
+					if (d[0]) begin        // bit 0: chip reset (GBATEK)
+						sec <= 8'h00; min <= 8'h00; hr <= 8'h00;
+						day <= 8'h01; mon <= 8'h01; yr <= 8'h00; dow <= 3'd0;
+						stat2 <= 8'h00;
+						alarm1_dow <= 8'h00; alarm1_hr <= 8'h00; alarm1_min <= 8'h00;
+						alarm2_dow <= 8'h00; alarm2_hr <= 8'h00; alarm2_min <= 8'h00;
+						clk_adj <= 8'h00; free_r <= 8'h00;
+						intr1 <= 1'b0; intr2 <= 1'b0; p_low <= 1'b0; p_off <= 1'b0;
+						int1_line <= 1'b0; int2_line <= 1'b0;
+					end else if (d[1] != mode24) begin
+						if (d[1])
 							hr <= h24_byte(h12_to_h24(hr[5:0], hr[6]));
-						mode24 <= 1'b1;
-						gp     <= 2'b00;
-					end else begin
-						if (d[1] != mode24) begin
-							if (d[1])
-								hr <= h24_byte(h12_to_h24(hr[5:0], hr[6]));
-							else
-								hr <= h12_byte(hr[5:0]);
-						end
-						mode24 <= d[1];
-						gp     <= d[3:2];
+						else
+							hr <= h12_byte(hr[5:0]);
 					end
+					mode24 <= d[1];
+					gp     <= d[3:2];
 				end
 			end
 			3'd1: begin                    // INT1: alarm 1 or frequency duty
 				if (stat2[2]) begin
 					case (i)
-					3'd0: alarm1_dow <= d;
+					3'd0: alarm1_dow <= d & 8'h87;
 					3'd1: alarm1_hr  <= d;
 					default: alarm1_min <= d;
 					endcase
@@ -230,10 +254,14 @@ module nds_rtc (
 				endcase
 			end
 			3'd3: if (i == 3'd0) clk_adj <= d;   // clock adjustment
-			3'd4: if (i == 3'd0) stat2 <= d;     // status register 2
+			3'd4: if (i == 3'd0) begin            // status register 2
+				if (d[3:0] != stat2[3:0]) int1_line <= 1'b0;
+				if (!d[6]) int2_line <= 1'b0;
+				stat2 <= d;
+			end
 			3'd5: begin                          // alarm 2
 				case (i)
-				3'd0: alarm2_dow <= d;
+				3'd0: alarm2_dow <= d & 8'h87;
 				3'd1: alarm2_hr  <= d;
 				default: alarm2_min <= d;
 				endcase
@@ -283,6 +311,27 @@ module nds_rtc (
 	wire       hr_wrap = mode24 ? (hr[5:0] == 6'h23)
 	                            : ((h_inc >= 8'h12) && hr[6]);
 
+	// next time values at a minute carry, shared with the alarm compares
+	wire [7:0] min_next = (min == 8'h59) ? 8'h00 : bcd_inc(min);
+	wire       midnight = (min == 8'h59) && hr_wrap;
+	wire [7:0] hr_next  = mode24
+		? (hr_wrap ? 8'h00 : h24_byte(h_inc))
+		: ((h_inc >= 8'h12) ? (hr[6] ? 8'h00 : 8'h40)
+		                    : {hr[6], h_inc[5:0]});
+	wire [2:0] dow_next = midnight
+		? ((dow == 3'd6) ? 3'd0 : (dow + 3'd1))
+		: dow;
+	wire [7:0] hr_cmp   = (min == 8'h59) ? hr_next : hr;
+	wire [2:0] dow_cmp  = (min == 8'h59) ? dow_next : dow;
+	wire alarm1_match =
+		(!alarm1_dow[7] || (alarm1_dow[2:0] == dow_cmp)) &&
+		(!alarm1_hr[7]  || (alarm1_hr[6:0]  == hr_cmp)) &&
+		(!alarm1_min[7] || (alarm1_min[6:0] == min_next));
+	wire alarm2_match =
+		(!alarm2_dow[7] || (alarm2_dow[2:0] == dow_cmp)) &&
+		(!alarm2_hr[7]  || (alarm2_hr[6:0]  == hr_cmp)) &&
+		(!alarm2_min[7] || (alarm2_min[6:0] == min_next));
+
 	integer k;
 
 	always @(posedge clk) begin
@@ -292,6 +341,7 @@ module nds_rtc (
 			data_in <= 1'b0; snap <= 64'd0;
 			is_read <= 1'b0; cmd <= 3'd0; active <= 1'b0; pos <= 6'd0;
 			data_wr <= 1'b0; data_dir <= 1'b0; sck <= 1'b0; cs <= 1'b0;
+			port_hi <= 5'd0; ignore_xfer <= 1'b0;
 			// counters and configuration: the S-35180's own defaults
 			sec <= 8'h00; min <= 8'h00; hr <= 8'h52;
 			day <= 8'h26; mon <= 8'h10; yr <= 8'h26; dow <= 3'd1;
@@ -301,13 +351,16 @@ module nds_rtc (
 			alarm1_dow <= 8'h80; alarm1_hr <= 8'h80; alarm1_min <= 8'h80;
 			alarm2_dow <= 8'h80; alarm2_hr <= 8'h80; alarm2_min <= 8'h80;
 			clk_adj <= 8'h00; free_r <= 8'h00;
+			int1_line <= 1'b0; int2_line <= 1'b0; line_d <= 1'b0;
 		end else begin
+			line_d <= line_now;
 			// ---- port writes ----
 			if (wr) begin
 				data_wr  <= wdata[0];
 				sck      <= wdata[1];
 				cs       <= wdata[2];
 				data_dir <= wdata[4];
+				port_hi  <= wdata[7:3];
 			end
 
 			// ---- chip select released: commit a write, or just end a read ----
@@ -320,22 +373,34 @@ module nds_rtc (
 				byte_i <= 3'd0;
 				pos    <= 6'd0;
 				active <= 1'b0;
+				ignore_xfer <= 1'b0;
 			end
 
 			// ---- clock rising edge ----
 			if (rise) begin
-				if (!active) begin
+				if (ignore_xfer) begin
+					// stay quiet until chip select drops
+				end else if (!active) begin
 					sh <= in_byte;
 					if (bit_i == 3'd7) begin
-						// the command byte is complete
-						active  <= 1'b1;
-						cmd     <= cmd_now;
-						is_read <= in_byte[7];
-						snap    <= pack_now;
-						data_in <= 1'b0;
-						pos     <= 6'd0;
-						bit_i   <= 3'd0;
-						byte_i  <= 3'd0;
+						// the command byte is complete: fixed code 0110 in bits 3:0
+						if (in_byte[3:0] != 4'b0110) begin
+							ignore_xfer <= 1'b1;
+							bit_i <= 3'd0;
+						end else begin
+							active  <= 1'b1;
+							cmd     <= cmd_now;
+							is_read <= in_byte[7];
+							snap    <= pack_now;
+							if (in_byte[7] && cmd_now == 3'd0) begin
+								intr1 <= 1'b0; intr2 <= 1'b0;
+								p_low <= 1'b0; p_off <= 1'b0;
+							end
+							data_in <= 1'b0;
+							pos     <= 6'd0;
+							bit_i   <= 3'd0;
+							byte_i  <= 3'd0;
+						end
 					end else
 						bit_i <= bit_i + 3'd1;
 				end else if (is_read) begin
@@ -390,10 +455,10 @@ module nds_rtc (
 			if (sec_tick) begin
 				if (sec == 8'h59) begin
 					sec <= 8'h00;
+					min <= min_next;
 					if (min == 8'h59) begin
-						min <= 8'h00;
 						if (hr_wrap) begin
-							dow <= (dow == 3'd6) ? 3'd0 : (dow + 3'd1);
+							dow <= dow_next;
 							if (day == dim) begin
 								day <= 8'h01;
 								if (mon == 8'h12) begin
@@ -404,16 +469,42 @@ module nds_rtc (
 							end else
 								day <= bcd_inc(day);
 						end
-						if (mode24)
-							hr <= hr_wrap ? 8'h00 : h24_byte(h_inc);
-						else
-							hr <= (h_inc >= 8'h12)
-							      ? (hr[6] ? 8'h00 : 8'h40)
-							      : {hr[6], h_inc[5:0]};
+						hr <= hr_next;
+					end
+					// alarms are compared on the new minute; per-minute
+					// INT1 modes pull the line low at every minute carry
+					if (stat2[3:0] == 4'b0100) begin
+						if (alarm1_match) begin
+							int1_line <= 1'b1;
+							intr1     <= 1'b1;
+						end else
+							int1_line <= 1'b0;
+					end else if (stat2[3:0] == 4'b0010 ||
+					             stat2[3:0] == 4'b0110 ||
+					             stat2[3:0] == 4'b0011 ||
+					             stat2[3:0] == 4'b0111) begin
+						int1_line <= 1'b1;
+						intr1     <= 1'b1;
 					end else
-						min <= bcd_inc(min);
-				end else
+						int1_line <= 1'b0;
+					if (stat2[6]) begin
+						if (alarm2_match) begin
+							int2_line <= 1'b1;
+							intr2     <= 1'b1;
+						end else
+							int2_line <= 1'b0;
+					end else
+						int2_line <= 1'b0;
+				end else begin
 					sec <= bcd_inc(sec);
+					// per-minute steady 1 releases 30 s after the carry;
+					// steady 2 is a 7.9 ms pulse, stretched to one second
+					// because this model's clock only ticks once a second
+					if (stat2[3:0] == 4'b0011 && sec == 8'h29)
+						int1_line <= 1'b0;
+					if (stat2[3:0] == 4'b0111)
+						int1_line <= 1'b0;
+				end
 			end
 		end
 	end
@@ -426,10 +517,12 @@ module nds_rtc (
 		rdata[0] = data_dir ? data_wr : data_in;
 		rdata[1] = sck;
 		rdata[2] = cs;
-		rdata[4] = data_dir;
+		rdata[7:3] = port_hi;
 	end
 
-	// nothing here raises /INT today
-	assign irq = 1'b0;
+	// /INT is one shared line, asserted while either alarm is matching. The
+	// ARM7 only sees a falling edge on SIO, so the IF source is a one-cycle
+	// pulse when the combined line goes active.
+	assign irq = line_now & ~line_d;
 
 endmodule

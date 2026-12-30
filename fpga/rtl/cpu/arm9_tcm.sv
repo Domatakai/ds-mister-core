@@ -156,9 +156,18 @@ end
 always @(posedge clk)
 	pend <= hit && (c_rd || c_wr) && !pend;
 
-assign c_ready = hit ? pend : f_ready;
-assign c_rdata = hit ? (dtcm_hit ? {dq3, dq2, dq1, dq0}
-                                : {iq3, iq2, iq1, iq0}) : f_rdata;
+// Register the hit and which TCM it was so the response mux and c_ready
+// do not follow the address compare. The request address is held while the
+// core waits, so the captured values still match the request being served.
+reg hit_q = 1'b0, dtcm_q = 1'b0;
+always @(posedge clk) begin
+	hit_q  <= hit;
+	dtcm_q <= dtcm_hit;
+end
+
+assign c_ready = hit_q ? pend : f_ready;
+assign c_rdata = hit_q ? (dtcm_q ? {dq3, dq2, dq1, dq0}
+                                 : {iq3, iq2, iq1, iq0}) : f_rdata;
 
 assign f_addr  = c_addr;
 assign f_wdata = c_wdata;

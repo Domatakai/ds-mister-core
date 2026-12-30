@@ -30,10 +30,12 @@ reg        dark = 0;
 wire [7:0] na_x, na_y, nb_x, nb_y;
 wire       na_on, nb_on;
 wire [15:0] pix_top, pix_bot, rgb555;
+wire       decim = ((vmode == 2'd0) || (vmode == 2'd3)) && (layout == 3'd1);
 
 screen_composer dut (
 	.clk(clk), .ce(1'b1), .x(x), .y(y), .de(de),
-	.vmode(vmode), .layout(layout), .rotation(rotation), .swap(swap),
+	.vmode(vmode), .layout(layout), .decim(decim),
+	.rotation(rotation), .swap(swap),
 	.brightness(brightness), .dark(dark),
 	.na_x(na_x), .na_y(na_y), .na_on(na_on), .pix_top(pix_top),
 	.nb_x(nb_x), .nb_y(nb_y), .nb_on(nb_on), .pix_bot(pix_bot),

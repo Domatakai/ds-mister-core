@@ -8513,7 +8513,7 @@ and D on). The rows `nds-lum-s4` and `nds-lum2-s2` are in `fits.csv`.
 
 | fit | LABs | ALMs | regs | `emu` setup | TNS | hold | worst hold | `pll_hdmi` | rbf |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| both bank writes captured | 4,191 | 40,350 | 37,675 | -5.271 | -35,270.626 | +0.247 | +0.247 | +0.171 | 4,082,684 |
+| both bank writes captured, split luminance | 4,191 | 40,350 | 37,675 | -5.271 | -35,270.626 | +0.247 | +0.247 | +0.171 | 4,082,684 |
 | nds-lum-s2 | 4,191 | 40,425 | 37,735 | -4.954 | -33,828.799 | +0.247 | +0.247 | +0.365 | 4,194,344 |
 
 Seed 4 uses 4,191 of 4,191 LABs (0 free), 40,350 ALMs, 37,675
@@ -8558,4 +8558,97 @@ at seed 4 runs from a shift-taps `ram_block5a0` block to
 2 runs from `osd:hdmi_osd|osd_de[2]` to `osd:hdmi_osd|osd_mux`, also 0
 failing endpoints in 100 paths. The label `both bank writes captured`
 moves from the read-only guard seed 4 row to this split-luminance seed
-4 row.
+4 row, and then to the RTC audit row below; this row is
+`both bank writes captured, split luminance`.
+
+### RTC audit and timing closure (2026-12-30)
+
+The RTC audit tree (fingerprint `2f90f73dbecc`) completes the S-35180
+model against GBATEK and closes timing at both seeds. `nds_rtc` now
+takes the BCD tens digit into the leap-year test, so 2030 is not leap
+and 2032 is; 2099 wraps to 2000. It checks the command's fixed nibble
+0110 and ignores a bad command until chip select drops. The port
+returns its direction and unused latches `[7:3]` as written. A
+software reset returns the chip to 2000-01-01 00:00:00 and keeps the
+mode and general-purpose bits of that write. Alarms 1 and 2 compare
+day, hour and minute when bit 7 of each field is set (clear is a
+wildcard); a match on a minute change sets status 1 bit 4 or 5 and
+pulls the shared `/INT` low for that minute. INT1's per-minute edge and
+steady 1/2 modes are modelled at one-second resolution, with steady 2
+stretched to its first second. Status 1 reads return and clear the
+auto-cleared flags. The selected-frequency and 32 kHz outputs are not
+modelled. `tb_rtc` checks these cases and passes.
+
+The same tree carries the CPU, cache and bus fixes found while closing
+timing. The ARM9 now handles an immediate carry rotate by zero and the
+high-word read through `rp_id`/`dw_hi`; SWP and long multiply writes
+use deferred slots (`pw2_*`, `WREG_P2`). Low-register operand muxes
+(`rp_a_lo`, `rp_b_lo`) and equality compares in the Thumb ALU and
+high-register compare shorten the zero-flag cone, and a `dont_merge`
+guard keeps the `z` net from being retimed. The Thumb conditional
+branch and `S_FETCH` `bus_rd` assignments sit at the end of the `ce`
+block. `NDS.sdc` marks the state-exclusive `sdt_base`/`sdt_off` paths
+into `d_cache_tag` as false paths. The cache tag installs on the clock
+after the probe and cancels a pending install on invalidation; the
+snoop is captured on the write cycle and presented on the next free
+cycle. `main_bus` registers the granted request and the response, the
+boot menu character lookup and OBJ pixel write are retimed, and
+`ascal`'s `o_vacpt_gt`/`o_vacpt_eq` use direct independent unsigned
+comparisons against `ivsize_v`, with `o_vacpt` and `ivsize_v` fed
+through variables. A first ascal attempt that precomputed both current
+and incremented comparisons was fitted and rejected: it missed
+`pll_hdmi` at both seeds (-0.279 ns at seed 4 from `o_vsv[0]` to
+`o_vacpt_eq`, -0.006 ns at seed 2 in the OSD), so it was reverted and
+not recorded.
+
+Both fits ran from fresh scratch copies `nds-emu-rtc10-s4` and
+`nds-emu-rtc10-s2` (SEED 4 and SEED 2, TDS off, effort 8.0, `ALL`
+processors, retiming, P and D on). The rows `nds-rtc-s4` and
+`nds-rtc-s2` are in `fits.csv`.
+
+| fit | LABs | ALMs | regs | `emu` setup | TNS | hold | worst hold | `pll_hdmi` | rbf |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| both bank writes captured | 4,147 | 37,602 | 37,058 | +0.152 | 0.000 | +0.248 | +0.248 | +0.436 | 4,019,448 |
+| nds-rtc-s2 | 4,143 | 37,651 | 37,070 | +0.072 | 0.000 | +0.251 | +0.251 | +0.299 | 4,049,216 |
+
+Seed 4 uses 4,147 of 4,191 LABs (44 free), 37,602 ALMs, 37,058
+registers and a 4,019,448-byte rbf, in 1:15:06. Seed 2 uses 4,143 LABs
+(48 free), 37,651 ALMs, 37,070 registers and a 4,049,216-byte rbf, in
+1:14:48. Both keep 378 RAM blocks, 59 DSP blocks and 2,890,532 block
+memory bits.
+
+Setup slack per clock, in ns:
+
+| clock | RTC audit, seed 4 | RTC audit, seed 2 |
+|---|---:|---:|
+| `emu` | +0.152 | +0.072 |
+| `pll_hdmi` | +0.436 | +0.299 |
+| `h2f_user0_clk` | +3.635 | +4.332 |
+| `FPGA_CLK1_50` | +6.928 | +7.036 |
+| `FPGA_CLK2_50` | +11.182 | +10.459 |
+| `pll_audio` | +14.506 | +13.581 |
+| `FPGA_CLK3_50` | +18.349 | +18.806 |
+
+Hold slack per clock, in ns:
+
+| clock | RTC audit, seed 4 | RTC audit, seed 2 |
+|---|---:|---:|
+| `emu` | +0.248 | +0.251 |
+| `pll_hdmi` | +0.254 | +0.259 |
+| `pll_audio` | +0.283 | +0.277 |
+| `FPGA_CLK1_50` | +0.300 | +0.390 |
+| `FPGA_CLK2_50` | +0.348 | +0.261 |
+| `h2f_user0_clk` | +0.325 | +0.410 |
+| `FPGA_CLK3_50` | +0.453 | +0.318 |
+
+Both seeds close every clock: `emu` at +0.152 and +0.072 ns and
+`pll_hdmi` at +0.436 and +0.299 ns, so the pair is green on setup as
+well as hold. Hold passes at all clocks; the worst hold is +0.248 ns on
+`emu` at seed 4 and +0.251 ns on `emu` at seed 2. Against the
+split-luminance tree `ecf9029839e8` (4,191 LABs at both seeds), seed 4
+drops 44 LABs and 2,748 ALMs, seed 2 drops 48 LABs and 2,774 ALMs. The
+worst `pll_hdmi` path at both seeds runs from `ascal:ascal|o_vacc_next[1]`
+to `ascal:ascal|o_vacpt_gt`, with 0 failing endpoints in 100 paths;
+skew is -0.070 ns and data 6.026 ns at seed 4, -0.044 ns and 6.189 ns
+at seed 2. The label `both bank writes captured` moves from the
+split-luminance seed 4 row to this RTC audit seed 4 row.

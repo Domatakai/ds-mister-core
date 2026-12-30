@@ -11,7 +11,10 @@
 // readback and switch with the PM flag in bit 6 (including 8 PM and 9 PM),
 // the write-then-readback path for the free register, alarm 1 depending
 // on status 2 bit 2, the date/time write path, and that a read snapshots
-// the date.
+// the date. Also checks alarm 1/2 matches and their /INT pulse, status 1
+// flag auto-clear on read, software reset, the reserved alarm day bits,
+// an invalid command's fixed code, the port latch, odd/even leap years,
+// the 2099 year wrap and the per-minute INT1 modes.
 //============================================================================
 `timescale 1ns/1ps
 
@@ -36,6 +39,11 @@ module tb_rtc;
 	);
 
 	integer errors = 0;
+	integer irq_pulses = 0;
+	always @(posedge clk) begin
+		#1;
+		if (irq) irq_pulses = irq_pulses + 1;
+	end
 	task check;
 		input [1023:0] name;
 		input          ok;
@@ -238,6 +246,11 @@ module tb_rtc;
 		read_raw(8'hF6);
 		check("0xF6 reads the free register", b0 === 8'h00);
 
+		// port bits 3..7 read back as written (direction bits, unused line)
+		port_wr(16'h00F4);
+		check("port latches bits 3..7 read back", rdata[7:3] === 5'b11110);
+		port_wr(16'h0000);
+
 		read_params(C_STAT1);
 		check("status 1 reports 24-hour mode", b0[1] === 1'b1);
 		check("status 1 has no power-off flag", b0[7] === 1'b0);
@@ -271,6 +284,13 @@ module tb_rtc;
 		read_raw(8'hF6);
 		check("free register round-trips through 0x76/0xF6", b0 === 8'h5A);
 
+		// command fixed code must be 0110: 0x70 would write the free register
+		cmd_start(8'h70, 1'b0);
+		tx_byte(8'h99);
+		cs_down;
+		read_raw(8'hF6);
+		check("a command with a bad fixed code is ignored", b0 === 8'h5A);
+
 		// 2026-10-31 23:59:59, then one tick must roll into November
 		write_params(C_DATE, 8'h26, 8'h10, 8'h31, 8'h05, 8'h23, 8'h59, 8'h59, 7);
 		read_params(C_DATE);
@@ -290,6 +310,23 @@ module tb_rtc;
 		tick(24 * 60 * 60);
 		read_params(C_DATE);
 		check("the 29th rolls into March", b2 === 8'h01 && b1 === 8'h03);
+
+		// 2030 has odd tens: not a leap year; 2032 is a leap year
+		write_params(C_DATE, 8'h30, 8'h02, 8'h28, 8'h01, 8'h23, 8'h59, 8'h59, 7);
+		tick(1);
+		read_params(C_DATE);
+		check("2030 is not a leap year", b2 === 8'h01 && b1 === 8'h03);
+		write_params(C_DATE, 8'h32, 8'h02, 8'h28, 8'h01, 8'h23, 8'h59, 8'h59, 7);
+		tick(1);
+		read_params(C_DATE);
+		check("2032 is a leap year", b2 === 8'h29 && b1 === 8'h02);
+
+		// the century register ends at 2099 and restarts at 2000
+		write_params(C_DATE, 8'h99, 8'h12, 8'h31, 8'h06, 8'h23, 8'h59, 8'h59, 7);
+		tick(1);
+		read_params(C_DATE);
+		check("2099 rolls into 2000",
+		      b0 === 8'h00 && b1 === 8'h01 && b2 === 8'h01 && b3 === 3'd0);
 
 		// ---- 4. 12-hour mode ----
 		write_params(C_TIME, 8'h14, 8'h30, 8'h00, 0, 0, 0, 0, 3);   // 14:30, 24h
@@ -331,8 +368,8 @@ module tb_rtc;
 		// ---- 5. alarm 1 follows status 2 bit 2 ----
 		write_params(C_ALM2, 8'h12, 8'h10, 8'h20, 0, 0, 0, 0, 3);
 		read_params(C_ALM2);
-		check("alarm 2 writes and reads three bytes",
-		      b0 === 8'h12 && b1 === 8'h10 && b2 === 8'h20);
+		check("alarm 2 writes and reads three bytes, reserved day bits zero",
+		      b0 === 8'h02 && b1 === 8'h10 && b2 === 8'h20);
 
 		write_params(C_ALM1, 8'hA5, 0, 0, 0, 0, 0, 0, 1);
 		read_raw(8'h96);
@@ -395,6 +432,121 @@ module tb_rtc;
 		check("the host 23:00 loads as 11h PM in 12-hour mode",
 		      b4 === 8'h51 && b5 === 8'h00 && b6 === 8'h00);
 		write_params(C_STAT1, 8'h02, 0, 0, 0, 0, 0, 0, 1);
+
+		// ---- 8. alarms, /INT and the auto-cleared status flags ----
+		write_params(C_STAT2, 8'h00, 0, 0, 0, 0, 0, 0, 1);
+		write_params(C_TIME, 8'h14, 8'h30, 8'h59, 0, 0, 0, 0, 3);
+		write_params(C_ALM2, 8'h00, 8'hD4, 8'hB1, 0, 0, 0, 0, 3);
+		write_params(C_STAT2, 8'h40, 0, 0, 0, 0, 0, 0, 1);
+		irq_pulses = 0;
+		tick(1);   // 14:30:59 -> 14:31:00
+		check("alarm 2 pulls the shared /INT low at a match",
+		      dut.int2_line === 1'b1 && irq_pulses == 1);
+		read_params(C_STAT1);
+		check("alarm 2 sets status 1 bit 5 and leaves bit 4 clear",
+		      b0[5] === 1'b1 && b0[4] === 1'b0);
+		read_params(C_STAT1);
+		check("reading status 1 auto-clears bit 5", b0[5] === 1'b0);
+		check("clearing the flag keeps /INT low for the matching minute",
+		      dut.int2_line === 1'b1);
+		tick(1);
+		check("the line stays low through the matching minute",
+		      dut.int2_line === 1'b1);
+		tick(59);  // 14:31:01 -> 14:32:00
+		check("the line releases when the minute no longer matches",
+		      dut.int2_line === 1'b0);
+		read_params(C_STAT1);
+		check("releasing the line sets no new flag", b0[5] === 1'b0);
+
+		// Alarm 1: day, hour and minute compares all enabled.
+		write_params(C_STAT2, 8'h04, 0, 0, 0, 0, 0, 0, 1);
+		write_params(C_DATE, 8'h24, 8'h03, 8'h01, 8'h03,
+		             8'h09, 8'h15, 8'h59, 7);
+		write_params(C_ALM1, 8'h83, 8'h89, 8'h96, 0, 0, 0, 0, 3);
+		irq_pulses = 0;
+		tick(1);   // 09:15:59 -> 09:16:00
+		check("alarm 1 pulls /INT low when day, hour and minute match",
+		      dut.int1_line === 1'b1 && irq_pulses == 1);
+		read_params(C_STAT1);
+		check("alarm 1 sets status 1 bit 4 and leaves bit 5 clear",
+		      b0[4] === 1'b1 && b0[5] === 1'b0);
+		read_params(C_STAT1);
+		check("reading status 1 auto-clears bit 4", b0[4] === 1'b0);
+		write_params(C_STAT2, 8'h00, 0, 0, 0, 0, 0, 0, 1);
+		check("changing the INT1 mode releases the alarm 1 line",
+		      dut.int1_line === 1'b0);
+
+		// A mismatching day compare must not fire.
+		write_params(C_STAT2, 8'h04, 0, 0, 0, 0, 0, 0, 1);
+		write_params(C_TIME, 8'h09, 8'h16, 8'h59, 0, 0, 0, 0, 3);
+		write_params(C_ALM1, 8'h82, 8'h89, 8'h97, 0, 0, 0, 0, 3);
+		irq_pulses = 0;
+		tick(1);   // 09:17:00, dow 3 != alarm dow 2
+		check("a mismatching alarm day does not fire",
+		      dut.int1_line === 1'b0 && irq_pulses == 0);
+		write_params(C_STAT2, 8'h00, 0, 0, 0, 0, 0, 0, 1);
+
+		// With every compare bit clear the alarm matches every minute.
+		write_params(C_ALM2, 8'h00, 8'h00, 8'h00, 0, 0, 0, 0, 3);
+		write_params(C_TIME, 8'h10, 8'h00, 8'h59, 0, 0, 0, 0, 3);
+		write_params(C_STAT2, 8'h40, 0, 0, 0, 0, 0, 0, 1);
+		irq_pulses = 0;
+		tick(1);   // 10:00:59 -> 10:01:00
+		check("a wildcard alarm 2 matches every minute",
+		      dut.int2_line === 1'b1 && irq_pulses == 1);
+		write_params(C_STAT2, 8'h00, 0, 0, 0, 0, 0, 0, 1);
+		check("clearing INT2 enable releases its line", dut.int2_line === 1'b0);
+
+		// INT1 per-minute edge: low from the minute carry until mode change.
+		write_params(C_TIME, 8'h10, 8'h02, 8'h59, 0, 0, 0, 0, 3);
+		write_params(C_STAT2, 8'h02, 0, 0, 0, 0, 0, 0, 1);
+		irq_pulses = 0;
+		tick(1);   // 10:02:59 -> 10:03:00
+		check("INT1 per-minute edge pulls /INT low at the minute",
+		      dut.int1_line === 1'b1 && irq_pulses == 1);
+		read_params(C_STAT1);
+		check("per-minute edge sets status 1 bit 4", b0[4] === 1'b1);
+		tick(1);
+		check("per-minute edge stays low between minutes", dut.int1_line === 1'b1);
+		write_params(C_STAT2, 8'h00, 0, 0, 0, 0, 0, 0, 1);
+		check("changing the mode releases the per-minute edge", dut.int1_line === 1'b0);
+
+		// INT1 per-minute steady 1: low for 30 seconds.
+		write_params(C_TIME, 8'h10, 8'h03, 8'h59, 0, 0, 0, 0, 3);
+		write_params(C_STAT2, 8'h03, 0, 0, 0, 0, 0, 0, 1);
+		tick(1);   // 10:03:59 -> 10:04:00
+		check("INT1 steady 1 pulls /INT low at the minute", dut.int1_line === 1'b1);
+		tick(29);  // through second 29
+		check("steady 1 holds through 29 seconds", dut.int1_line === 1'b1);
+		tick(1);   // second 30 releases it
+		check("steady 1 releases at 30 seconds", dut.int1_line === 1'b0);
+		write_params(C_STAT2, 8'h00, 0, 0, 0, 0, 0, 0, 1);
+
+		// INT1 per-minute steady 2: the short pulse is stretched to 1 s.
+		write_params(C_TIME, 8'h10, 8'h04, 8'h59, 0, 0, 0, 0, 3);
+		write_params(C_STAT2, 8'h07, 0, 0, 0, 0, 0, 0, 1);
+		tick(1);   // 10:04:59 -> 10:05:00
+		check("INT1 steady 2 pulls /INT low at the minute", dut.int1_line === 1'b1);
+		tick(1);
+		check("steady 2 releases after one second", dut.int1_line === 1'b0);
+		write_params(C_STAT2, 8'h00, 0, 0, 0, 0, 0, 0, 1);
+
+		// Status 1 bit 0 resets the chip to 12-hour 2000-01-01 00:00:00.
+		write_params(C_STAT1, 8'h01, 0, 0, 0, 0, 0, 0, 1);
+		read_params(C_STAT1);
+		check("software reset clears status 1 to 12-hour mode", b0 === 8'h00);
+		read_params(C_DATE);
+		check("software reset puts the clock at 2000-01-01 00:00:00",
+		      b0 === 8'h00 && b1 === 8'h01 && b2 === 8'h01 &&
+		      b3 === 8'h00 && b4 === 8'h00 && b5 === 8'h00 && b6 === 8'h00);
+		read_params(C_ALM2);
+		check("software reset clears the alarm registers",
+		      b0 === 8'h00 && b1 === 8'h00 && b2 === 8'h00);
+
+		// a reset write still takes the mode bit from the same byte
+		write_params(C_STAT1, 8'h03, 0, 0, 0, 0, 0, 0, 1);
+		read_params(C_STAT1);
+		check("reset with status 1 bit 1 set leaves 24-hour mode", b0 === 8'h02);
 
 		check("nothing drives /INT", irq === 1'b0);
 

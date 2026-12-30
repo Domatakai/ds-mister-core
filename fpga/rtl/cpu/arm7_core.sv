@@ -110,6 +110,10 @@ module arm7_core #(
 //------------------------------------------------------------------
 // Architectural state
 //------------------------------------------------------------------
+// Do not let the Fitter retime these flops across the write mux. Moving
+// them merges the write and read cones into one path to the shifter.
+(* altera_attribute =
+   "-name ADV_NETLIST_OPT_ALLOWED \"NEVER ALLOW\"" *)
 reg [31:0] regs [0:15];
 reg  [31:0] pc;
 reg         n, z, c, v, i, f, t;
@@ -185,7 +189,10 @@ localparam S_RST  = 4'd0,
            S_MW   = 4'd5,
            S_BLK  = 4'd6,
            S_HALT = 4'd7,
-           S_SWI  = 4'd8;   // a BIOS call, running on the HLE bank
+           S_SWI  = 4'd8,   // a BIOS call, running on the HLE bank
+           S_DP   = 4'd9,   // ARM data processing: ALU after the shifter
+           S_MP1  = 4'd10,  // ARM multiply: registered operands to product
+           S_MP2  = 4'd11;  // ARM multiply: accumulate, flags and write
 reg [3:0] state;
 
 // fetch buffer: the word the last fetch returned, and whether it is still a
@@ -273,12 +280,17 @@ wire [4:0]  rm_f = insn[3:0];
 wire [4:0]  rs_f = insn[11:8];
 wire [31:0] pc_ahead = pc + (insn_thumb ? 32'd2 : 32'd4);
 wire [31:0] rm_val = (rm_f == 5'd15) ? pc_ahead : regs[rm_f];
-wire [7:0]  rs_amt = (rs_f == 5'd15) ? pc_ahead[7:0] : regs[rs_f][7:0];
+wire [31:0] rs_val = (rs_f == 5'd15) ? pc_ahead : regs[rs_f];
+wire [31:0] rd_val = (insn[15:12] == 4'd15) ? pc_ahead : regs[insn[15:12]];
+wire [7:0]  rs_amt = rs_val[7:0];
 
+// This shifter serves the register operand only; the immediate operand is
+// rotated by imm32 below and selected at dp_b_c. Keeping insn[25] out of
+// sh_in and sh_amt removes a mux level from the register path and stops the
+// immediate rotate field from being decoded as a shift type.
 always @(*) begin
-	sh_in  = insn[25] ? {24'd0, insn[7:0]} : rm_val;
-	sh_amt = insn[25] ? {insn[11:8], 1'b0}
-	                  : (insn[4] ? rs_amt : {3'd0, insn[11:7]});
+	sh_in  = rm_val;
+	sh_amt = insn[4] ? rs_amt : {3'd0, insn[11:7]};
 	op2    = sh_in;
 	op2_c  = c;
 	case (insn[6:5])
@@ -331,6 +343,17 @@ always @(*) begin
 end
 
 wire [31:0] imm32 = rotr({24'd0, insn[7:0]}, {insn[11:8], 1'b0});
+// Immediate operand carry-out: rotate 0 keeps C, otherwise bit 31 of imm32
+wire        imm_c = (insn[11:8] == 4'd0) ? c : imm32[31];
+
+// Single data transfer register offset: same immediate-shift encodings as
+// the data-processing shifter; RRX uses the carry flag.
+wire [31:0] sdt_sh =
+    (insn[11:7] == 5'd0) ? ((insn[6:5] == 2'b11) ? {c, rm_val[31:1]} : rm_val) :
+    (insn[6:5] == 2'b00) ? (rm_val << insn[11:7]) :
+    (insn[6:5] == 2'b01) ? (rm_val >> insn[11:7]) :
+    (insn[6:5] == 2'b10) ? ($signed(rm_val) >>> insn[11:7]) :
+    ((rm_val >> insn[11:7]) | (rm_val << (6'd32 - {1'b0, insn[11:7]})));
 
 //------------------------------------------------------------------
 // Condition field
@@ -367,8 +390,14 @@ wire cond_ok = cond_hold(insn[31:28]);
 // Data processing ALU
 //------------------------------------------------------------------
 wire [4:0]  rn_f = insn[19:16];
-wire [31:0] dp_a = (rn_f == 5'd15) ? pc_ahead : regs[rn_f];
-wire [31:0] dp_b = insn[25] ? imm32 : op2;
+wire [31:0] dp_a_c = (rn_f == 5'd15) ? pc_ahead : regs[rn_f];
+wire [31:0] dp_b_c = insn[25] ? imm32 : op2;
+// Data processing runs in two cycles: S_EXEC captures the two operands
+// and the shifter carry, S_DP computes the result and the flags.
+reg  [31:0] dp_a_r, dp_b_r;
+reg         dp_c_r;
+wire [31:0] dp_a = dp_a_r;
+wire [31:0] dp_b = dp_b_r;
 
 reg  [31:0] dp_out;
 reg         dp_c, dp_v;
@@ -377,7 +406,7 @@ reg  [32:0] wide;
 always @(*) begin
 	wide   = 33'd0;
 	dp_out = 32'd0;
-	dp_c   = op2_c;
+	dp_c   = dp_c_r;
 	dp_v   = v;
 	case (insn[24:21])
 	4'h0: dp_out = dp_a & dp_b;                              // AND
@@ -475,6 +504,14 @@ wire [31:0] thumb_sp_off = {23'd0, insn[8], insn[7:0]} << 2;
 reg [31:0] t32;
 reg [63:0] t64;
 reg [4:0]  tidx;
+
+// ARM7 multiply pipeline: S_EXEC captures the operands and accumulator,
+// S_MP1 forms the product in mul_p, and S_MP2 adds the accumulator, sets
+// the flags and writes the result. This takes the register-file read mux
+// out of the multiply and flag path.
+reg [31:0] mul_a, mul_b, mul_al, mul_ah;
+reg [63:0] mul_p;
+reg        mp_thumb;      // Thumb MUL: result register is insn[2:0], sets N/Z
 //------------------------------------------------------------------
 // Banked register write. Every architectural register write goes through
 // this, so r13/r14 shadow into the current mode and r8..r12 into the FIQ
@@ -500,10 +537,10 @@ reg [4:0]  tidx;
 // A site that writes two registers for one instruction (a long multiply, a
 // load with writeback) keeps the immediate port: one pending write cannot
 // carry both.
-reg        pw_en   = 1'b0;
-reg  [4:0] pw_sel  = 5'd0;
-reg [31:0] pw_val  = 32'd0;
-reg  [2:0] pw_mode = 3'd0;
+(* preserve *) reg        pw_en   = 1'b0;
+(* preserve *) reg  [4:0] pw_sel  = 5'd0;
+(* preserve *) reg [31:0] pw_val  = 32'd0;
+(* preserve *) reg  [2:0] pw_mode = 3'd0;
 
 `define WREG_P(sel, val) \
 	begin \
@@ -550,6 +587,19 @@ function [2:0] bidx (input [4:0] s);
 	end
 endfunction
 
+// Register the interrupt inputs at the core boundary so the IRQ reduction
+// and its route from sys_io stay out of the fetch cone.
+reg irq_s, fiq_s;
+always @(posedge clk) begin
+	if (reset) begin
+		irq_s <= 1'b0;
+		fiq_s <= 1'b0;
+	end else begin
+		irq_s <= irq;
+		fiq_s <= fiq;
+	end
+end
+
 //------------------------------------------------------------------
 // The machine
 //------------------------------------------------------------------
@@ -576,6 +626,7 @@ always @(posedge clk) begin
 		swap_phase <= 1'b0;
 		wb_en    <= 1'b0;
 		pw_en    <= 1'b0;
+		mp_thumb <= 1'b0;
 		f_valid  <= 1'b0;
 		hle_go   <= 1'b0;
 	end else if (ce) begin
@@ -598,14 +649,14 @@ always @(posedge clk) begin
 		// instruction fetch
 		//--------------------------------------------------------
 		S_FETCH: begin
-			if (fiq && !f) begin
+			if (fiq_s && !f) begin
 				spsr_fiq  <= cpsr_w;
 				r14_b[1]  <= pc;
 				regs[14]  <= pc;
 				mode      <= 5'h11;
 				f <= 1'b1; i <= 1'b1;
 				pc <= 32'h0000_001C;
-			end else if (irq && !i) begin
+			end else if (irq_s && !i) begin
 				spsr_irq  <= cpsr_w;
 				r14_b[2]  <= pc;
 				regs[14]  <= pc;
@@ -647,7 +698,7 @@ always @(posedge clk) begin
 		end
 
 		S_HALT: begin
-			if (irq || fiq) state <= S_FETCH;
+			if (irq_s || fiq_s) state <= S_FETCH;
 		end
 
 		//--------------------------------------------------------
@@ -877,14 +928,21 @@ always @(posedge clk) begin
 						v <= (t32[31] == t32b[31]) & (t32c[31] != t32[31]);
 					end
 					4'hC: begin t32c = t32 | t32b; n <= t32c[31]; z <= (t32c == 0); end
-					4'hD: begin t32c = t32 * t32b; n <= t32c[31]; z <= (t32c == 0); end
+					4'hD: begin   // MUL: operands captured, product in S_MP1
+						mp_thumb <= 1'b1;
+						mul_a    <= t32;
+						mul_b    <= t32b;
+						state    <= S_MP1;
+					end
 					4'hE: begin t32c = t32 & ~t32b; n <= t32c[31]; z <= (t32c == 0); end
 					default: begin t32c = ~t32b; n <= t32c[31]; z <= (t32c == 0); end
 					endcase
-					if (!(insn[9:6] == 4'h8 || insn[9:6] == 4'hA ||
-					      insn[9:6] == 4'hB))
-						`WREG_P(tidx, t32c)
-					state <= S_FETCH;
+					if (insn[9:6] != 4'hD) begin
+						if (!(insn[9:6] == 4'h8 || insn[9:6] == 4'hA ||
+						      insn[9:6] == 4'hB))
+							`WREG_P(tidx, t32c)
+						state <= S_FETCH;
+					end
 
 				end else if (insn[15:10] == 6'b010001) begin
 					// ---- 5. hi-register ops / BX ----
@@ -1102,58 +1160,47 @@ always @(posedge clk) begin
 					// (MUL clears bit 23), and its bit 22 is B, not S
 					if (insn[27:23] == 5'b00010) begin
 						// SWP / SWPB: read, then write back
-						ea         <= rread(insn[19:16]);
+						ea         <= dp_a_c;
 						msz        <= insn[22] ? 2'd0 : 2'd2;
 						mload      <= 1'b1;
 						msigned    <= 1'b0;
 						mrot       <= 1'b0;
 						swap_en    <= 1'b1;
 						swap_phase <= 1'b0;
-						swap_src   <= rread(insn[3:0]);
+						swap_src   <= rm_val;
 						state      <= S_MEM;
-					end else if (insn[5]) begin
-						// long multiply
-						if (insn[22]) begin
-							t64 = $signed(rread(insn[3:0])) * $signed(rread(insn[11:8]));
-							if (insn[21])
-								t64 = t64 + $signed({rread(insn[19:16]), rread(insn[15:12])});
-						end else begin
-							t64 = rread(insn[3:0]) * rread(insn[11:8]);
-							if (insn[21])
-								t64 = t64 + {rread(insn[19:16]), rread(insn[15:12])};
-						end
-						if (insn[20]) begin
-							n <= t64[63];
-							z <= (t64 == 64'd0);
-						end
-						`WREG(insn[15:12], t64[31:0])
-						`WREG(insn[19:16], t64[63:32])
-						state <= S_FETCH;
+					end else if (insn[23]) begin
+						// long multiply: capture the operands and the 64-bit
+						// accumulator for S_MP1/S_MP2
+						mp_thumb <= 1'b0;
+						mul_a  <= rm_val;
+						mul_b  <= rs_val;
+						mul_al <= rd_val;
+						mul_ah <= dp_a_c;
+						state  <= S_MP1;
 					end else begin
-						// MUL / MLA
-						t64 = rread(insn[3:0]) * rread(insn[11:8]);
-						if (insn[21]) t64 = t64 + {32'd0, rread(insn[15:12])};
-						if (insn[20]) begin
-							n <= t64[31];
-							z <= (t64[31:0] == 32'd0);
-						end
-						`WREG_P(insn[19:16], t64[31:0])
-						state <= S_FETCH;
+						// MUL / MLA: capture the operands and accumulator
+						mp_thumb <= 1'b0;
+						mul_a  <= rm_val;
+						mul_b  <= rs_val;
+						mul_al <= rd_val;
+						mul_ah <= 32'd0;
+						state  <= S_MP1;
 					end
 
 				end else if (!insn[25] && insn[7] && insn[4]) begin
 					// ---- halfword / signed transfer ----
 					// these reverse the data-processing sense of bit 22: here it
 					// set means the 8-bit immediate offset, clear a register
-					t32  = insn[22] ? {24'd0, insn[11:8], insn[3:0]} : rread(insn[3:0]);
-					t32b = rread(insn[19:16]);
+					t32  = insn[22] ? {24'd0, insn[11:8], insn[3:0]} : rm_val;
+					t32b = dp_a_c;
 					t32c = insn[23] ? (t32b + t32) : (t32b - t32);
 					ea      <= insn[24] ? t32c : t32b;
 					wb_en   <= insn[24] ? insn[21] : 1'b1;
 					wb_reg  <= insn[19:16];
 					wb_val  <= t32c;
 					dst     <= insn[15:12];
-					wdata_r <= rread(insn[15:12]);
+					wdata_r <= rd_val;
 					msz     <= (insn[6] && !insn[5]) ? 2'd0 : 2'd1;
 					msigned <= insn[6];
 					mload   <= insn[20];
@@ -1165,7 +1212,7 @@ always @(posedge clk) begin
 					// 0001 0010 1111 1111 1111 0001 Rm: it shares bits 27:23 with
 					// MRS/MSR, so it has to be recognised before them or the
 					// branch would be decoded as a PSR write
-					t32 = rread(insn[3:0]);
+					t32 = rm_val;
 					pc  <= t32 & 32'hFFFF_FFFE;
 					t   <= t32[0];
 					state <= S_FETCH;
@@ -1177,7 +1224,7 @@ always @(posedge clk) begin
 					if (insn[21:20] == 2'b00) begin
 						`WREG_P(insn[15:12], insn[22] ? cur_spsr() : cpsr_w)
 					end else begin
-						t32  = insn[25] ? imm32 : rread(insn[3:0]);
+						t32  = insn[25] ? imm32 : rm_val;
 						tidx = insn[19:16];
 						if (insn[22]) begin
 							t32b = cur_spsr();
@@ -1229,57 +1276,18 @@ always @(posedge clk) begin
 					// synthesis" -- and it aborted elaboration of the whole ARM7. No
 					// bench passed +dp, so nothing is lost; the tracing the benches use
 					// (+bus / +regs / +trace) lives in tb_arm7.sv, not in the core.)
-					t32  = dp_out;
-					tidx = insn[15:12];
-					if (insn[24:23] == 2'b10) begin
-						// TST / TEQ / CMP / CMN: flags only, the Rd field is unused
-						n <= t32[31];
-						z <= (t32 == 32'd0);
-						c <= dp_c;
-						v <= dp_v;
-						state <= S_FETCH;
-					end else if (insn[20]) begin
-						if (tidx == 5'd15) begin
-							// exception return: CPSR <- SPSR
-							t32b = cur_spsr();
-							n <= t32b[31];
-							z <= t32b[30];
-							c <= t32b[29];
-							v <= t32b[28];
-							i <= t32b[7];
-							f <= t32b[6];
-							t <= t32b[5];
-							mode     <= t32b[4:0];
-							regs[13] <= r13_b[midx(t32b[4:0])];
-							regs[14] <= lr_rd(midx(t32b[4:0]));
-							if (midx(t32b[4:0]) == 3'd1) begin
-								regs[8]  <= r8f_b[0];
-								regs[9]  <= r8f_b[1];
-								regs[10] <= r8f_b[2];
-								regs[11] <= r8f_b[3];
-								regs[12] <= r8f_b[4];
-							end
-							pc <= t32;
-						end else begin
-							n <= t32[31];
-							z <= (t32 == 32'd0);
-							c <= dp_c;
-							v <= dp_v;
-							`WREG_P(tidx, t32)
-						end
-					end else begin
-						if (tidx == 5'd15) pc <= t32;
-						else               `WREG_P(tidx, t32)
-					end
-					state <= S_FETCH;
+					dp_a_r <= dp_a_c;
+					dp_b_r <= dp_b_c;
+					dp_c_r <= insn[25] ? imm_c : op2_c;
+					state  <= S_DP;
 				end
 
 			end else if (insn[27:26] == 2'b01) begin
 				// ---- single data transfer ----
 				// single data transfer: bit 25 set means a register offset, clear
 				// means the 12-bit immediate (the opposite of data processing)
-				t32  = insn[25] ? op2 : {20'd0, insn[11:0]};
-				t32b = rread(insn[19:16]);
+				t32  = insn[25] ? sdt_sh : {20'd0, insn[11:0]};
+				t32b = dp_a_c;
 				t32c = insn[23] ? (t32b + t32) : (t32b - t32);
 				t32d = insn[24] ? t32c : t32b;
 				ea      <= t32d;
@@ -1287,7 +1295,7 @@ always @(posedge clk) begin
 				wb_reg  <= insn[19:16];
 				wb_val  <= t32c;
 				dst     <= insn[15:12];
-				wdata_r <= rread(insn[15:12]);
+				wdata_r <= rd_val;
 				msz     <= insn[22] ? 2'd0 : 2'd2;
 				msigned <= 1'b0;
 				mload   <= insn[20];
@@ -1299,7 +1307,7 @@ always @(posedge clk) begin
 				// bit 25 clear separates LDM/STM (100 P U S W L) from B/BL
 				// (101 L), which share bits 27:26
 				blk_list <= insn[15:0];
-				t32      = rread(insn[19:16]);
+				t32      = dp_a_c;
 				t32b     = (insn[15:0] == 16'd0) ? 32'd64
 				                                : {24'd0, popcnt16(insn[15:0]), 2'b00};
 				if (insn[24])
@@ -1470,6 +1478,104 @@ always @(posedge clk) begin
 				bus_wr    <= ~blk_ld;
 				state     <= S_MW;
 			end
+		end
+
+		//--------------------------------------------------------
+		// ARM multiply, second cycle: the registered product
+		//--------------------------------------------------------
+		S_MP1: begin
+			if (!mp_thumb && insn[23] && insn[22])
+				mul_p <= $signed(mul_a) * $signed(mul_b);
+			else
+				mul_p <= mul_a * mul_b;
+			state <= S_MP2;
+		end
+
+		//--------------------------------------------------------
+		// ARM multiply, third cycle: accumulate, flags and write
+		//--------------------------------------------------------
+		S_MP2: begin
+			if (mp_thumb) begin
+				n <= mul_p[31];
+				z <= (mul_p[31:0] == 32'd0);
+				`WREG_P({2'd0, insn[2:0]}, mul_p[31:0])
+				mp_thumb <= 1'b0;
+			end else begin
+			t64 = mul_p;
+			if (insn[21]) begin
+				if (insn[23]) begin
+					if (insn[22]) t64 = t64 + $signed({mul_ah, mul_al});
+					else          t64 = t64 + {mul_ah, mul_al};
+				end else begin
+					t64 = t64 + {32'd0, mul_al};
+				end
+			end
+			if (insn[20]) begin
+				if (insn[23]) begin
+					n <= t64[63];
+					z <= (t64 == 64'd0);
+				end else begin
+					n <= t64[31];
+					z <= (t64[31:0] == 32'd0);
+				end
+			end
+			if (insn[23]) begin
+				`WREG(insn[15:12], t64[31:0])
+				`WREG(insn[19:16], t64[63:32])
+			end else begin
+				`WREG_P(insn[19:16], t64[31:0])
+			end
+			end
+			state <= S_FETCH;
+		end
+
+		//--------------------------------------------------------
+		// ARM data processing, second cycle: the ALU and the write
+		//--------------------------------------------------------
+		S_DP: begin
+			t32  = dp_out;
+			tidx = insn[15:12];
+			if (insn[24:23] == 2'b10) begin
+				// TST / TEQ / CMP / CMN: flags only, the Rd field is unused
+				n <= t32[31];
+				z <= (t32 == 32'd0);
+				c <= dp_c;
+				v <= dp_v;
+				state <= S_FETCH;
+			end else if (insn[20]) begin
+				if (tidx == 5'd15) begin
+					// exception return: CPSR <- SPSR
+					t32b = cur_spsr();
+					n <= t32b[31];
+					z <= t32b[30];
+					c <= t32b[29];
+					v <= t32b[28];
+					i <= t32b[7];
+					f <= t32b[6];
+					t <= t32b[5];
+					mode     <= t32b[4:0];
+					regs[13] <= r13_b[midx(t32b[4:0])];
+					regs[14] <= lr_rd(midx(t32b[4:0]));
+					if (midx(t32b[4:0]) == 3'd1) begin
+						regs[8]  <= r8f_b[0];
+						regs[9]  <= r8f_b[1];
+						regs[10] <= r8f_b[2];
+						regs[11] <= r8f_b[3];
+						regs[12] <= r8f_b[4];
+					end
+					pc <= t32;
+				end else begin
+					n <= t32[31];
+					z <= (t32 == 32'd0);
+					c <= dp_c;
+					v <= dp_v;
+					`WREG_P(tidx, t32)
+				end
+			end else begin
+				if (tidx == 5'd15) pc <= t32;
+				else               `WREG_P(tidx, t32)
+			end
+			state <= S_FETCH;
 		end
 
 		default: state <= S_FETCH;

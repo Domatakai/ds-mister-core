@@ -385,16 +385,24 @@ always @(*) begin
 	endcase
 end
 
-wire        m_rd  = m9_active ? m9_rd  : m7_active ? m7_rd  :
-                    d9_active ? d9_rd  : d7_rd;
-wire        m_wr  = m9_active ? m9_wr  : m7_active ? m7_wr  :
-                    d9_active ? d9_wr  : d7_wr;
-wire [31:0] a     = m9_active ? m9_addr : m7_active ? m7_addr :
-                    d9_active ? d9_addr : d7_addr;
-wire [31:0] wdata = m9_active ? m9_wdata: m7_active ? m7_wdata:
-                    d9_active ? d9_wdata: d7_wdata;
-wire  [3:0] be    = m9_active ? m9_be   : m7_active ? m7_be   :
-                    d9_active ? d9_be   : d7_be;
+// The granted request is latched in S_IDLE, so the whole transfer sees one
+// stable address/data/strobe bundle instead of the master's live outputs.
+reg         m_rd  = 1'b0;
+reg         m_wr  = 1'b0;
+reg  [31:0] a     = 32'd0;
+reg  [31:0] wdata = 32'd0;
+reg   [3:0] be    = 4'd0;
+
+wire        sel_rd  = (pick_id == 2'd0) ? m9_rd  : (pick_id == 2'd1) ? m7_rd  :
+                      (pick_id == 2'd2) ? d9_rd  : d7_rd;
+wire        sel_wr  = (pick_id == 2'd0) ? m9_wr  : (pick_id == 2'd1) ? m7_wr  :
+                      (pick_id == 2'd2) ? d9_wr  : d7_wr;
+wire [31:0] sel_a   = (pick_id == 2'd0) ? m9_addr : (pick_id == 2'd1) ? m7_addr :
+                      (pick_id == 2'd2) ? d9_addr : d7_addr;
+wire [31:0] sel_wd  = (pick_id == 2'd0) ? m9_wdata: (pick_id == 2'd1) ? m7_wdata:
+                      (pick_id == 2'd2) ? d9_wdata: d7_wdata;
+wire  [3:0] sel_be  = (pick_id == 2'd0) ? m9_be   : (pick_id == 2'd1) ? m7_be   :
+                      (pick_id == 2'd2) ? d9_be   : d7_be;
 
 //------------------------------------------------------------------
 // Address / word helpers
@@ -852,15 +860,24 @@ wire [31:0] priv_data = is_shared ? (shared_ok ? wram_q :
                         is_oam    ? oam_q  :
                         is_bios   ? bios_word : rd_word;
 
-// final response word (VRAM is a halfword-pair path, not a private BRAM)
-wire [31:0] resp_word = is_vram    ? {hi_half, lo_half} :
-                        is_private ? priv_data :
-                        is_ram     ? {cheat_hit && cheat_patch_hi_en ? cheat_patch_hi : hi_half,
-                                      cheat_hit ? cheat_patch : lo_half} :
-                        is_exp     ? {hi_half, lo_half} :
-                        is_rumble  ? rumble_word :
-                        is_motion  ? motion_word :
-                        is_cart    ? {hi_half, lo_half} : 32'h0;
+// The address-region response is registered in S_RESP, before the cheat
+// patch is applied in S_CPATCH. This takes the address decode and response
+// mux out of the path into each master's rdata register.
+reg [31:0] resp_base = 32'd0;
+always @(posedge clk) begin
+	if (state == S_RESP)
+		resp_base <= is_vram    ? {hi_half, lo_half} :
+		             is_private ? priv_data :
+		             (is_ram || is_exp) ? {hi_half, lo_half} :
+		             is_rumble  ? rumble_word :
+		             is_motion  ? motion_word :
+		             is_cart    ? {hi_half, lo_half} : 32'h0;
+end
+// final response word: the cheat patch only belongs to RAM reads
+wire [31:0] resp_word = is_ram ?
+                        {cheat_hit && cheat_patch_hi_en ? cheat_patch_hi : resp_base[31:16],
+                         cheat_hit ? cheat_patch : resp_base[15:0]} :
+                        resp_base;
 
 //------------------------------------------------------------------
 // FSM
@@ -916,6 +933,11 @@ always @(posedge clk) begin
 			m7_active <= (pick_id == 2'd1);
 			d9_active <= (pick_id == 2'd2);
 			d7_active <= (pick_id == 2'd3);
+			m_rd  <= sel_rd;
+			m_wr  <= sel_wr;
+			a     <= sel_a;
+			wdata <= sel_wd;
+			be    <= sel_be;
 			rr <= pick_id + 2'd1;
 			state <= S_PRIV;
 		end

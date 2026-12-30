@@ -49,7 +49,11 @@ always @(posedge clk) begin
 		m_s1   <= rgb_in[15];
 		xb <= x;  yb <= y;
 		de_b <= de; hs_b <= hs; vs_b <= vs;
-		if (de) linebuf[x] <= rgb_in;
+		// Write the previous pixel's sample from the registered copies, so the
+		// composer's brightness multiply is not in front of the RAM write data.
+		// The line is read on the next line, a whole line later, so the
+		// one-pixel delay does not change the read-before-write order.
+		if (de_b) linebuf[xb] <= cur;
 	end
 end
 
