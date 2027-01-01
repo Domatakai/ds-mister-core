@@ -18,3 +18,10 @@ derive_clock_uncertainty
 set_false_path -from [get_cells {emu:emu|arm9_core:arm9|sdt_base* emu:emu|arm9_core:arm9|sdt_off*}] \
                -to [get_registers {emu:emu|arm9_core:arm9|arm9_cache_tag:d_cache_tag|*}]
 
+# The instruction-cache maintenance pulse (i_mnt_q) feeds the tag read address
+# mux, so it reaches the probe hit output and the S_FETCH read strobe. In the
+# same cycle it also clears fetch_go, which forces that strobe to zero whatever
+# the hit says, so the path from i_mnt_q into bus_rd cannot propagate.
+set_false_path -from [get_cells {emu:emu|arm9_core:arm9|i_mnt_q}] \
+               -to [get_registers {emu:emu|arm9_core:arm9|bus_rd}]
+

@@ -157,6 +157,13 @@ reg        wb_en;
 reg  [4:0] wb_reg;
 reg [31:0] wb_val;
 
+// An ARM single data transfer captures its base and offset in S_EXEC and
+// sums them in S_MEM, as the ARM9 does, so the register read and shifter
+// are not in front of the address adder. mem_ea is the address the access
+// uses in S_MEM.
+reg  [31:0] sdt_base, sdt_off;
+reg         sdt_sub, sdt_pre, sdt_pend;
+
 // BIOS SWI hand-off (see swi_hle and swi_share): the core traps the call,
 // mirrors the shared engine's bus requests onto its own master and returns
 // when it is done. The engine itself is not here any more — one is arbitrated
@@ -563,7 +570,18 @@ reg        c_tmp, v_tmp;
 // exception: its registers are halfword-mapped, so a word read would answer
 // the low half only and lose the neighbouring register. There the access
 // stays on the addressed halfword.
-wire is_io_region = (ea[31:24] == 8'h04);
+// Carry-select the upper half so the carry from the low half does not
+// ripple through the whole 32-bit address before the bus access.
+wire [15:0] sdt_lo_off = sdt_sub ? ~sdt_off[15:0]  :  sdt_off[15:0];
+wire [15:0] sdt_hi_off = sdt_sub ? ~sdt_off[31:16] : sdt_off[31:16];
+wire [16:0] sdt_sum_lo = {1'b0, sdt_base[15:0]} +
+                         {1'b0, sdt_lo_off} + {16'd0, sdt_sub};
+wire [15:0] sdt_sum_h0 = sdt_base[31:16] + sdt_hi_off;
+wire [15:0] sdt_sum_h1 = sdt_base[31:16] + sdt_hi_off + 16'd1;
+wire [31:0] sdt_sum    = {sdt_sum_lo[16] ? sdt_sum_h1 : sdt_sum_h0,
+                          sdt_sum_lo[15:0]};
+wire [31:0] mem_ea  = sdt_pend ? (sdt_pre ? sdt_sum : sdt_base) : ea;
+wire is_io_region = (mem_ea[31:24] == 8'h04);
 
 // FIQ bank index for r8..r12, clamped so the array access stays in range
 // even when the caller's selector is outside that window
@@ -624,6 +642,7 @@ always @(posedge clk) begin
 		blk_list <= 16'd0;
 		swap_en  <= 1'b0;
 		swap_phase <= 1'b0;
+		sdt_pend <= 1'b0;
 		wb_en    <= 1'b0;
 		pw_en    <= 1'b0;
 		mp_thumb <= 1'b0;
@@ -1286,20 +1305,18 @@ always @(posedge clk) begin
 				// ---- single data transfer ----
 				// single data transfer: bit 25 set means a register offset, clear
 				// means the 12-bit immediate (the opposite of data processing)
-				t32  = insn[25] ? sdt_sh : {20'd0, insn[11:0]};
-				t32b = dp_a_c;
-				t32c = insn[23] ? (t32b + t32) : (t32b - t32);
-				t32d = insn[24] ? t32c : t32b;
-				ea      <= t32d;
+				sdt_base <= dp_a_c;
+				sdt_off  <= insn[25] ? sdt_sh : {20'd0, insn[11:0]};
+				sdt_sub  <= ~insn[23];
+				sdt_pre  <= insn[24];
+				sdt_pend <= 1'b1;
 				wb_en   <= insn[24] ? insn[21] : 1'b1;
 				wb_reg  <= insn[19:16];
-				wb_val  <= t32c;
 				dst     <= insn[15:12];
 				wdata_r <= rd_val;
 				msz     <= insn[22] ? 2'd0 : 2'd2;
 				msigned <= 1'b0;
 				mload   <= insn[20];
-				mrot    <= (!insn[22]) && (t32d[1:0] != 2'b00);
 				state   <= S_MEM;
 
 			end else if (insn[27:26] == 2'b10 && !insn[25]) begin
@@ -1368,24 +1385,30 @@ always @(posedge clk) begin
 		// one bus transaction
 		//--------------------------------------------------------
 		S_MEM: begin
+			if (sdt_pend) begin
+				ea       <= mem_ea;
+				wb_val   <= sdt_sum;
+				mrot     <= (msz == 2'd2) && (mem_ea[1:0] != 2'b00);
+				sdt_pend <= 1'b0;
+			end
 			// A load reads the word-aligned word unless the access is a byte or
 			// halfword on the halfword-mapped I/O block.
 			if (mload && !(is_io_region && msz != 2'd2)) begin
-				bus_addr <= {ea[31:2], 2'b00};
+				bus_addr <= {mem_ea[31:2], 2'b00};
 				bus_be   <= 4'b1111;
 			end else begin
-				bus_addr <= ea;
+				bus_addr <= mem_ea;
 				case (msz)
-				2'd0:    bus_be <= 4'b0001 << ea[1:0];
-				2'd1:    bus_be <= ea[1] ? 4'b1100 : 4'b0011;
+				2'd0:    bus_be <= 4'b0001 << mem_ea[1:0];
+				2'd1:    bus_be <= mem_ea[1] ? 4'b1100 : 4'b0011;
 				default: bus_be <= 4'b1111;
 				endcase
 			end
 			if (msz == 2'd0)
-				bus_wdata <= wdata_r << (8 * ea[1:0]);
+				bus_wdata <= wdata_r << (8 * mem_ea[1:0]);
 			else if (msz == 2'd1)
-				bus_wdata <= ea[1] ? {wdata_r[15:0], 16'h0000}
-				                   : {16'h0000, wdata_r[15:0]};
+				bus_wdata <= mem_ea[1] ? {wdata_r[15:0], 16'h0000}
+				                       : {16'h0000, wdata_r[15:0]};
 			else
 				bus_wdata <= wdata_r;
 			bus_rd <= mload;

@@ -166,7 +166,7 @@ always_comb begin
 	endcase
 end
 
-wire [15:0] pix = in_range ? (use_top ? pix_top : pix_bot) : 16'h0000;
+wire [15:0] pix = use_top ? pix_top : pix_bot;
 
 // 8.8 fixed multiply of each 5-bit channel
 function [4:0] scale555;
@@ -183,6 +183,9 @@ wire [4:0] r5 = scale555(pix[14:10], gain);
 wire [4:0] g5 = scale555(pix[9:5],   gain);
 wire [4:0] b5 = scale555(pix[4:0],   gain);
 
-assign rgb555 = dark ? 16'h0000 : {1'b0, r5, g5, b5}; // BGR555, bit 15 unused
+// Blank outside the screen box and with the lid shut after the multiply:
+// scale555(0, gain) is 0, so this is the same result and keeps in_range and
+// the rotation bits out of the multiplier path.
+assign rgb555 = (dark | ~in_range) ? 16'h0000 : {1'b0, r5, g5, b5}; // BGR555, bit 15 unused
 
 endmodule

@@ -558,6 +558,18 @@ endfunction
 		pw_mode <= cur_m; \
 	end
 
+// The write-enable half alone. pw_val is only read when pw_we is set, so
+// a site that conditionally suppresses the write can capture the value
+// every time and leave the decode compare out of the value mux.
+`define WREG_WE(sel) \
+	begin \
+		pw_en   <= 1'b1; \
+		pw_sel  <= (sel); \
+		pw_we   <= 16'd1 << (sel); \
+		pw_alt  <= 1'b0; \
+		pw_mode <= cur_m; \
+	end
+
 // The Thumb shift/ALU results have the deepest value muxes. They capture
 // into their own register and select at commit, so the write-value mux is
 // split across the deferred-write cycle without changing the write edge.
@@ -1941,12 +1953,10 @@ always @(posedge clk) begin
 					case (insn[9:8])
 					2'b00: begin   // ADD (no flags)
 						t32c = t32b + t32;
-						if (tidx == 5'd15) begin
-							pc <= t32c; state <= S_FETCH;
-						end else begin
-							`WREG_P(tidx, t32c)
-							state <= S_FETCH;
-						end
+						pw_val <= t32c;
+						if (tidx == 5'd15) pc <= t32c;
+						else `WREG_WE(tidx)
+						state <= S_FETCH;
 					end
 					2'b01: begin   // CMP
 						wide = {1'b0, t32b} - {1'b0, t32};
@@ -1955,8 +1965,9 @@ always @(posedge clk) begin
 						state <= S_FETCH;
 					end
 					2'b10: begin   // MOV (no flags)
+						pw_val <= t32;
 						if (tidx == 5'd15) pc <= t32;
-						else               `WREG_P(tidx, t32)
+						else `WREG_WE(tidx)
 						state <= S_FETCH;
 					end
 					default: begin // BX

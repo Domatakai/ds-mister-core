@@ -104,6 +104,12 @@ set_location_assignment FF_X29_Y38_N17 -to "osd:hdmi_osd|de2"
 # against this switch.)
 set_global_assignment -name AUTO_RAM_RECOGNITION ON -entity arm9_cache_data
 set_global_assignment -name AUTO_RAM_RECOGNITION OFF -entity arm9_core
+# The video pipeline's short shift registers stay in LAB flops. Quartus's
+# shift-register replacement made vga_out's din1 chain a M10K shift tap; at
+# seed 4 the fitter placed it far from the OSD shift tap (sm_d1) and the path
+# through the OSD read mux missed pll_hdmi by 0.165 ns. Off for vga_out
+# alone keeps that chain in logic; the other shift taps keep their block RAM.
+set_global_assignment -name AUTO_SHIFT_REGISTER_RECOGNITION OFF -entity vga_out
 #set_global_assignment -name VERILOG_MACRO "MISTER_FB=1"
 #set_global_assignment -name VERILOG_MACRO "MISTER_DEBUG_NOHDMI=1"
 # build_id.v is generated (and gitignored), so a clean checkout has no

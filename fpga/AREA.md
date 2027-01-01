@@ -8608,7 +8608,7 @@ processors, retiming, P and D on). The rows `nds-rtc-s4` and
 
 | fit | LABs | ALMs | regs | `emu` setup | TNS | hold | worst hold | `pll_hdmi` | rbf |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| both bank writes captured | 4,147 | 37,602 | 37,058 | +0.152 | 0.000 | +0.248 | +0.248 | +0.436 | 4,019,448 |
+| nds-rtc-s4 | 4,147 | 37,602 | 37,058 | +0.152 | 0.000 | +0.248 | +0.248 | +0.436 | 4,019,448 |
 | nds-rtc-s2 | 4,143 | 37,651 | 37,070 | +0.072 | 0.000 | +0.251 | +0.251 | +0.299 | 4,049,216 |
 
 Seed 4 uses 4,147 of 4,191 LABs (44 free), 37,602 ALMs, 37,058
@@ -8652,3 +8652,73 @@ to `ascal:ascal|o_vacpt_gt`, with 0 failing endpoints in 100 paths;
 skew is -0.070 ns and data 6.026 ns at seed 4, -0.044 ns and 6.189 ns
 at seed 2. The label `both bank writes captured` moves from the
 split-luminance seed 4 row to this RTC audit seed 4 row.
+
+### Cache maintenance and ARM9 write timing closure (2026-12-31)
+
+The timing-closure tree (fingerprint `3874ead52685`) closes both seeds on
+every clock. The ARM9 now captures `pw_val` unconditionally in the Thumb
+high-register ADD and MOV branches and gates only the write enable
+through the new `WREG_WE(sel)` macro, which removes the `tidx == 15`
+compare from the `pw_val` value mux. The ARM7 splits the SDT address,
+and the screen composer applies blanking after brightness. `NDS.qsf`
+turns automatic shift-register recognition off for `vga_out`, so the
+fitter no longer builds the shift-tap chain that missed `pll_hdmi` at
+seed 4. `NDS.sdc` marks the path from `emu:emu|arm9_core:arm9|i_mnt_q`
+to `emu:emu|arm9_core:arm9|bus_rd` as a false path: when `i_mnt_q` is
+set it forces fetch_go low, so the fetch term of `bus_rd` is zero. A
+fit of the same RTL without that false path missed `emu` at seed 4 by
+-0.063 ns on that path and was not recorded.
+
+Both fits ran from fresh scratch copies `nds-emu-rtc15-s4` and
+`nds-emu-rtc15-s2` (SEED 4 and SEED 2, TDS off, effort 8.0, `ALL`
+processors, retiming, P and D on). The rows `nds-rtc2-s4` and
+`nds-rtc2-s2` are in `fits.csv`.
+
+| fit | LABs | ALMs | regs | `emu` setup | TNS | hold | worst hold | `pll_hdmi` | rbf |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| both bank writes captured | 4,146 | 37,514 | 37,427 | +0.292 | 0.000 | +0.249 | +0.186 | +0.399 | 4,065,808 |
+| nds-rtc2-s2 | 4,138 | 37,453 | 37,503 | +0.385 | 0.000 | +0.243 | +0.243 | +0.454 | 4,056,752 |
+
+Seed 4 uses 4,146 of 4,191 LABs (45 free), 37,514 ALMs, 37,427
+registers and a 4,065,808-byte rbf, in 43:39. Seed 2 uses 4,138 LABs
+(53 free), 37,453 ALMs, 37,503 registers and a 4,056,752-byte rbf, in
+45:22. Both keep 378 RAM blocks, 59 DSP blocks and 2,890,514 block
+memory bits.
+
+Setup slack per clock, in ns:
+
+| clock | timing closure, seed 4 | timing closure, seed 2 |
+|---|---:|---:|
+| `emu` | +0.292 | +0.385 |
+| `pll_hdmi` | +0.399 | +0.454 |
+| `h2f_user0_clk` | +3.352 | +3.991 |
+| `FPGA_CLK1_50` | +7.885 | +7.179 |
+| `FPGA_CLK2_50` | +10.358 | +11.149 |
+| `pll_audio` | +14.538 | +14.940 |
+| `FPGA_CLK3_50` | +18.798 | +18.821 |
+
+Hold slack per clock, in ns:
+
+| clock | timing closure, seed 4 | timing closure, seed 2 |
+|---|---:|---:|
+| `emu` | +0.249 | +0.243 |
+| `pll_hdmi` | +0.186 | +0.248 |
+| `pll_audio` | +0.269 | +0.284 |
+| `FPGA_CLK1_50` | +0.348 | +0.294 |
+| `FPGA_CLK2_50` | +0.359 | +0.357 |
+| `h2f_user0_clk` | +0.313 | +0.344 |
+| `FPGA_CLK3_50` | +0.439 | +0.350 |
+
+Both seeds close every clock: `emu` at +0.292 and +0.385 ns and
+`pll_hdmi` at +0.399 and +0.454 ns, so the pair is green on setup as
+well as hold. Hold passes at all clocks; the worst hold is +0.186 ns on
+`pll_hdmi` at seed 4 and +0.243 ns on `emu` at seed 2. Against the RTC
+audit tree `2f90f73dbecc` (4,147 and 4,143 LABs at seeds 4 and 2), seed
+4 drops 1 LAB and 88 ALMs, seed 2 drops 5 LABs and 198 ALMs. The worst
+`pll_hdmi` path at seed 4 runs from `ascal:ascal|o_vsv[0]` to
+`ascal:ascal|o_vacpt_gt`, with 0 failing endpoints in 100 paths; skew
+is -0.501 ns and data 5.632 ns. At seed 2 it runs from
+`ascal:ascal|o_hpixq[2][1].b[0]` to `ascal:ascal|o_poly_lum[0]`, with 0
+failing endpoints in 100 paths; skew is -0.195 ns and data 5.883 ns.
+The label `both bank writes captured` moves from the RTC audit seed 4
+row to this timing-closure seed 4 row.
