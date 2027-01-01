@@ -15,7 +15,7 @@ derive_clock_uncertainty
 # low, so its paths into the tag module's sequential logic are state-exclusive.
 # The real probe path from the same sum to the core's d_serve/d_way decisions
 # stays constrained.
-set_false_path -from [get_cells {emu:emu|arm9_core:arm9|sdt_base* emu:emu|arm9_core:arm9|sdt_off*}] \
+set_false_path -from [get_cells {emu:emu|arm9_core:arm9|sdt_base* emu:emu|arm9_core:arm9|sdt_off* emu:emu|arm9_core:arm9|sdt_sub* emu:emu|arm9_core:arm9|sdt_pre* emu:emu|arm9_core:arm9|sdt_pend*}] \
                -to [get_registers {emu:emu|arm9_core:arm9|arm9_cache_tag:d_cache_tag|*}]
 
 # The instruction-cache maintenance pulse (i_mnt_q) feeds the tag read address

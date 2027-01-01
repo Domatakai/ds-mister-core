@@ -8676,7 +8676,7 @@ processors, retiming, P and D on). The rows `nds-rtc2-s4` and
 
 | fit | LABs | ALMs | regs | `emu` setup | TNS | hold | worst hold | `pll_hdmi` | rbf |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| both bank writes captured | 4,146 | 37,514 | 37,427 | +0.292 | 0.000 | +0.249 | +0.186 | +0.399 | 4,065,808 |
+| nds-rtc2-s4 | 4,146 | 37,514 | 37,427 | +0.292 | 0.000 | +0.249 | +0.186 | +0.399 | 4,065,808 |
 | nds-rtc2-s2 | 4,138 | 37,453 | 37,503 | +0.385 | 0.000 | +0.243 | +0.243 | +0.454 | 4,056,752 |
 
 Seed 4 uses 4,146 of 4,191 LABs (45 free), 37,514 ALMs, 37,427
@@ -8722,3 +8722,78 @@ is -0.501 ns and data 5.632 ns. At seed 2 it runs from
 failing endpoints in 100 paths; skew is -0.195 ns and data 5.883 ns.
 The label `both bank writes captured` moves from the RTC audit seed 4
 row to this timing-closure seed 4 row.
+
+### ascal output and accumulator timing closure (2027-01-01)
+
+The timing-closure tree (fingerprint `b77ee3b33dbf`) fixes the seed 4
+`pll_hdmi` failure on the ascal path from `o_acpt4[0]` to
+`o_hpixs.b[2]`. The delayed natural `o_acpt4` counter is replaced by a
+registered predecoded flag vector `o_acpt4_sel(7 downto 0)` built from
+`acpt_flags(o_acpt3)` with `preserve` and `dont_retime` attributes.
+`shift_opack` takes those registered flags and keeps the exact conditions
+for every format and `N_DW` width. The first fit of that change made seed
+2 miss `pll_hdmi` by -0.165 ns on the path from `o_vacc_next[12]` to
+`o_vacpt_gt`. `vacpt_v` is removed and the compare uses the flops
+directly: the pre2 compare is `1` against `ivsize_v`; `vcarry` compares
+`o_vacpt /= 4095` and `o_vacpt >= ivsize_v`; equality uses
+`o_vacpt = (ivsize_v + 4095) MOD 4096`; the default compare uses
+`o_vacpt >/= ivsize_v`.
+
+A GHDL trace check compares the old and new ascal output. It covers a
+full frame at 16bpp (startup, plain and downscale, 11,200 ticks each)
+and 24bpp, 32bpp, 16bpp 1555 and 8bpp palette cases (2,000 ticks each).
+Every sample in every case matches; the differing count is 0.
+
+Both fits ran from fresh scratch copies `nds-vacfix-s4` and
+`nds-vacfix-s2` (SEED 4 and SEED 2, TDS off, effort 8.0, `ALL`
+processors, retiming, P and D on). The rows `nds-vacfix-s4` and
+`nds-vacfix-s2` are in `fits.csv`.
+
+| fit | LABs | ALMs | regs | `emu` setup | TNS | hold | worst hold | `pll_hdmi` | rbf |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| both bank writes captured | 4,130 | 37,459 | 37,445 | +0.504 | 0.000 | +0.253 | +0.253 | +0.418 | 4,060,828 |
+| nds-vacfix-s2 | 4,136 | 37,487 | 37,320 | +0.734 | 0.000 | +0.246 | +0.199 | +0.751 | 4,049,308 |
+
+Seed 4 uses 4,130 of 4,191 LABs (61 free), 37,459 ALMs, 37,445
+registers and a 4,060,828-byte rbf, in 59:28. Seed 2 uses 4,136 LABs
+(55 free), 37,487 ALMs, 37,320 registers and a 4,049,308-byte rbf, in
+57:53. Both keep 378 RAM blocks, 59 DSP blocks and 2,890,514 block
+memory bits.
+
+Setup slack per clock, in ns:
+
+| clock | timing closure, seed 4 | timing closure, seed 2 |
+|---|---:|---:|
+| `emu` | +0.504 | +0.734 |
+| `pll_hdmi` | +0.418 | +0.751 |
+| `h2f_user0_clk` | +3.874 | +3.563 |
+| `FPGA_CLK1_50` | +7.064 | +7.639 |
+| `FPGA_CLK2_50` | +9.426 | +11.700 |
+| `pll_audio` | +15.378 | +13.961 |
+| `FPGA_CLK3_50` | +18.807 | +18.093 |
+
+Hold slack per clock, in ns:
+
+| clock | timing closure, seed 4 | timing closure, seed 2 |
+|---|---:|---:|
+| `emu` | +0.253 | +0.246 |
+| `pll_hdmi` | +0.263 | +0.199 |
+| `pll_audio` | +0.276 | +0.282 |
+| `FPGA_CLK1_50` | +0.280 | +0.274 |
+| `FPGA_CLK2_50` | +0.389 | +0.347 |
+| `h2f_user0_clk` | +0.414 | +0.316 |
+| `FPGA_CLK3_50` | +0.461 | +0.464 |
+
+Both seeds close every clock: `emu` at +0.504 and +0.734 ns and
+`pll_hdmi` at +0.418 and +0.751 ns, so the pair is green on setup as
+well as hold. Hold passes at all clocks; the worst hold is +0.253 ns on
+`emu` at seed 4 and +0.199 ns on `pll_hdmi` at seed 2. Against the
+previous timing-closure tree `3874ead52685` (4,146 and 4,138 LABs at
+seeds 4 and 2), seed 4 drops 16 LABs and 55 ALMs, seed 2 drops 2 LABs
+and adds 34 ALMs. The worst `pll_hdmi` path at seed 4 runs from
+`ascal:ascal|o_vpix_inner[0].r[1]` to `ascal:ascal|o_v_lum_q[4]`, with 0
+failing endpoints in 100 paths; skew is -0.486 ns and data 5.628 ns. At
+seed 2 it runs from `ascal:ascal|o_hacc[0]` to `ascal:ascal|o_div[0][20]`,
+with 0 failing endpoints in 100 paths; skew is -0.136 ns and data
+5.645 ns. The label `both bank writes captured` moves from the previous
+timing-closure seed 4 row to this seed 4 row.

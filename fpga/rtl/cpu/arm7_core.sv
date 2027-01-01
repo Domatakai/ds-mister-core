@@ -268,7 +268,10 @@ function [5:0] popcnt16 (input [15:0] v);
 endfunction
 
 wire [31:0] cpsr_w = {n, z, c, v, 20'd0, i, f, t, mode};
-wire  [2:0] cur_m  = midx(mode);
+// The current-mode index is kept in its own flop, like the ARM9 core: the
+// decode of mode must not sit in front of the SPSR/bank read and write mux.
+reg  [2:0] cur_m_q = 3'd0;
+wire [2:0] cur_m  = cur_m_q;
 
 //------------------------------------------------------------------
 // Operand 2 and the barrel shifter (ARM data processing, and the register
@@ -630,6 +633,7 @@ always @(posedge clk) begin
 		n <= 1'b0; z <= 1'b0; c <= 1'b0; v <= 1'b0;
 		i <= 1'b1; f <= 1'b1; t <= 1'b0;
 		mode     <= 5'h13;               // SVC
+		cur_m_q  <= 3'd3;
 		regs[13] <= boot_sp;
 		regs[14] <= 32'd0;
 		r13_b[3] <= boot_sp;
@@ -673,6 +677,7 @@ always @(posedge clk) begin
 				r14_b[1]  <= pc;
 				regs[14]  <= pc;
 				mode      <= 5'h11;
+				cur_m_q   <= 3'd1;
 				f <= 1'b1; i <= 1'b1;
 				pc <= 32'h0000_001C;
 			end else if (irq_s && !i) begin
@@ -680,6 +685,7 @@ always @(posedge clk) begin
 				r14_b[2]  <= pc;
 				regs[14]  <= pc;
 				mode      <= 5'h12;
+				cur_m_q   <= 3'd2;
 				i <= 1'b1;
 				pc <= 32'h0000_0018;
 			end else if (halt) begin
@@ -751,6 +757,7 @@ always @(posedge clk) begin
 					i <= spsr_svc[7];  f <= spsr_svc[6];
 					t <= spsr_svc[5];
 					mode     <= spsr_svc[4:0];
+					cur_m_q  <= midx(spsr_svc[4:0]);
 					regs[13] <= r13_b[midx(spsr_svc[4:0])];
 					regs[14] <= lr_rd(midx(spsr_svc[4:0]));
 					if (midx(spsr_svc[4:0]) == 3'd1) begin
@@ -1120,6 +1127,7 @@ always @(posedge clk) begin
 					r14_b[3] <= pc;
 					regs[14] <= pc;
 					mode     <= 5'h13;
+					cur_m_q  <= 3'd3;
 					i        <= 1'b1;
 					hle_num  <= insn[7:0];
 					hle_go   <= 1'b1;
@@ -1266,6 +1274,7 @@ always @(posedge clk) begin
 								t <= t32[5];
 								if (cpsr_mode_ok(t32[4:0]) && t32[4:0] != mode) begin
 									mode     <= t32[4:0];
+									cur_m_q  <= midx(t32[4:0]);
 									regs[13] <= r13_b[midx(t32[4:0])];
 									regs[14] <= lr_rd(midx(t32[4:0]));
 									if (midx(t32[4:0]) == 3'd1) begin
@@ -1364,6 +1373,7 @@ always @(posedge clk) begin
 					r14_b[3] <= pc;
 					regs[14] <= pc;
 					mode     <= 5'h13;
+					cur_m_q  <= 3'd3;
 					i        <= 1'b1;
 					hle_num  <= insn[23:16];
 					hle_go   <= 1'b1;
@@ -1374,6 +1384,7 @@ always @(posedge clk) begin
 					r14_b[5] <= pc;
 					regs[14] <= pc;
 					mode     <= 5'h1B;
+					cur_m_q  <= 3'd5;
 					i        <= 1'b1;
 					pc       <= 32'h0000_0004;
 					state    <= S_FETCH;
@@ -1577,6 +1588,7 @@ always @(posedge clk) begin
 					f <= t32b[6];
 					t <= t32b[5];
 					mode     <= t32b[4:0];
+					cur_m_q  <= midx(t32b[4:0]);
 					regs[13] <= r13_b[midx(t32b[4:0])];
 					regs[14] <= lr_rd(midx(t32b[4:0]));
 					if (midx(t32b[4:0]) == 3'd1) begin

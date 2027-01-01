@@ -1393,12 +1393,12 @@ the fit, so the rule is:
   the check; a tree whose second seed is red passes with the exception
   printed, so the state of the release is on every run rather than in memory.
 
-The current tree (`3874ead52685`, the cache maintenance and ARM9 write
-timing closure) is
-green at both seeds on every clock: seed 4 reads `pll_hdmi` +0.399 and
-`emu` +0.292, seed 2 reads `pll_hdmi` +0.454 and `emu` +0.385, with 45
-and 53 free LABs (4,146 and 4,138 of 4,191; AREA.md, *Cache maintenance
-and ARM9 write timing closure*). It
+The current tree (`b77ee3b33dbf`, the ascal output and accumulator timing
+closure) is
+green at both seeds on every clock: seed 4 reads `pll_hdmi` +0.418 and
+`emu` +0.504, seed 2 reads `pll_hdmi` +0.751 and `emu` +0.734, with 61
+and 55 free LABs (4,130 and 4,136 of 4,191; AREA.md, *ascal output and
+accumulator timing closure*). It
 keeps the strict6f change that sets the NDS scaler to `OHRES(2048)`, so
 the output width
 cap is 2048 columns (was 2304); the ascal stage check drives ascal

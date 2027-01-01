@@ -335,6 +335,8 @@ ARCHITECTURE rtl OF ascal IS
 	TYPE arr_pix IS ARRAY (natural RANGE <>) OF type_pix;
 	TYPE arr_pixq IS ARRAY(natural RANGE <>) OF arr_pix(0 TO 3);
 	ATTRIBUTE ramstyle : string;
+	ATTRIBUTE preserve : boolean;
+	ATTRIBUTE dont_retime : boolean;
 
 	SUBTYPE uint12 IS natural RANGE 0 TO 4095;
 	SUBTYPE uint13 IS natural RANGE 0 TO 8191;
@@ -530,7 +532,13 @@ ARCHITECTURE rtl OF ascal IS
 	SIGNAL o_readlev,o_copylev : natural RANGE 0 TO 2;
 	SIGNAL o_hburst,o_hbcpt : natural RANGE 0 TO 31;
 	SIGNAL o_fload : natural RANGE 0 TO 3;
-	SIGNAL o_acpt,o_acpt1,o_acpt2,o_acpt3,o_acpt4 : natural RANGE 0 TO 15; -- Alternance pixels FIFO
+	SIGNAL o_acpt,o_acpt1,o_acpt2,o_acpt3 : natural RANGE 0 TO 15; -- Alternance pixels FIFO
+	-- Predecoded form of the delayed pixel position (flags for acpt=0, 5,
+	-- 10, mod 8 and mod 4/2 boundaries), registered with the same latency as
+	-- the old o_acpt4 counter. This keeps the decode out of the shift mux.
+	SIGNAL o_acpt4_sel : std_logic_vector(7 DOWNTO 0) := x"33";
+	ATTRIBUTE preserve OF o_acpt4_sel : SIGNAL IS true;
+	ATTRIBUTE dont_retime OF o_acpt4_sel : SIGNAL IS true;
 	SIGNAL o_dshi : natural RANGE 0 TO 3;
 	SIGNAL o_first,o_last,o_last1,o_last2 : std_logic;
 	SIGNAL o_lastt1,o_lastt2,o_lastt3,o_lastt4 : std_logic;
@@ -631,7 +639,21 @@ ARCHITECTURE rtl OF ascal IS
 		END CASE;
 	END FUNCTION;
 
-	FUNCTION shift_opack(acpt   : natural RANGE 0 TO 15;
+	FUNCTION acpt_flags (acpt : natural RANGE 0 TO 15) RETURN std_logic_vector IS
+		VARIABLE f : std_logic_vector(7 DOWNTO 0) := (OTHERS => '0');
+	BEGIN
+		IF acpt=0 THEN f(0):='1'; END IF;
+		IF (acpt MOD 8)=0 THEN f(1):='1'; END IF;
+		IF (acpt MOD 8)=2 THEN f(2):='1'; END IF;
+		IF (acpt MOD 8)=5 THEN f(3):='1'; END IF;
+		IF (acpt MOD 4)=0 THEN f(4):='1'; END IF;
+		IF (acpt MOD 2)=0 THEN f(5):='1'; END IF;
+		IF acpt=5 THEN f(6):='1'; END IF;
+		IF acpt=10 THEN f(7):='1'; END IF;
+		RETURN f;
+	END FUNCTION;
+
+	FUNCTION shift_opack(sel    : std_logic_vector(7 DOWNTO 0);
 								shift  : unsigned(0 TO N_DW+15);
 								dr     : unsigned(N_DW-1 DOWNTO 0);
 								format : unsigned(5 DOWNTO 0)) RETURN unsigned IS
@@ -639,14 +661,14 @@ ARCHITECTURE rtl OF ascal IS
 	BEGIN
 		CASE format(2 DOWNTO 0) IS
 			WHEN "011" => -- 8bpp
-				IF (N_DW=128 AND acpt=0) OR (N_DW=64 AND (acpt MOD 8)=0) THEN
+				IF (N_DW=128 AND sel(0)='1') OR (N_DW=64 AND sel(1)='1') THEN
 					shift_v:=dr & dr(15 DOWNTO 0);
 				ELSE
 					shift_v:=shift(8 TO N_DW+15) & dr(7 DOWNTO 0);
 				END IF;
 
 			WHEN "100" => -- 16bpp
-				IF (N_DW=128 AND (acpt MOD 8)=0) OR (N_DW=64 AND (acpt MOD 4)=0) THEN
+				IF (N_DW=128 AND sel(1)='1') OR (N_DW=64 AND sel(4)='1') THEN
 					shift_v:=dr & dr(15 DOWNTO 0);
 				ELSE
 					shift_v:=shift(16 TO N_DW+15) & dr(15 DOWNTO 0);
@@ -654,28 +676,28 @@ ARCHITECTURE rtl OF ascal IS
 
 			WHEN "101" => -- 24bpp
 				IF N_DW=128 THEN
-					IF acpt=0 THEN
+					IF sel(0)='1' THEN
 						shift_v:=dr & dr(15 DOWNTO 0);
-					ELSIF acpt=5 THEN
+					ELSIF sel(6)='1' THEN
 						shift_v:=shift(24 TO 31) & dr & dr(7 DOWNTO 0);
-					ELSIF acpt=10 THEN
+					ELSIF sel(7)='1' THEN
 						shift_v:=shift(24 TO 39) & dr;
 					ELSE
 						shift_v:=shift(24 TO N_DW+15) & dr(23 DOWNTO 0);
 					END IF;
 				ELSE -- N_DW=64
-					IF (acpt MOD 8)=0 THEN
+					IF sel(1)='1' THEN
 						shift_v:=dr & dr(15 DOWNTO 0);
-					ELSIF (acpt MOD 8)=2 THEN
+					ELSIF sel(2)='1' THEN
 						shift_v:=shift(24 TO 39) & dr;
-					ELSIF (acpt MOD 8)=5 THEN
+					ELSIF sel(3)='1' THEN
 						shift_v:=shift(24 TO 31) & dr & dr(7 DOWNTO 0);
 					ELSE
 						shift_v:=shift(24 TO N_DW+15) & dr(23 DOWNTO 0);
 					END IF;
 				END IF;
 			WHEN OTHERS => -- 32bpp
-				IF (N_DW=128 AND (acpt MOD 4)=0) OR (N_DW=64 AND (acpt MOD 2)=0) THEN
+				IF (N_DW=128 AND sel(4)='1') OR (N_DW=64 AND sel(5)='1') THEN
 					shift_v:=dr & dr(15 DOWNTO 0);
 				ELSE
 					shift_v:=shift(32 TO N_DW+15) & dr(31 DOWNTO 0);
@@ -1917,7 +1939,6 @@ BEGIN
 		VARIABLE hcarry_v,vcarry_v : boolean;
 		VARIABLE dif_v : natural RANGE 0 TO 8*OHRESH-1;
 		VARIABLE off_v : natural RANGE 0 TO 15;
-		VARIABLE vacpt_v : unsigned(11 DOWNTO 0);
 		VARIABLE ivsize_v : uint12;
 	BEGIN
 		IF o_reset_na='0' THEN
@@ -1937,7 +1958,6 @@ BEGIN
 			o_vtotal_m1<=0;
 
 		ELSIF rising_edge(o_clk) THEN
-			vacpt_v := o_vacpt;
 			ivsize_v := o_ivsize;
 			------------------------------------------------------
 			o_mode   <=mode; -- <ASYNC> ?
@@ -2001,7 +2021,7 @@ BEGIN
 				o_obuf1<=buf_next(o_obuf1,o_ibuf1,o_freeze);
 				o_bufup1<='0';
 				o_ihsize<=i_hrsize; -- <ASYNC>
-				o_ivsize<=i_vrsize; ivsize_v:=i_vrsize; -- <ASYNC>
+				o_ivsize<=i_vrsize; -- <ASYNC>
 				o_hdown<=i_hdown; -- <ASYNC>
 				o_vdown<=i_vdown; -- <ASYNC>
 
@@ -2043,7 +2063,7 @@ BEGIN
 			-- Framebuffer mode.
 			IF o_fb_ena='1' THEN
 				o_ihsize<=o_fb_hsize;
-				o_ivsize<=o_fb_vsize; ivsize_v:=o_fb_vsize;
+				o_ivsize<=o_fb_vsize;
 				o_format<=o_fb_format;
 				o_hdown<='0';
 				o_vdown<='0';
@@ -2148,13 +2168,13 @@ BEGIN
 					IF o_pre2_vmin='1' THEN
 						o_vacc     <=o_vacc_ini;
 						o_vacc_next<=o_vacc_ini + 2*o_ivsize;
-						o_vacpt <=x"001"; vacpt_v:=x"001";
+						o_vacpt <=x"001";
 						o_vacptl<="01";
 						vcarry_v:=false;
 					END IF;
 
 					IF vcarry_v THEN
-						o_vacpt<=o_vacpt+1; vacpt_v:=o_vacpt+1;
+						o_vacpt<=o_vacpt+1;
 					END IF;
 					IF vcarry_v AND o_prim THEN
 						o_vacptl<=o_vacptl+1;
@@ -2340,7 +2360,8 @@ BEGIN
 					END IF;
 			END CASE;
 
-			o_acpt1<=o_acpt; o_acpt2<=o_acpt1; o_acpt3<=o_acpt2; o_acpt4<=o_acpt3;
+			o_acpt1<=o_acpt; o_acpt2<=o_acpt1; o_acpt3<=o_acpt2;
+			o_acpt4_sel<=acpt_flags(o_acpt3);
 			o_ad1<=o_ad; o_ad2<=o_ad1; o_ad3<=o_ad2;
 			o_sh1<=o_sh; o_sh2<=o_sh1; o_sh3<=o_sh2; o_sh4<=o_sh3;
 			o_lastt1<=o_last;   o_lastt2<=o_lastt1;
@@ -2348,7 +2369,7 @@ BEGIN
 
 			------------------------------------------------------
 			IF o_sh3='1' THEN
-				shift_v:=shift_opack(o_acpt4,o_shift,o_dr,o_format);
+				shift_v:=shift_opack(o_acpt4_sel,o_shift,o_dr,o_format);
 				o_shift<=shift_v;
 				o_hpixs<=shift_opix(shift_v,o_format);
 			END IF;
@@ -2437,8 +2458,21 @@ BEGIN
 			o_hsp<='0';
 			END IF;
 
-			o_vacpt_gt<=to_std_logic(vacpt_v>to_unsigned(ivsize_v,12));
-			o_vacpt_eq<=to_std_logic(vacpt_v=to_unsigned(ivsize_v,12));
+			-- Compare the next line count against the input size directly from
+			-- the flops, so the vcarry adder and the +1 incrementer are not in
+			-- front of the 12-bit comparator. For vcarry the next count is
+			-- (o_vacpt+1) MOD 4096, which is > ivsize iff o_vacpt >= ivsize and
+			-- o_vacpt is not 4095, and = ivsize iff o_vacpt = ivsize-1 (mod 4096).
+			IF o_state=sHSYNC AND o_pre2_vmin='1' THEN
+				o_vacpt_gt<=to_std_logic(1>ivsize_v);
+				o_vacpt_eq<=to_std_logic(1=ivsize_v);
+			ELSIF o_state=sHSYNC AND vcarry_v THEN
+				o_vacpt_gt<=to_std_logic(o_vacpt/=4095 AND o_vacpt>=to_unsigned(ivsize_v,12));
+				o_vacpt_eq<=to_std_logic(to_integer(o_vacpt)=((ivsize_v+4095) MOD 4096));
+			ELSE
+				o_vacpt_gt<=to_std_logic(o_vacpt>to_unsigned(ivsize_v,12));
+				o_vacpt_eq<=to_std_logic(o_vacpt=to_unsigned(ivsize_v,12));
+			END IF;
 			------------------------------------------------------
 		END IF;
 	END PROCESS Scalaire;
@@ -2541,7 +2575,7 @@ BEGIN
 			END IF;
 		END PROCESS;
 
-		pal_idx <= shift_opack(o_acpt4,o_shift,o_dr,o_format)(0 TO 7);
+		pal_idx <= shift_opack(o_acpt4_sel,o_shift,o_dr,o_format)(0 TO 7);
 		pal_idx_lsb <= pal_idx(0) WHEN rising_edge(o_clk);
 		o_fb_pal_dr_x2 <= pal1_mem(to_integer(pal_idx(7 DOWNTO 1))) WHEN rising_edge(o_clk);
 	END GENERATE GenPal1;
