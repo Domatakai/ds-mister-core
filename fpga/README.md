@@ -1956,12 +1956,12 @@ about an hour: 01:02:48 of flow time in the 2026-11-09 rebuild AREA.md
 records, 01:14:57 in the release run through `build.bat`, on 5:39:59
 and 3:52:27 of CPU (`NUM_PARALLEL_PROCESSORS ALL` is set). A
 build with the ten macros above and `PLACEMENT_EFFORT_MULTIPLIER 8.0` at
-seed 4, the seed `NDS.qsf` holds, fits: the last full compile of this
-tree reports **4,147 of 4,191 LABs**, 37,602 ALMs, `emu` setup +0.152,
-hold +0.248 (worst hold +0.248) and a 4,019,448-byte `NDS.rbf`, with no
-fitter or assembler error; `pll_hdmi` closes at +0.436 ns. The seed 2
-confirmation uses 4,143 LABs, 37,651 ALMs, `emu` setup +0.072 and
-closes `pll_hdmi` at +0.299 ns. The
+seed 4, the seed `NDS.qsf` holds, fits: the current tree `b77ee3b33dbf`
+reports **4,130 of 4,191 LABs**, 37,459 ALMs, `emu` setup +0.504,
+hold +0.253 (worst hold +0.253) and a 4,060,828-byte `NDS.rbf`, with no
+fitter or assembler error; `pll_hdmi` closes at +0.418 ns. The seed 2
+confirmation uses 4,136 LABs, 37,487 ALMs, `emu` setup +0.734, a
+4,049,308-byte `NDS.rbf` and closes `pll_hdmi` at +0.751 ns. The
 2026-11-09 release run of the
 same settings recorded 4,138 LABs, a 3,783,032-byte `NDS.rbf`, 18 fitter
 warnings,
@@ -2182,12 +2182,12 @@ boots without them). Once both images are complete the core resets into
 the BIOS vectors and bypasses the SWI HLE bank; the 256 KB firmware image
 (F5) lives in spare DDR3 and the SPI flash serves it across
 `00000h..3FFFFh`, with writes remaining volatile. The BIOS ROM block costs
-32 M10K blocks (262,144 block memory bits). With the firmware storage
-block the fit uses 4,147 of 4,191 LABs at seed 4 and 4,143 at seed 2:
-37,602 ALMs, 37,058 registers and a 4,019,448-byte `NDS.rbf` at seed
-4, and 37,651 ALMs, 37,070 registers and 4,049,216 bytes at seed 2.
-Both seeds close every clock: `pll_hdmi` +0.436 ns at seed 4 and +0.299
-ns at seed 2, `emu` +0.152 and +0.072; `AREA.md` records the tree and
+32 M10K blocks (262,144 block memory bits). The current tree
+`b77ee3b33dbf` uses 4,130 of 4,191 LABs at seed 4 and 4,136 at seed 2:
+37,459 ALMs, 37,445 registers and a 4,060,828-byte `NDS.rbf` at seed
+4, and 37,487 ALMs, 37,320 registers and 4,049,308 bytes at seed 2.
+Both seeds close every clock: `pll_hdmi` +0.418 ns at seed 4 and +0.751
+ns at seed 2, `emu` +0.504 and +0.734; `AREA.md` records the tree and
 the margins.
 Real-BIOS boot is not hardware-validated yet.
 With a USB-Blaster attached, `jtag.cdf` (generated at compile time) can
@@ -2196,17 +2196,20 @@ an SD round-trip.
 
 ### First hardware bring-up — what "working" looks like today
 
-The skeleton compiles to a stable, testable system. Both CPUs are real
-cores now (they execute from the cart header's entry points), but games
-still cannot boot: nothing yet supplies the state a BIOS leaves behind —
-the vector tables, the RAM setup, the firmware handshake the two CPUs do
-before a game's own code runs — so what a loaded game does is undefined.
-On first boot you should see:
+The tree compiles and fits at both seeds, but nothing in it has run on a
+board yet. In simulation an HLE boot supplies the state a BIOS leaves
+behind (the vector tables, the RAM setup and the firmware handshake), so
+a ROM can start without BIOS images; with both BIOS images and firmware
+loaded, the CPUs start from the real reset vectors and bypass the HLE
+bank. Whether either path starts a game on the board is what these checks
+have to show. What a loaded game draws also depends on how much of its
+2D and 3D paths is built; see **Status** above for what is in and what is
+missing. On first boot you should see:
 
 | Check | Expected |
 |---|---|
 | HDMI output | stable dual-screen frame at the selected refresh (59.82 native default), no flicker/desync |
-| Screens | engine A/B boot test patterns, correctly placed by layout/rotation/swap |
+| Screens | both screens placed by layout/rotation/swap; a loaded game draws with the 2D and 3D paths that are built |
 | OSD menu | every row listed under **OSD menu** below opens and changes video/audio live |
 | Lid close | hold L2+R2 with **Touch & Pad → Lid close → L2+R2**: both screens go black while it is held and the picture returns on release (with a real BIOS the firmware sees the hinge shut on `EXTKEYIN` bit 7 and can sleep) |
 | Language | set **Firmware → Language** and reload the game: a title that reads the firmware settings comes up in that language — the row rewrites the settings block the SPI flash serves |

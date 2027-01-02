@@ -17,12 +17,12 @@ absent. In simulation `tb_bios_boot` checks the top-level reset vectors
 and the HLE bypass, `tb_spi` checks the firmware storage against a DDR3
 model, and `tb_ddr_arb` checks the firmware requester. The BIOS ROM maps
 to 32 M10K blocks (262,144 block memory bits). With the firmware flash
-block the current fitted tree (`93c8bed0e803`) uses 4,183 of 4,191 LABs
-at seed 4 (39,908 ALMs, 37,100 registers, 4,105,804-byte rbf, `emu`
-setup -5.359 ns, `pll_hdmi` +0.202 ns) and 4,187 LABs at seed 2 (39,982
-ALMs, 37,173 registers, 4,126,040 bytes, `emu` setup -5.602 ns,
-`pll_hdmi` +0.128 ns). `AREA.md` and `reports/fits.csv` record the rows
-`nds-map-s4` and `nds-map-s2`.
+block the current fitted tree (`b77ee3b33dbf`) uses 4,130 of 4,191 LABs
+at seed 4 (61 free; 37,459 ALMs, 37,445 registers, 4,060,828-byte rbf,
+`emu` setup +0.504 ns, `pll_hdmi` +0.418 ns) and 4,136 LABs at seed 2
+(55 free; 37,487 ALMs, 37,320 registers, 4,049,308 bytes, `emu` setup
++0.734 ns, `pll_hdmi` +0.751 ns). `AREA.md` and `reports/fits.csv` record
+the rows `nds-vacfix-s4` and `nds-vacfix-s2`.
 
 ## Implemented so far (Phases 1-5)
 
@@ -70,11 +70,12 @@ ALMs, 37,173 registers, 4,126,040 bytes, `emu` setup -5.602 ns,
   new wiring.
 - Area: `bios_rom` uses 32 M10K blocks (four 4096 x 16 arrays, 8 M10K
   each), 19 ALUTs and 2 flag registers. Against the DMA fix tree
-  `7d0b9b9db743`, mapping adds 262,144 block memory bits, 65 ALUTs and 8
-  registers; the seed 4 fit adds 32 RAM blocks, 5 LABs and 139 ALMs. The
-  first map failed with `Error (276003)` while the four arrays were left as
-  registers; one registered read per image pair lets Quartus infer them.
-  The `fw_flash` block is in the fitted tree (`93c8bed0e803`).
+  `7d0b9b9db743`, the phase-1 mapping added 262,144 block memory bits, 65
+  ALUTs and 8 registers, and the phase-1 seed 4 fit added 32 RAM blocks, 5
+  LABs and 139 ALMs. The first map failed with `Error (276003)` while the
+  four arrays were left as registers; one registered read per image pair
+  lets Quartus infer them. The `fw_flash` block is in the current fitted
+  tree (`b77ee3b33dbf`).
 
 ## Target behaviour (hardware reference)
 
@@ -205,10 +206,10 @@ ALMs, 37,173 registers, 4,126,040 bytes, `emu` setup -5.602 ns,
 - DDR3 arbitration for firmware reads under SPI bit timing: this is
   checked only against a behavioural DDR3 model, not on hardware.
 - BIOS read timing and protection if a title or the BIOS depends on them.
-- Area: the current fitted tree (`93c8bed0e803`) uses 4,183 of 4,191
-  LABs at seed 4 (8 free) and 4,187 at seed 2 (4 free), with 39,908 /
-  39,982 ALMs, 37,100 / 37,173 registers and a 4,105,804 / 4,126,040-byte
-  rbf. `emu` setup is red at both (-5.359 ns at seed 4, -5.602 ns at
-  seed 2) and `pll_hdmi` closes at both (+0.202 ns and +0.128 ns). The
+- Area: the current fitted tree (`b77ee3b33dbf`) uses 4,130 of 4,191
+  LABs at seed 4 (61 free) and 4,136 at seed 2 (55 free), with 37,459 /
+  37,487 ALMs, 37,445 / 37,320 registers and a 4,060,828 / 4,049,308-byte
+  rbf. `emu` setup closes at both (+0.504 ns at seed 4, +0.734 ns at
+  seed 2) and `pll_hdmi` closes at both (+0.418 ns and +0.751 ns). The
   margin is thin; a later change needs a cut or a reduced build.
 - Copyright: dumps are user-supplied and stay out of the repository.
