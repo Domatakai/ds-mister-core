@@ -17,7 +17,8 @@
 //                            FLASH 8M/FRAM 8K/FRAM 32K/NAND; option index
 //                            mapped to internal part code in save_type_map)
 //   [7:5]   screen layout    (Vertical/Horizontal/Top only/Bottom only)
-//   [9:8]   rotation         (0/90/180/270)
+//   [9:8]   rotation         (0/180; code 2 is 180; the OSD offers 0
+//                            and 180 for now)
 //   [12:10] aspect ratio     (Original/Full/ARC1/ARC2)
 //   [14:13] scanlines        (VGA_SL 0..3)
 //   [15]    swap screens
@@ -81,7 +82,7 @@
 //   [87:85] language         (English/Japanese/French/German/Italian/
 //                            Spanish: the language the synthesised firmware
 //                            user settings report — rtl/bus/spi.sv)
-//   [90]    firmware         (HLE / firmware.bin row; bit is ignored, the
+//   [90]    firmware image   (HLE / firmware.bin row; bit is ignored, the
 //                            image comes from F5)
 //   [91]    RTC source       (Internal / Host)
 //   [92]    touchpad stylus  (Off / Absolute: MiSTer's Light Gun mode sends
@@ -126,16 +127,17 @@ assign BUTTONS   = 0;
 // The cartridge entry is the .nds loader. "F1,NDS" asks the HPS file
 // browser for the NDS extension, and the Main matches extensions
 // case-insensitively (ScanDirectory -> tolower, Main's file_io.cpp), so
-// .nds, .NDS and .Nds all list. It opens in /media/fat/games/NDS because
-// that is where NDS.rbf lives; the folder belongs to the HPS, and no
+// .nds, .NDS and .Nds all list. The core name "NDS" sets both the game
+// folder /media/fat/games/NDS and the save folder /media/fat/saves/NDS;
+// the folder belongs to the HPS, and no
 // MiSTer core is ever given a directory listing -- which is why the boot
 // menu names games from their own headers. Further extensions would be
 // packed three characters each ("NDSBIN"), with no separator.
 //------------------------------------------------------------------
-localparam [22239:0] CONF_STR = {   // 2780 string bytes, the 6-char `BUILD_DATE
+localparam [22431:0] CONF_STR = {   // 2804 string bytes, the 6-char `BUILD_DATE
                                     // (sys/build_id.tcl: %y%m%d) included
                                     // (tools/confstr_len.py checks the width)
-"NDS MiSTer Test;;",
+"NDS;;",
 "-;",
 "P1,Slot-1 Card;",
 "P1FS1,NDS;",
@@ -144,35 +146,42 @@ localparam [22239:0] CONF_STR = {   // 2780 string bytes, the 6-char `BUILD_DATE
 "h0P1O[103:100],Save type,Auto,EEPROM 0.5K,EEPROM 8K,EEPROM 512K,EEPROM 128K,FLASH 256K,FLASH 512K,FLASH 1M,FLASH 8M,FRAM 8K,FRAM 32K,NAND;",
 "h0P1T[122],Save save data;",
 "h0P1T[126],Erase save data;",
+"P1-;",
 "h1P1T[124],Boot menu;",
 "h1P1T[123],Clear game slots;",
 "-;",
 "P2,Screens;",
-"P2O[7:5],Screen layout,Vertical,Horizontal,Top only,Bottom only;",
-"P2O[9:8],Rotation,0,90,180,270;",
-"P2O[15],Swap screens,Off,On;",
-"P2O[95:94],Video output,HDMI 256x384,CRT 240p side by side,CRT 240p single,CRT 31 kHz;",
-"P2O[12:10],Aspect ratio,Original,Full Screen,[ARC1],[ARC2];",
-"P2O[18:16],Backlight,Dim,Low,Medium,High,Brightest;",
-"P2O[14:13],Scanlines,Off,Soft,Medium,Hard;",
+"P2O[95:94],Video output,HDMI 256x384,CRT 240p dual,CRT 240p single,CRT 31 kHz;",
 "P2O[53:52],Refresh rate,Native 59.82,59.95,60.00;",
-"P2O[62:60],Video filter,Off,Soft,Smooth,Sharp;",
+"P2-;",
+"P2O[7:5],Screen layout,Vertical,Horizontal,Top only,Bottom only;",
+"P2O[9:8],Rotation,0,180;",
+"P2O[15],Swap screens,Off,On;",
+"P2O[12:10],Aspect ratio,Original,Full Screen,[ARC1],[ARC2];",
+"P2-;",
+"P2O[18:16],Backlight,Dim,Low,Medium,High,Brightest;",
 "P2O[65:63],LCD colour,Original,DS LCD,Vivid,Warm,Cool,Grayscale;",
+"P2O[62:60],Video filter,Off,Soft,Smooth,Sharp;",
+"P2O[14:13],Scanlines,Off,Soft,Medium,Hard;",
 "-;",
 "P3,Sound;",
 "P3O[22:19],Master volume,0%,10%,20%,30%,40%,50%,60%,70%,80%,90%,100%;",
 "P3O[24:23],Sound output,Stereo,Mono,Headphones;",
-"P3O[26:25],I2S latency,1 frame,2 frames,4 frames;",
-"P3O[27],SPU sync,Off,On;",
+"P3-;",
 "P3O[67:66],Audio filter,Off,Warm,Bright,Bass;",
 "P3O[69:68],Stereo width,Off,Soft,Strong;",
+"P3-;",
+"P3O[26:25],I2S latency,1 frame,2 frames,4 frames;",
+"P3O[27],SPU sync,Off,On;",
 "-;",
 "P4,Touch & Pad;",
 "P4O[34:33],Stylus cursor,Off,D-pad,Left stick,Pointer;",
 "P4O[92],Touchpad stylus,Off,Absolute;",
 "P4O[55:54],Stylus tap,L2,R2,L3,R3;",
+"P4-;",
 "P4O[84:83],Lid close,Ignore,L2+R2,L3+R3;",
 "P4O[36:35],Microphone,Off,Button,Host device;",
+"P4-;",
 "P4O[37],Rumble pak,Off,On;",
 "P4O[96],Motion pak,Off,On;",
 "P4-;",
@@ -182,41 +191,46 @@ localparam [22239:0] CONF_STR = {   // 2780 string bytes, the 6-char `BUILD_DATE
 "-;",
 "P5,Firmware;",
 "P5O[28],ARM7 BIOS,HLE,bios7.bin;",
+"P5F3,BIN,Load ARM7 BIOS;",
 "P5O[29],ARM9 BIOS,HLE,bios9.bin;",
-"P5O[90],Firmware,HLE,firmware.bin;",
+"P5F4,BIN,Load ARM9 BIOS;",
+"P5O[90],Firmware image,HLE,firmware.bin;",
+"P5F5,BIN,Load firmware;",
+"P5-;",
 "P5O[87:85],Language,English,Japanese,French,German,Italian,Spanish;",
-"P5O[30],Auto-start,Manual,Auto;",
 "P5O[32:31],Region,Auto,NTSC-U,NTSC-J,PAL;",
 "P5O[91],RTC source,Internal,Host;",
-"P5F3,BIN,Load ARM7 BIOS;",
-"P5F4,BIN,Load ARM9 BIOS;",
-"P5F5,BIN,Load firmware;",
+"P5O[30],Auto-start,Manual,Auto;",
 "-;",
 "P6,System;",
 "P6O[41:40],Core speed,100%,150%,200%,Max;",
 "h0P6O[59:58],CPU overclock,Normal,ARM7 x2,ARM7 x4;",
 "h0P6O[93],Auto overclock,On,Off;",
+"P6-;",
 "P6O[43:42],Frameskip,Off,1,2,3;",
 "P6O[44],Auto frameskip,Off,On;",
+"P6-;",
 "P6O[46:45],Rewind buffer,Off,5 s,15 s,30 s;",
 "P6O[98:97],Input replay,Off,Record,Play;",
-"P6-;",
-"P6-,Diagnostics;",
-"P6O[47],Show FPS,Off,On;",
-"P6O[48],Frame graph,Off,On;",
-"P6O[49],Bus activity LEDs,Off,On;",
-"P6O[51:50],Log level,Off,Errors,Verbose;",
-"h0P6T[125],Disable all cheats;",
 "-;",
-"P7,MIDI;",
-"P7O[70],MT-32-pi,Off,On;",
-"P7O[73:71],MIDI volume,0%,14%,29%,43%,57%,71%,86%,100%;",
-"P7O[74],Internal demo stream,Off,On;",
-"P7O[75],Pi LCD on screen,Off,On;",
-"P7O[80],Pi LCD size,1x,2x;",
-"P7O[82:81],Pi LCD corner,Top left,Top right,Bottom left,Bottom right;",
-"P7O[76],MT-32-pi synth,MT-32,SoundFont;",
-"P7O[79:77],SoundFont bank,0,1,2,3,4,5,6,7;",
+"P7,Diagnostics;",
+"P7O[47],Show FPS,Off,On;",
+"P7O[48],Frame graph,Off,On;",
+"P7O[49],Bus activity LEDs,Off,On;",
+"P7O[51:50],Log level,Off,Errors,Verbose;",
+"P7-;",
+"h0P7T[125],Disable all cheats;",
+"-;",
+"P8,MIDI;",
+"P8O[70],MT-32-pi,Off,On;",
+"P8O[76],MT-32-pi synth,MT-32,SoundFont;",
+"P8O[79:77],SoundFont bank,0,1,2,3,4,5,6,7;",
+"P8O[73:71],MIDI volume,0%,14%,29%,43%,57%,71%,86%,100%;",
+"P8-;",
+"P8O[74],Internal demo stream,Off,On;",
+"P8O[75],Pi LCD on screen,Off,On;",
+"P8O[80],Pi LCD size,1x,2x;",
+"P8O[82:81],Pi LCD corner,Top left,Top right,Bottom left,Bottom right;",
 "-;",
 "F2,CHT;",
 "-;",
@@ -404,7 +418,9 @@ always @(posedge clk_sys) begin
 	                 (status[95:94] == 2'd3)) && (status[7:5] == 3'd1);
 end
 wire  [2:0] scr_layout    = scr_layout_q;
-wire  [1:0] rotation      = status[9:8];
+// OSD "Rotation" offers 0 and 180; option 1 maps to code 2 (180).
+// Old configs with a non-zero value also read as 180.
+wire  [1:0] rotation      = (status[9] | status[8]) ? 2'd2 : 2'd0;
 wire  [2:0] aspect        = status[12:10];
 wire  [1:0] scanlines     = status[14:13];
 wire        swap_screens  = status[15];
@@ -1305,6 +1321,7 @@ input_mapper input_mapper (
 	.menu_active(menu_active),   // the picker swallows the pad
 	.stylus_cursor(stylus_mode),
 	.stylus_abs(stylus_abs),
+	.rotation(rotation),
 	.tap_sel(tap_sel),
 	.face_swap(face_swap),
 	.shoulder_swap(shoulder_swap),

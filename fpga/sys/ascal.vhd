@@ -570,6 +570,7 @@ ARCHITECTURE rtl OF ascal IS
 	SIGNAL o_vacptl : unsigned(1 DOWNTO 0);
 	SIGNAL o_vacpt_gt : std_logic :='0';
 	SIGNAL o_vacpt_eq : std_logic :='1';
+	SIGNAL o_vacpt_max : std_logic :='0';
 	signal o_newres : integer range 0 to 3;
 
 	-----------------------------------------------------------------------------
@@ -1940,6 +1941,7 @@ BEGIN
 		VARIABLE dif_v : natural RANGE 0 TO 8*OHRESH-1;
 		VARIABLE off_v : natural RANGE 0 TO 15;
 		VARIABLE ivsize_v : uint12;
+		VARIABLE vgt_cur_v,veq_cur_v,vc1_v,vc2_v : std_logic;
 	BEGIN
 		IF o_reset_na='0' THEN
 			o_copy<=sWAIT;
@@ -2463,15 +2465,37 @@ BEGIN
 			-- front of the 12-bit comparator. For vcarry the next count is
 			-- (o_vacpt+1) MOD 4096, which is > ivsize iff o_vacpt >= ivsize and
 			-- o_vacpt is not 4095, and = ivsize iff o_vacpt = ivsize-1 (mod 4096).
+			-- c1/c2 pick the result after the compare: (0,0) is A>S, (1,0)
+			-- is A>=S, (0,1) is 0 and (1,1) is 1, so the compare output feeds
+			-- one LUT in front of o_vacpt_gt. o_vacpt_max is the registered
+			-- 4095 wrap flag, aligned with o_vacpt.
+			vgt_cur_v := to_std_logic(o_vacpt>to_unsigned(ivsize_v,12));
+			veq_cur_v := to_std_logic(o_vacpt=to_unsigned(ivsize_v,12));
 			IF o_state=sHSYNC AND o_pre2_vmin='1' THEN
-				o_vacpt_gt<=to_std_logic(1>ivsize_v);
+				vc1_v := to_std_logic(ivsize_v=0);
+				vc2_v := '1';
+			ELSIF o_state=sHSYNC AND vcarry_v THEN
+				vc1_v := NOT o_vacpt_max;
+				vc2_v := o_vacpt_max;
+			ELSE
+				vc1_v := '0';
+				vc2_v := '0';
+			END IF;
+			o_vacpt_gt <= (vc1_v AND vc2_v) OR
+				(NOT vc2_v AND (vgt_cur_v OR (vc1_v AND veq_cur_v)));
+			IF o_state=sHSYNC AND o_pre2_vmin='1' THEN
 				o_vacpt_eq<=to_std_logic(1=ivsize_v);
 			ELSIF o_state=sHSYNC AND vcarry_v THEN
-				o_vacpt_gt<=to_std_logic(o_vacpt/=4095 AND o_vacpt>=to_unsigned(ivsize_v,12));
 				o_vacpt_eq<=to_std_logic(to_integer(o_vacpt)=((ivsize_v+4095) MOD 4096));
 			ELSE
-				o_vacpt_gt<=to_std_logic(o_vacpt>to_unsigned(ivsize_v,12));
 				o_vacpt_eq<=to_std_logic(o_vacpt=to_unsigned(ivsize_v,12));
+			END IF;
+			IF o_state=sHSYNC AND o_pre2_vmin='1' THEN
+				o_vacpt_max<='0';
+			ELSIF o_state=sHSYNC AND vcarry_v THEN
+				o_vacpt_max<=to_std_logic(o_vacpt=to_unsigned(4094,12));
+			ELSE
+				o_vacpt_max<=to_std_logic(o_vacpt=to_unsigned(4095,12));
 			END IF;
 			------------------------------------------------------
 		END IF;

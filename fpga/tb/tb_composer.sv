@@ -96,13 +96,13 @@ initial begin
 	x = 9'd200; settle;
 	check("side right bottom", rgb555, BACKDROP_B);
 
-	// rotation 90 inside the bottom box maps (0,300) -> engine B (108,255)
-	layout = 3'd0; rotation = 2'd1; x = 9'd0; y = 9'd300; settle;
-	check("rot90 bottom", rgb555, BORDER_B);
+	// rotation 180 inside the bottom box maps (0,300) -> engine B (255,83)
+	layout = 3'd0; rotation = 2'd2; x = 9'd0; y = 9'd300; settle;
+	check("rot180 bottom", rgb555, BORDER_B);
 
-	// rotated-out-of-range pixels read as backdrop
-	x = 9'd200; y = 9'd300; settle;
-	check("rot90 clip", rgb555, 16'h0000);
+	// 180 turns a backdrop point to the other corner of the box
+	x = 9'd10; y = 9'd300; settle;
+	check("rot180 backdrop", rgb555, BACKDROP_B);
 
 	// lid shut: the backlights are out, so whatever the layout says the
 	// frame is black — and it comes back when the shell opens

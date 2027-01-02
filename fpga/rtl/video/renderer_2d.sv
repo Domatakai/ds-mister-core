@@ -55,10 +55,9 @@
 // order. ATTR2 and tile data are only read for those hits, matching the
 // hardware scan order. Measured numbers live in fpga/README.md.
 //
-// Unrotated layouts (stacked / side / top / bottom) present scan-
-// ordered lines to each engine, so they render exactly; the composer's
-// per-pixel rotation remap needs the M3 scaler path instead of line
-// buffers.
+// Unrotated layouts (stacked / side / top / bottom) and the 180 flip
+// present scan-ordered lines to each engine, so they render exactly;
+// 90/270 rotation needs the M3 scaler path instead of line buffers.
 //============================================================================
 module renderer_2d (
 	input            clk,

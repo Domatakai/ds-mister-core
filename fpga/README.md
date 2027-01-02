@@ -602,13 +602,14 @@ gives the register and the black screens, not the sleep. A sleep state
 machine of the core's own (or a BIOS path that runs the firmware's idle
 loop) is the follow-up; a physical lid is not available on a MiSTer.
 
-**The cheats live at `/media/fat/cheats/`** (the user's folder). The core
-cannot read that folder: it only sees a secondary file when the OSD hands
-it one on ioctl index 2, and `hps_io` has no command for a core to ask
-Main to open a path. Automatic pairing therefore stays a Main change:
-Main can send the matching file from `/media/fat/cheats/` after the ROM,
-and the core already takes the text whenever it arrives. Until then
-`F2,.CHT` is the way in, as the OSD section says.
+**The cheats live in `/media/fat/Cheats/NDS/`** (the user's folder,
+under the SD root `/media/fat`). The core cannot read that folder: it only
+sees a secondary file when the OSD hands it one on ioctl index 2, and
+`hps_io` has no command for a core to ask Main to open a path. Automatic
+pairing therefore stays a Main change: Main can send the matching file
+from `/media/fat/Cheats/NDS/` after the ROM, and the core already takes
+the text whenever it arrives. Until then `F2,.CHT` is the way in, as the
+OSD section says.
 
 ### The console's housekeeping I/O
 
@@ -1068,8 +1069,10 @@ than showing four blanks. **Clear game slots** empties the list.
 Where the games come from: **Cartridge → NDS** is the `.nds` loader — the
 `F1` entry declares the `NDS` extension, and the HPS matches extensions
 case-insensitively (`ScanDirectory` compares with `tolower`), so `.nds`,
-`.NDS` and `.Nds` all list. The browser opens in `/media/fat/games/NDS`,
-the folder the core itself lives in. All of that is the HPS's side of the
+`.NDS` and `.Nds` all list. The core name in `CONF_STR` is `NDS`, so
+MiSTer opens the browser in `/media/fat/games/NDS` and keeps saves in
+`/media/fat/saves/NDS`, wherever the `.rbf` file lives. All of that is the
+HPS's side of the
 wall: the core is handed bytes and nothing else, which is why the menu
 names games from their headers instead of file names. Should another
 extension ever be wanted, MiSTer packs them three characters each with no
@@ -1393,12 +1396,11 @@ the fit, so the rule is:
   the check; a tree whose second seed is red passes with the exception
   printed, so the state of the release is on every run rather than in memory.
 
-The current tree (`b77ee3b33dbf`, the ascal output and accumulator timing
-closure) is
-green at both seeds on every clock: seed 4 reads `pll_hdmi` +0.418 and
-`emu` +0.504, seed 2 reads `pll_hdmi` +0.751 and `emu` +0.734, with 61
-and 55 free LABs (4,130 and 4,136 of 4,191; AREA.md, *ascal output and
-accumulator timing closure*). It
+The current tree (`de555cc49353`, OSD rotation 0/180 and the ascal
+compare fix) is green at both seeds on every clock: seed 4 reads
+`pll_hdmi` +0.123 and `emu` +0.089, seed 2 reads `pll_hdmi` +0.437 and
+`emu` +0.491, with 70 and 42 free LABs (4,121 and 4,149 of 4,191;
+AREA.md, *OSD rotation is 0 and 180 only, with an ascal compare fix*). It
 keeps the strict6f change that sets the NDS scaler to `OHRES(2048)`, so
 the output width
 cap is 2048 columns (was 2304); the ascal stage check drives ascal
@@ -1956,12 +1958,13 @@ about an hour: 01:02:48 of flow time in the 2026-11-09 rebuild AREA.md
 records, 01:14:57 in the release run through `build.bat`, on 5:39:59
 and 3:52:27 of CPU (`NUM_PARALLEL_PROCESSORS ALL` is set). A
 build with the ten macros above and `PLACEMENT_EFFORT_MULTIPLIER 8.0` at
-seed 4, the seed `NDS.qsf` holds, fits: the current tree `b77ee3b33dbf`
-reports **4,130 of 4,191 LABs**, 37,459 ALMs, `emu` setup +0.504,
-hold +0.253 (worst hold +0.253) and a 4,060,828-byte `NDS.rbf`, with no
-fitter or assembler error; `pll_hdmi` closes at +0.418 ns. The seed 2
-confirmation uses 4,136 LABs, 37,487 ALMs, `emu` setup +0.734, a
-4,049,308-byte `NDS.rbf` and closes `pll_hdmi` at +0.751 ns. The
+seed 4, the seed `NDS.qsf` holds, fits: the current tree `de555cc49353`
+reports **4,121 of 4,191 LABs**, 37,419 ALMs, `emu` setup +0.089,
+hold +0.232 (worst hold +0.199) and a 4,077,456-byte `NDS.rbf`, with no
+fitter or assembler error; `pll_hdmi` closes at +0.123 ns. The seed 2
+confirmation uses 4,149 LABs, 37,382 ALMs, `emu` setup +0.491, hold
++0.250 (worst hold +0.230), a 4,079,380-byte `NDS.rbf` and closes
+`pll_hdmi` at +0.437 ns. The
 2026-11-09 release run of the
 same settings recorded 4,138 LABs, a 3,783,032-byte `NDS.rbf`, 18 fitter
 warnings,
@@ -2171,10 +2174,11 @@ stream** to hear the link without a game.
 Deploy to the DE10-Nano:
 
 ```bash
-cp output_files/NDS.rbf  /media/fat/games/NDS/NDS.rbf
+cp output_files/NDS.rbf  /media/fat/_Console/NDS.rbf
 ```
 
-The core appears as **NDS MiSTer Test** in the MiSTer menu. Optional
+The core name is **NDS** in the MiSTer menu, so games go in
+`/media/fat/games/NDS` and saves in `/media/fat/saves/NDS`. Optional
 real BIOS: set **Firmware → ARM7 BIOS → bios7.bin** and **ARM9 BIOS →
 bios9.bin**, then use **Load ARM7 BIOS** (F3) and **Load ARM9 BIOS**
 (F4) to load a 16 KB `bios7.bin` and a 4 KB or 16 KB `bios9.bin` (HLE
@@ -2183,11 +2187,11 @@ the BIOS vectors and bypasses the SWI HLE bank; the 256 KB firmware image
 (F5) lives in spare DDR3 and the SPI flash serves it across
 `00000h..3FFFFh`, with writes remaining volatile. The BIOS ROM block costs
 32 M10K blocks (262,144 block memory bits). The current tree
-`b77ee3b33dbf` uses 4,130 of 4,191 LABs at seed 4 and 4,136 at seed 2:
-37,459 ALMs, 37,445 registers and a 4,060,828-byte `NDS.rbf` at seed
-4, and 37,487 ALMs, 37,320 registers and 4,049,308 bytes at seed 2.
-Both seeds close every clock: `pll_hdmi` +0.418 ns at seed 4 and +0.751
-ns at seed 2, `emu` +0.504 and +0.734; `AREA.md` records the tree and
+`de555cc49353` uses 4,121 of 4,191 LABs at seed 4 and 4,149 at seed 2:
+37,419 ALMs, 37,356 registers and a 4,077,456-byte `NDS.rbf` at seed
+4, and 37,382 ALMs, 37,384 registers and 4,079,380 bytes at seed 2.
+Both seeds close every clock: `pll_hdmi` +0.123 ns at seed 4 and +0.437
+ns at seed 2, `emu` +0.089 and +0.491; `AREA.md` records the tree and
 the margins.
 Real-BIOS boot is not hardware-validated yet.
 With a USB-Blaster attached, `jtag.cdf` (generated at compile time) can
@@ -3353,6 +3357,10 @@ the way a real DS behaves with its lid down. The chord deliberately avoids
 Select/Start, which the boot menu already uses. Keyboard users map the keyboard
 as a joystick in the MiSTer menu core and it arrives through the same path.
 Stylus cursors accelerate while held (250 px/s base, 1000 px/s after ~1 s).
+The **Rotation** row turns the stylus with the picture. It offers 0 and
+180 for now; 180 flips both axes. Pointer deltas and the absolute
+touchpad point take the same flip, so the pen follows the rotated
+picture without a second setting.
 **Pointer** mode moves the same stylus from the pointing device MiSTer presents
 to cores: a USB or Bluetooth mouse, a laptop touchpad, or a pen tablet in
 mouse mode. Its left button is the pen tip, so a hovering pen moves the cursor
@@ -3385,17 +3393,23 @@ this core added:
 | Group | Rows |
 |---|---|
 | **Slot-1 Card** | load `.nds` into the next free slot (F1), **Slot-2 RAM expansion Off / 8 / 16 / 32 MB** (main-bus RAM at 0x09000000 for the games that ask for the pak: the official pak is 8 MB, the unofficial ones 16 and 32 MB, the last from DDR3), save type, **Save save data** (writes the 64 KB save to the SD image), erase, **Boot menu** (also on the pad's Select), **Clear game slots** |
-| **Screens** | screen layout **Vertical / Horizontal / Top only / Bottom only** (the DS's own arrangement is the default), rotation 0-270, swap screens, aspect, **Backlight Dim / Low / Medium / High / Brightest** (the panel gain the DS's backlight steps map to), scanlines, refresh rate Native 59.82 / 59.95 / 60.00, video output HDMI 256x384 / CRT 240p side by side / CRT 240p single / CRT 31 kHz, video filter Off / Soft / Smooth / Sharp, **LCD colour** Original / DS LCD / Vivid / Warm / Cool / Grayscale |
-| **Sound** | master volume, **Sound output Stereo / Mono / Headphones** (the DS Settings wording), SPU sync, I²S latency 1 / 2 / 4 frames, audio filter Off / Warm / Bright / Bass, stereo width Off / Soft / Strong |
+| **Screens** | **Video output HDMI 256x384 / CRT 240p dual / CRT 240p single / CRT 31 kHz**, **Refresh rate Native 59.82 / 59.95 / 60.00**, screen layout **Vertical / Horizontal / Top only / Bottom only** (the DS's own arrangement is the default), rotation 0 / 180, swap screens, aspect, **Backlight Dim / Low / Medium / High / Brightest** (the panel gain the DS's backlight steps map to), **LCD colour** Original / DS LCD / Vivid / Warm / Cool / Grayscale, video filter Off / Soft / Smooth / Sharp, scanlines Off / Soft / Medium / Hard |
+| **Sound** | master volume, **Sound output Stereo / Mono / Headphones** (the DS Settings wording), audio filter Off / Warm / Bright / Bass, stereo width Off / Soft / Strong, I²S latency 1 / 2 / 4 frames, SPU sync |
 | **Touch & Pad** | stylus cursor Off / D-pad / Left stick / Pointer (USB or Bluetooth mouse, trackpad, pen tablet), **Touchpad stylus Off / Absolute** (a DualShock 4 or DualSense touchpad, or any light gun, in MiSTer's Light Gun mode), stylus tap L2 / R2 / L3 / R3, **Lid close Ignore / L2+R2 / L3+R3**, **Microphone Off / Button / Host device** (Host device samples the board ADC at 48 kHz; the mic has to be wired to the ADC pins), rumble pak, **motion pak Off / On** (slot-2 Motion Pack on the sticks), face + shoulder swaps, pad profile |
-| **Firmware** | **ARM7 BIOS HLE / bios7.bin**, **ARM9 BIOS HLE / bios9.bin**, **Firmware HLE / firmware.bin** (the row is shown, but status bit `[90]` is ignored; the image comes from F5), **Language English / Japanese / French / German / Italian / Spanish**, **Auto-start Manual / Auto**, **RTC source Internal / Host**, region, **Load ARM7 BIOS** (F3), **Load ARM9 BIOS** (F4) and **Load firmware** (F5) file loaders |
-| **System** | core speed 100 / 150 / 200 / Max %, CPU overclock Normal / ARM7 ×2 / ARM7 ×4, **auto overclock On / Off** (per game — see below), frameskip, auto frameskip, rewind buffer, **input replay Off / Record / Play**. A `Diagnostics` header row follows with FPS, frame graph, bus LEDs, log level and **Disable all cheats** |
-| **MIDI** | MT-32-pi link, MIDI volume 0–100% for the return path, internal demo stream, Pi LCD on screen, LCD size 1x / 2x, corner Top left / Top right / Bottom left / Bottom right, synth MT-32 / SoundFont, SoundFont bank 0-7 |
+| **Firmware** | **ARM7 BIOS HLE / bios7.bin** and **Load ARM7 BIOS** (F3), **ARM9 BIOS HLE / bios9.bin** and **Load ARM9 BIOS** (F4), **Firmware image HLE / firmware.bin** (the row is shown, but status bit `[90]` is ignored; the image comes from F5) and **Load firmware** (F5), **Language English / Japanese / French / German / Italian / Spanish**, **Region Auto / NTSC-U / NTSC-J / PAL**, **RTC source Internal / Host**, **Auto-start Manual / Auto** |
+| **System** | core speed 100 / 150 / 200 / Max %, CPU overclock Normal / ARM7 ×2 / ARM7 ×4, **auto overclock On / Off** (per game — see below), frameskip, auto frameskip, rewind buffer, **input replay Off / Record / Play** |
+| **Diagnostics** | show FPS, frame graph, bus activity LEDs, log level, **Disable all cheats** |
+| **MIDI** | MT-32-pi link, synth MT-32 / SoundFont, SoundFont bank 0-7, MIDI volume 0–100% for the return path, internal demo stream, Pi LCD on screen, LCD size 1x / 2x, corner Top left / Top right / Bottom left / Bottom right |
 
 ![OSD menu outline](docs/osd-menu.svg)
 
 The outline is the tree `CONF_STR` builds; the **Slot-2 RAM expansion**
-row (top left) and the video output modes are the ones this core added.
+row and the video output modes are the ones this core added. The pages
+follow the order above: cartridge first, then picture, sound and input,
+then firmware, system and diagnostics, with MIDI last. Related rows sit
+together, separated by blank lines. The video output options are short
+so the label and value fit the OSD line: `CRT 240p dual` is the side by
+side mode.
 
 Five rows there have no hardware behind them, and it is worth saying so
 rather than letting a menu imply otherwise: `Show FPS` and `Frame graph`

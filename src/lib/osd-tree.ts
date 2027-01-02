@@ -87,7 +87,7 @@ export const OSD_ROOT: OsdSubmenu = {
           label: "Screen layout",
           options: ["Vertical", "Horizontal", "Top only", "Bottom only"],
         },
-        { id: "video.rotation", kind: "choice", label: "Rotation", options: ["0°", "90°", "180°", "270°"] },
+        { id: "video.rotation", kind: "choice", label: "Rotation", options: ["0°", "180°"] },
         { id: "video.swap", kind: "toggle", label: "Swap screens" },
         {
           id: "video.output",

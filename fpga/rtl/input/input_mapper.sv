@@ -17,6 +17,10 @@
 //     OSD "Stylus cursor": Off / D-pad / Left stick / Pointer
 //     OSD "Stylus tap":    L2 / R2 / L3 / R3  (any extra button)
 //     Cursor accelerates while held; tap presses the "screen".
+//     OSD "Rotation" rotates the pen with the screen: 180 flips both
+//     the cursor steps and the pointer or absolute touchpad axes, so the
+//     pen follows what the rotated picture shows. The 90/270 turns stay
+//     in this mapper for the day the display path supports them.
 //     Pointer moves the same cursor from hps_io's ps2_mouse -- a USB or
 //     Bluetooth mouse, a trackpad, or a pen tablet in mouse mode -- and
 //     its left button is the pen tip.  A hovering pen moves the cursor
@@ -58,6 +62,7 @@ module input_mapper (
 	input            menu_active,   // boot menu owns the screen: keys released
 	input      [1:0] stylus_cursor, // 0 off, 1 d-pad, 2 left stick, 3 pointer
 	input            stylus_abs,    // OSD "Touchpad stylus": 1 = absolute
+	input      [1:0] rotation,      // code: 0, 1=90 CW, 2=180, 3=270 CW
 	input      [1:0] tap_sel,       // 0 L2, 1 R2, 2 L3, 3 R3
 	input            face_swap,     // A<->B, X<->Y
 	input            shoulder_swap, // L<->R
@@ -148,6 +153,31 @@ wire cur_u = use_stick ? stick_up    : (stylus_cursor == 2'd1) ? joy_up    : 1'b
 
 wire any_dir = cur_r | cur_l | cur_d | cur_u;
 
+// Cursor steps in native screen axes, turned by the OSD rotation. The
+// OSD offers 0 and 180 (code 2); the 90/270 codes keep their turns for
+// the future display path: at 90 right display right is native up.
+reg signed [1:0] step_x, step_y;
+always @(*) begin
+	case (rotation)
+	2'd1: begin
+		step_x = $signed({1'b0, cur_d}) - $signed({1'b0, cur_u});
+		step_y = $signed({1'b0, cur_l}) - $signed({1'b0, cur_r});
+	end
+	2'd2: begin
+		step_x = $signed({1'b0, cur_l}) - $signed({1'b0, cur_r});
+		step_y = $signed({1'b0, cur_u}) - $signed({1'b0, cur_d});
+	end
+	2'd3: begin
+		step_x = $signed({1'b0, cur_u}) - $signed({1'b0, cur_d});
+		step_y = $signed({1'b0, cur_r}) - $signed({1'b0, cur_l});
+	end
+	default: begin
+		step_x = $signed({1'b0, cur_r}) - $signed({1'b0, cur_l});
+		step_y = $signed({1'b0, cur_d}) - $signed({1'b0, cur_u});
+	end
+	endcase
+end
+
 //------------------------------------------------------------------
 // Pointer: the only pointing device a core is ever given
 //------------------------------------------------------------------
@@ -163,10 +193,23 @@ wire [8:0] m_dy = {mouse[5], mouse[23:16]};
 reg        m_tog = 1'b0;
 wire       m_new = (m_tog ^ mouse[24]) && pointer && !menu_active;
 
+// The mouse moves in displayed axes; turn its delta into native axes.
+wire signed [9:0] mdx_s = {m_dx[8], m_dx};
+wire signed [9:0] mdy_s = {m_dy[8], m_dy};
+reg signed [9:0] ndx, ndy;
+always @(*) begin
+	case (rotation)
+	2'd1: begin ndx = -mdy_s;       ndy = -mdx_s;       end
+	2'd2: begin ndx = -mdx_s;       ndy =  mdy_s;       end
+	2'd3: begin ndx =  mdy_s;       ndy =  mdx_s;       end
+	default: begin ndx = mdx_s;     ndy = -mdy_s;       end
+	endcase
+end
+
 reg signed [11:0] px, py;   // the move, before the clamp
 always @(*) begin
-	px = $signed({3'd0, touch_x}) + $signed({{3{m_dx[8]}}, m_dx});
-	py = $signed({4'd0, touch_y}) - $signed({{3{m_dy[8]}}, m_dy});
+	px = $signed({3'd0, touch_x}) + {{2{ndx[9]}}, ndx};
+	py = $signed({4'd0, touch_y}) + {{2{ndy[9]}}, ndy};
 end
 
 //------------------------------------------------------------------
@@ -190,6 +233,26 @@ wire [8:0] abs_x = abx_c + {8'd0, abx_c[7]};           // 0..255
 wire [7:0] abs_y = (aby_c[7:0] >> 1) + (aby_c[7:0] >> 2) +
                    (aby_c[7:0] >> 7);                  // 0..191
 
+// The absolute touchpad reads in displayed axes: turn the point into the
+// native screen rectangle. 90 degrees swaps the 256x192 axes, so each
+// axis is rescaled (255/191 ~ 1.34375 and 191/255 ~ 0.75, shifts only).
+wire [8:0] ay9 = {1'b0, abs_y};
+wire [8:0] ay_raw = ay9 + (ay9 >> 1) - (ay9 >> 3) - (ay9 >> 5);
+wire [8:0] ay_fit = (ay_raw > 9'd255) ? 9'd255 : ay_raw;
+wire [8:0] ax9 = abs_x;
+wire [8:0] ax_raw = ax9 - (ax9 >> 2);
+wire [7:0] ax_fit = (ax_raw > 9'd191) ? 8'd191 : ax_raw[7:0];
+reg [8:0] abs_rot_x;
+reg [7:0] abs_rot_y;
+always @(*) begin
+	case (rotation)
+	2'd1: begin abs_rot_x = ay_fit;          abs_rot_y = 8'd191 - ax_fit; end
+	2'd2: begin abs_rot_x = 9'd255 - abs_x;  abs_rot_y = 8'd191 - abs_y;  end
+	2'd3: begin abs_rot_x = 9'd255 - ay_fit; abs_rot_y = ax_fit;         end
+	default: begin abs_rot_x = abs_x;        abs_rot_y = abs_y;          end
+	endcase
+end
+
 reg [23:0] hold_cnt = 0;
 reg [23:0] step_cnt = 0;
 wire [23:0] step_period = (hold_cnt > ACCEL_AFTER) ? STEP_FAST : STEP_BASE;
@@ -204,8 +267,8 @@ always @(posedge clk) begin
 	end else if (abs_mode) begin
 		hold_cnt <= 0;
 		step_cnt <= 0;
-		touch_x  <= abs_x;
-		touch_y  <= abs_y;
+		touch_x  <= abs_rot_x;
+		touch_y  <= abs_rot_y;
 	end else if (m_new) begin
 		hold_cnt <= 0;
 		step_cnt <= 0;
@@ -217,10 +280,10 @@ always @(posedge clk) begin
 		hold_cnt <= (hold_cnt == 24'hFFFFFF) ? hold_cnt : hold_cnt + 1'd1;
 		if (step_cnt >= step_period - 1'd1) begin
 			step_cnt <= 0;
-			if (cur_r && touch_x < 9'd255) touch_x <= touch_x + 1'd1;
-			if (cur_l && touch_x > 9'd0)   touch_x <= touch_x - 1'd1;
-			if (cur_d && touch_y < 8'd191) touch_y <= touch_y + 1'd1;
-			if (cur_u && touch_y > 8'd0)   touch_y <= touch_y - 1'd1;
+			if (step_x > 0 && touch_x < 9'd255) touch_x <= touch_x + 1'd1;
+			else if (step_x < 0 && touch_x > 9'd0) touch_x <= touch_x - 1'd1;
+			if (step_y > 0 && touch_y < 8'd191) touch_y <= touch_y + 1'd1;
+			else if (step_y < 0 && touch_y > 8'd0) touch_y <= touch_y - 1'd1;
 		end else begin
 			step_cnt <= step_cnt + 1'd1;
 		end

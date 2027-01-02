@@ -21,6 +21,7 @@ reg [15:0] stick0 = 0;
 reg menu_active = 0;
 reg [1:0] stylus_cursor = 0;
 reg stylus_abs = 0;
+reg [1:0] rotation = 0;
 reg [1:0] tap_sel = 0;
 reg face_swap = 0, shoulder_swap = 0;
 reg [1:0] mic_source = 0;
@@ -39,6 +40,7 @@ input_mapper dut (
 	.joy0(joy0), .joy1(joy1), .stick0(stick0), .mouse(mouse),
 	.menu_active(menu_active),
 	.stylus_cursor(stylus_cursor), .stylus_abs(stylus_abs),
+	.rotation(rotation),
 	.tap_sel(tap_sel),
 	.face_swap(face_swap), .shoulder_swap(shoulder_swap),
 	.mic_source(mic_source), .mic_adc(mic_adc), .lid_sel(lid_sel),
@@ -124,6 +126,45 @@ initial begin
 		check("tap release", touch_down === 1'b0);
 	end
 
+	// --- rotation turns the stylus cursor with the picture
+	begin : rot_step
+		reg [8:0] x0;
+		reg [7:0] y0;
+		// 90 right: Right on the screen is native up (Y-1)
+		rotation = 2'd1;
+		reset = 1; repeat (2) @(posedge clk); reset = 0;
+		repeat (2) @(posedge clk);
+		x0 = touch_x; y0 = touch_y;
+		joy0 = 32'h0000_0001; // Right held
+		repeat (300_000) @(posedge clk);
+		check("rot 90 right: Right moves native Y up",
+		      touch_y < y0 && touch_x === x0);
+		joy0 = 0;
+		// 90 left: Right on the screen is native down (Y+1)
+		rotation = 2'd3;
+		reset = 1; repeat (2) @(posedge clk); reset = 0;
+		repeat (2) @(posedge clk);
+		x0 = touch_x; y0 = touch_y;
+		joy0 = 32'h0000_0001; // Right held
+		repeat (300_000) @(posedge clk);
+		check("rot 90 left: Right moves native Y down",
+		      touch_y > y0 && touch_x === x0);
+		joy0 = 0;
+		// 180: Right on the screen is native left (X-1)
+		rotation = 2'd2;
+		reset = 1; repeat (2) @(posedge clk); reset = 0;
+		repeat (2) @(posedge clk);
+		x0 = touch_x; y0 = touch_y;
+		joy0 = 32'h0000_0001; // Right held
+		repeat (300_000) @(posedge clk);
+		check("rot 180: Right moves native X left",
+		      touch_x < x0 && touch_y === y0);
+		joy0 = 0;
+		rotation = 2'd0;
+		reset = 1; repeat (2) @(posedge clk); reset = 0;
+		repeat (2) @(posedge clk);
+	end
+
 	// --- stylus Left stick
 	stylus_cursor = 2'd2;
 	repeat (3) @(posedge clk);
@@ -159,6 +200,35 @@ initial begin
 		mouse = {1'b1, 8'd0, 8'd0, 8'd0};
 		repeat (3) @(posedge clk);
 		check("pointer: release lifts the pen", touch_down === 1'b0);
+		// rotation turns the pointer too: with 90 right, mouse X right
+		// moves the pen up in native Y
+		rotation = 2'd1;
+		reset = 1; repeat (2) @(posedge clk); reset = 0;
+		repeat (2) @(posedge clk);
+		begin : rot_pointer
+			reg [8:0] rx0;
+			reg [7:0] ry0;
+			rx0 = touch_x; ry0 = touch_y;
+			mouse[24] = ~mouse[24];
+			mouse[23:16] = 8'd0;
+			mouse[15:8] = 8'd5;      // X +5 only
+			mouse[7:0] = 8'd0;
+			repeat (3) @(posedge clk);
+			check("rot 90 right: mouse X moves native Y up",
+			      touch_x === rx0 && touch_y === ry0 - 8'd5);
+			rx0 = touch_x; ry0 = touch_y;
+			mouse[24] = ~mouse[24];
+			mouse[4] = 1'b1;         // X sign bit: negative delta
+			mouse[15:8] = 8'hFB;     // X -5 (two's complement)
+			repeat (3) @(posedge clk);
+			check("rot 90 right: mouse X- moves native Y down",
+			      touch_x === rx0 && touch_y === ry0 + 8'd5);
+			mouse[4] = 1'b0;
+			mouse[15:8] = 8'd0;
+		end
+		rotation = 2'd0;
+		reset = 1; repeat (2) @(posedge clk); reset = 0;
+		repeat (2) @(posedge clk);
 		// the screen edge clamps instead of wrapping
 		for (i = 0; i < 8; i = i + 1) begin
 			mouse[24] = ~mouse[24];
@@ -267,6 +337,14 @@ initial begin
 	repeat (3) @(posedge clk);
 	check("touchpad: near corner 0,0",
 	      touch_x === 9'd0 && touch_y === 8'd0);
+
+	// rotation turns the absolute touchpad point too: 180 flips the corner
+	rotation = 2'd2;
+	stick0 = 16'h7F7F;
+	repeat (3) @(posedge clk);
+	check("touchpad rot 180: far corner becomes 0,0",
+	      touch_x === 9'd0 && touch_y === 8'd0);
+	rotation = 2'd0;
 
 	stick0 = 16'h7F80;                       // X at -128, past Main's window
 	repeat (3) @(posedge clk);

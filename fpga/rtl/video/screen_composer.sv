@@ -6,7 +6,7 @@
 // brightness setting, and hands the result to the video pipeline.
 //
 // For each output pixel the composer computes which native screen pixel
-// belongs there (including the 0/90/180/270 rotation remap), then asks
+// belongs there (including the 0/180 rotation remap), then asks
 // the corresponding 2D engine for its colour. The engines answer
 // combinationally from their front line buffers, which a fetch FSM
 // fills from VRAM through vram_arbiter (M2) — this interface never
@@ -114,27 +114,16 @@ always_comb begin
 end
 
 //------------------------------------------------------------------
-// Rotation remap inside the 256x192 screen box. Rotated screens are
-// transposed; pixels outside the native 256x192 area read as backdrop.
+// Rotation remap inside the 256x192 screen box. The OSD offers 0 and
+// 180 for now: 180 turns the picture end to end. 90/270 need the M3
+// scaler path instead of the 2D line buffers and stay off the menu.
 //------------------------------------------------------------------
 reg [7:0] nx, ny;
-reg       rot_ok;
 always_comb begin
-	rot_ok = 1'b1;
 	case (rotation)
-	2'd1: begin // 90 deg CW: (x,y) -> (y, 255-x)
-		nx = sy;
-		ny = 8'd255 - sx;
-		rot_ok = (sx < 8'd192); // rotated height = 192
-	end
 	2'd2: begin // 180: (x,y) -> (255-x, 191-y)
 		nx = 8'd255 - sx;
 		ny = 8'd191 - sy;
-	end
-	2'd3: begin // 270 deg CW: (x,y) -> (191-y, x)
-		nx = 8'd191 - sy;
-		ny = sx;
-		rot_ok = (sx < 8'd192);
 	end
 	default: begin
 		nx = sx;
@@ -143,7 +132,7 @@ always_comb begin
 	endcase
 end
 
-wire in_range = box_hit & rot_ok;
+wire in_range = box_hit;
 
 assign na_on = ce & de & in_range &  use_top;
 assign nb_on = ce & de & in_range & ~use_top;

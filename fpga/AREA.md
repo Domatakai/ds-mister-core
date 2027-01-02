@@ -8751,7 +8751,7 @@ processors, retiming, P and D on). The rows `nds-vacfix-s4` and
 
 | fit | LABs | ALMs | regs | `emu` setup | TNS | hold | worst hold | `pll_hdmi` | rbf |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| both bank writes captured | 4,130 | 37,459 | 37,445 | +0.504 | 0.000 | +0.253 | +0.253 | +0.418 | 4,060,828 |
+| nds-vacfix-s4 | 4,130 | 37,459 | 37,445 | +0.504 | 0.000 | +0.253 | +0.253 | +0.418 | 4,060,828 |
 | nds-vacfix-s2 | 4,136 | 37,487 | 37,320 | +0.734 | 0.000 | +0.246 | +0.199 | +0.751 | 4,049,308 |
 
 Seed 4 uses 4,130 of 4,191 LABs (61 free), 37,459 ALMs, 37,445
@@ -8797,3 +8797,173 @@ seed 2 it runs from `ascal:ascal|o_hacc[0]` to `ascal:ascal|o_div[0][20]`,
 with 0 failing endpoints in 100 paths; skew is -0.136 ns and data
 5.645 ns. The label `both bank writes captured` moves from the previous
 timing-closure seed 4 row to this seed 4 row.
+
+### Core name NDS sets the standard folders (2027-01-02)
+
+MiSTer takes a core's game folder and save folder from the first line of
+`CONF_STR`, its core name. The core name was `NDS MiSTer Test`, so MiSTer
+looked in `/media/fat/games/NDS MiSTer Test` and
+`/media/fat/saves/NDS MiSTer Test`. The first line is now `NDS`, which
+points MiSTer at `/media/fat/games/NDS` and `/media/fat/saves/NDS`; the
+`.rbf` file can stay in `/media/fat/_Console`. No logic changes: the
+string shrinks by 12 bytes, from 2,780 to 2,768, and the vector width
+from `[22239:0]` to `[22143:0]`.
+
+Both fits ran from fresh scratch copies `nds-name-s4` and
+`nds-name-s2` (SEED 4 and SEED 2, TDS off, effort 8.0, `ALL`
+processors, retiming, P and D on). The rows `nds-name-s4` and
+`nds-name-s2` are in `fits.csv`.
+
+| fit | LABs | ALMs | regs | `emu` setup | TNS | hold | worst hold | `pll_hdmi` | rbf |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| nds-name-s4 | 4,129 | 37,430 | 37,521 | +0.374 | 0.000 | +0.247 | +0.185 | +0.525 | 4,040,520 |
+| nds-name-s2 | 4,152 | 37,485 | 37,459 | +0.491 | 0.000 | +0.242 | +0.187 | +0.830 | 4,010,016 |
+
+Seed 4 uses 4,129 of 4,191 LABs (62 free), 37,430 ALMs, 37,521
+registers and a 4,040,520-byte rbf, in 42:00. Seed 2 uses 4,152 LABs
+(39 free), 37,485 ALMs, 37,459 registers and a 4,010,016-byte rbf, in
+41:28. Both keep 378 RAM blocks, 59 DSP blocks and 2,890,514 block
+memory bits.
+
+Setup slack per clock, in ns:
+
+| clock | core name NDS, seed 4 | core name NDS, seed 2 |
+|---|---:|---:|
+| `emu` | +0.374 | +0.491 |
+| `pll_hdmi` | +0.525 | +0.830 |
+| `h2f_user0_clk` | +4.083 | +3.659 |
+| `FPGA_CLK1_50` | +7.608 | +6.459 |
+| `FPGA_CLK2_50` | +10.315 | +10.059 |
+| `pll_audio` | +15.578 | +14.738 |
+| `FPGA_CLK3_50` | +18.837 | +18.840 |
+
+Hold slack per clock, in ns:
+
+| clock | core name NDS, seed 4 | core name NDS, seed 2 |
+|---|---:|---:|
+| `emu` | +0.247 | +0.242 |
+| `pll_hdmi` | +0.185 | +0.187 |
+| `pll_audio` | +0.279 | +0.273 |
+| `FPGA_CLK1_50` | +0.293 | +0.289 |
+| `FPGA_CLK2_50` | +0.263 | +0.392 |
+| `h2f_user0_clk` | +0.349 | +0.311 |
+| `FPGA_CLK3_50` | +0.450 | +0.461 |
+
+Both seeds close every clock: `emu` at +0.374 and +0.491 ns and
+`pll_hdmi` at +0.525 and +0.830 ns, so the pair is green on setup as
+well as hold. Hold passes at all clocks; the worst hold is +0.185 ns on
+`pll_hdmi` at seed 4 and +0.187 ns on `pll_hdmi` at seed 2. Against the
+previous timing-closure tree `b77ee3b33dbf` (4,130 and 4,136 LABs at
+seeds 4 and 2), seed 4 drops 1 LAB and 29 ALMs, seed 2 adds 16 LABs and
+drops 2 ALMs. The worst `pll_hdmi` path at seed 4 runs from
+`ascal:ascal|o_div[2][20]` to `ascal:ascal|o_hfrac[1][4]`, with 0
+failing endpoints in 100 paths; skew is -0.141 ns and data 5.866 ns. At
+seed 2 it runs from `osd:hdmi_osd|h_cnt[15]` to
+`osd:hdmi_osd|osd_en[1]`, with 0 failing endpoints in 100 paths; skew
+is -0.157 ns and data 5.545 ns. The label `both bank writes captured`
+moves from the `nds-vacfix-s4` row to the `nds-name-s4` row.
+
+### OSD rotation is 0 and 180 only, with an ascal compare fix (2027-01-02)
+
+MiSTer expects the menu to fit a small number of pages, so the OSD is
+reorganized into eight pages in this order: Slot-1 Card, Screens, Sound,
+Touch & Pad, Firmware, System, Diagnostics, MIDI. Related rows sit
+together, separated by blank lines. The **Rotation** row offers only 0
+and 180 for now: `"P2O[9:8],Rotation,0,180;"`. A stale non-zero value in
+`status[9:8]` maps to code 2 (180), so option 1 and old 90/270 settings
+show 180. `CONF_STR` is 22,432 bits (2,804 bytes), `[22431:0]`.
+
+`screen_composer` now handles only code 0 (identity) and code 2 (180);
+the 90/270 remap branches and `rot_ok` are removed. `renderer_2d` notes
+that 90/270 need the M3 scaler path later. `input_mapper` keeps the
+correct 90/270 transform code for future use, but the OSD cannot select
+it. The stylus cursor follows the rotation: at 180 both pointer deltas
+and the absolute touchpad point take the same axis flip, so the pen
+matches the rotated picture without another setting. `tb_composer`
+replaces the rotation tests with `rot180 bottom` and `rot180 backdrop`,
+and `tb_input_mapper` passes its rotation tests. The menu outline
+`docs/osd-menu.svg` is regenerated and the website OSD Lab lists rotation
+as `0°` and `180°`.
+
+Seed 4 of the OSD experiment tree `277914303476` (`nds-osd2-s4`) read
+`pll_hdmi` -0.107 ns. The failing path ran from `ascal:ascal|o_vacpt[3]`
+to `o_vacpt_gt` in `ascal`. In `ascal.vhd`, `o_vacpt_gt` is the compare
+of the 12-bit `o_vacpt` with `ivsize_v` after `o_vacpt` updates. The fix
+adds a registered flag `o_vacpt_max` that tracks `o_vacpt = 4095`, one
+clock aligned with `o_vacpt`, and selects the compare result through
+`c1`/`c2` so the 12-bit compare feeds only one LUT: `vgt_cur_v :=
+`o_vacpt > ivsize_v`, `veq_cur_v := o_vacpt = ivsize_v`; pre2 uses
+`c1 = (ivsize_v = 0)`, `c2 = '1'`; vcarry uses `c1 = NOT o_vacpt_max`,
+`c2 = o_vacpt_max`; the other phases use `c1 = c2 = '0'`. Then
+`o_vacpt_gt <= (c1 AND c2) OR (NOT c2 AND (vgt_cur_v OR (c1 AND
+veq_cur_v)))`. `o_vacpt_max` updates to `'0'` in pre2, to `o_vacpt = 4094`
+in vcarry, and to `o_vacpt = 4095` otherwise. `o_vacpt_eq` is unchanged.
+A Python model checked the new compare against the old one over all
+sequences and boundary grids. A GHDL trace check compares old and new
+ascal output in seven cases: full-frame 16bpp startup, plain and
+downscale (11,200 ticks each) plus 24bpp, 32bpp, 16bpp 1555 and 8bpp
+palette (2,000 ticks each). Every sample matches in all seven cases
+(0 differing ticks).
+
+Both fits ran from fresh scratch copies `nds-rot-s4` and `nds-rot-s2`
+(SEED 4 and SEED 2, TDS off, effort 8.0, `ALL` processors, retiming, P
+and D on; tree `de555cc49353`). The rows `nds-rot-s4` and `nds-rot-s2`
+are in `fits.csv`.
+
+| fit | LABs | ALMs | regs | `emu` setup | TNS | hold | worst hold | `pll_hdmi` | rbf |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| both bank writes captured | 4,121 | 37,419 | 37,356 | +0.089 | 0.000 | +0.232 | +0.199 | +0.123 | 4,077,456 |
+| nds-rot-s2 | 4,149 | 37,382 | 37,384 | +0.491 | 0.000 | +0.250 | +0.230 | +0.437 | 4,079,380 |
+
+Seed 4 uses 4,121 of 4,191 LABs (70 free), 37,419 ALMs, 37,356
+registers and a 4,077,456-byte rbf, in 02:07:43. Seed 2 uses 4,149 LABs
+(42 free), 37,382 ALMs, 37,384 registers and a 4,079,380-byte rbf, in
+02:02:24. Both flows ran cleanly while another compile shared the
+machine. Both keep 378 RAM blocks, 59 DSP blocks and 2,890,514 block
+memory bits.
+
+Setup slack per clock, in ns:
+
+| clock | OSD rotation and ascal fix, seed 4 | OSD rotation and ascal fix, seed 2 |
+|---|---:|---:|
+| `emu` | +0.089 | +0.491 |
+| `pll_hdmi` | +0.123 | +0.437 |
+| `h2f_user0_clk` | +3.895 | +3.232 |
+| `FPGA_CLK1_50` | +6.989 | +6.932 |
+| `FPGA_CLK2_50` | +9.023 | +10.237 |
+| `pll_audio` | +14.821 | +13.952 |
+| `FPGA_CLK3_50` | +18.807 | +18.823 |
+
+Hold slack per clock, in ns:
+
+| clock | OSD rotation and ascal fix, seed 4 | OSD rotation and ascal fix, seed 2 |
+|---|---:|---:|
+| `emu` | +0.232 | +0.250 |
+| `pll_hdmi` | +0.199 | +0.260 |
+| `pll_audio` | +0.279 | +0.283 |
+| `FPGA_CLK1_50` | +0.355 | +0.410 |
+| `FPGA_CLK2_50` | +0.322 | +0.353 |
+| `h2f_user0_clk` | +0.287 | +0.230 |
+| `FPGA_CLK3_50` | +0.471 | +0.471 |
+
+Both seeds close every clock: `emu` at +0.089 and +0.491 ns and
+`pll_hdmi` at +0.123 and +0.437 ns, so the pair is green on setup as
+well as hold. Hold passes at all clocks; the worst hold is +0.199 ns on
+`pll_hdmi` at seed 4 and +0.230 ns on `h2f_user0_clk` at seed 2. Against
+the previous shipped tree `7bf3c4cfb98d` (4,129 and 4,152 LABs), seed 4
+drops 8 LABs, 11 ALMs and 165 registers, and seed 2 drops 3 LABs, 103
+ALMs and 75 registers. The rbf grows by 36,936 bytes at seed 4 and
+39,364 bytes at seed 2. Seed 4 is 0.402 ns lower on `pll_hdmi` than
+`7bf3c4cfb98d` (+0.525) but remains green; seed 2 is 0.393 ns lower
+than +0.830. Against the red seed 4 row `nds-osd2-s4` (4,141 LABs,
+37,520 ALMs, 37,407 registers, `emu` +0.464, `pll_hdmi` -0.107,
+4,060,088-byte rbf), seed 4 saves 20 LABs and 101 ALMs, adds 17,368
+bytes, and moves `pll_hdmi` by +0.230 ns to +0.123. The worst
+`pll_hdmi` path at seed 4 runs from `ascal:ascal|o_hfrac[3][11]` to
+`ascal:ascal|o_poly_lum[6]`, with 0 failing endpoints in 100 paths;
+skew is -0.191 ns and data 6.218 ns. At seed 2 it runs from
+`ascal:ascal|o_div[0][20]` to `ascal:ascal|o_div[1][20]`, with 0
+failing endpoints in 100 paths; skew is -0.139 ns and data 5.956 ns.
+The old seed 4 failing path `o_vacpt[3]` to `o_vacpt_gt` is no longer
+the worst path. The label `both bank writes captured` moves from the
+`nds-name-s4` row to the `nds-rot-s4` seed 4 row.
